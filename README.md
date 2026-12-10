@@ -53,7 +53,10 @@ docs/
 手工：
 
 ```bash
+# 只给本机
 python3 server/memory_server.py --data-dir ~/.dsh/decision_library --port 31799
+# 绑定局域网地址（示例）
+python3 server/memory_server.py --host 192.168.4.107 --data-dir /data/ai/dsh/decision_library --port 31799
 ```
 
 推荐交给 systemd（退出/重启机器后自动拉起）：

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import ipaddress
 import json
 import os
 import signal
@@ -126,8 +127,14 @@ class MemoryHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _loopback(self) -> bool:
+        """安装向导/安装 API 的访问范围：回环，或服务绑定到局域网时的私网来源。"""
         address = self.client_address[0] if self.client_address else ""
-        return address in ("127.0.0.1", "::1", "::ffff:127.0.0.1") or address.startswith("127.")
+        if address in ("127.0.0.1", "::1", "::ffff:127.0.0.1") or address.startswith("127."):
+            return True
+        try:
+            return ipaddress.ip_address(address).is_private
+        except ValueError:
+            return False
 
     def _setup_authorized(self) -> bool:
         token = self.config.get("setupToken") or ""
