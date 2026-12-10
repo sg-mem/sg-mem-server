@@ -213,7 +213,7 @@ source: "session:<决策会话 id>"
 配置字段（全部 `.volatile()`）与设置页字段见 `docs/client.md` §8–§9；
 `libraryPath` 为兼容旧配置保留，`memoryPath` 为空时才回落到它。
 
-## 7. MCP-HTTP（给其他 agent）
+## 7. MCP-HTTP（给其他 agent，**待实现**）
 
 - 端点：`POST /mcp`，JSON-RPC 2.0，`content-type: application/json`。
 - 支持：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`；
