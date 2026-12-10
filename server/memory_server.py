@@ -1,0 +1,259 @@
+"""记忆服务：独立的后台 HTTP 服务（C/S 里的 S）。
+
+启动示例::
+
+    python3 server/memory_server.py --data-dir /data/ai/dsh/decision_library --port 31799
+
+只监听回环地址（默认 127.0.0.1）。插件（DSH 侧）通过 REST 调用：
+``/health`` + ``/api/memory/{write,read,edit,search,list,forget}`` + ``/api/decisions``。
+
+配置优先级：命令行 > 环境变量 > 配置文件（``--config`` 或 ``<data-dir>/.state/service.json``）。
+配置文件示例::
+
+    {
+      "host": "127.0.0.1",
+      "port": 31799,
+      "token": "",
+      "embedding": {"enabled": false, "baseURL": "https://newapi.2sxo.com/v1",
+                    "model": "bge-m3", "apiKeyEnv": "NEWAPI_WENDING_API_KEY"}
+    }
+"""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import os
+import signal
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import urlparse
+
+import embeddings
+import memory_store
+import search_store
+
+VERSION = "0.2.0"
+MAX_BODY = 1024 * 1024
+DEFAULT_PORT = 31799
+
+
+def load_config_file(path: str | None) -> dict[str, Any]:
+    """读 JSON 配置文件；坏文件直接报错，免得带病启动。"""
+    if not path:
+        return {}
+    with open(path, "r", encoding="utf-8") as handle:
+        parsed = json.load(handle)
+    if not isinstance(parsed, dict):
+        raise SystemExit(f"配置文件不是 JSON 对象：{path}")
+    return parsed
+
+
+def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
+    """命令行 / 环境 / 配置文件合并成最终配置。"""
+    file_cfg = load_config_file(args.config) if args.config else {}
+    data_dir = (args.data_dir or os.environ.get("DSH_MEMORY_DATA")
+                or file_cfg.get("dataDir")
+                or os.path.join(os.path.expanduser("~"), ".dsh", "memory-library"))
+    if not args.config:
+        candidate = os.path.join(data_dir, ".state", "service.json")
+        if os.path.exists(candidate):
+            file_cfg = load_config_file(candidate)
+    host = args.host or os.environ.get("DSH_MEMORY_HOST") or file_cfg.get("host") or "127.0.0.1"
+    port = int(args.port or os.environ.get("DSH_MEMORY_PORT") or file_cfg.get("port") or DEFAULT_PORT)
+    token = args.token if args.token is not None else (os.environ.get("DSH_MEMORY_TOKEN") or file_cfg.get("token") or "")
+    embedding = file_cfg.get("embedding") if isinstance(file_cfg.get("embedding"), dict) else {}
+    return {
+        "host": str(host),
+        "port": port,
+        "data_dir": os.path.abspath(os.path.expanduser(str(data_dir))),
+        "token": str(token),
+        "embedding": embedding,
+    }
+
+
+def json_bytes(payload: Any) -> bytes:
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+class MemoryHandler(BaseHTTPRequestHandler):
+    """所有请求路由；服务端是单一写入者，写操作由 memory_store 内部串行。"""
+
+    server_version = f"dsh-memory/{VERSION}"
+    config: dict[str, Any] = {}
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003 - 基类签名
+        if os.environ.get("DSH_MEMORY_QUIET") == "1":
+            return
+        sys.stderr.write("[memory] " + (fmt % args) + "\n")
+
+    def _send(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
+        body = json_bytes(payload)
+        self.send_response(status)
+        self.send_header("content-type", "application/json; charset=utf-8")
+        self.send_header("content-length", str(len(body)))
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        token = self.config.get("token") or ""
+        if token == "":
+            return True
+        header = self.headers.get("authorization") or ""
+        expected = f"Bearer {token}"
+        return hmac.compare_digest(header, expected)
+
+    def _body(self) -> dict[str, Any] | None:
+        length = int(self.headers.get("content-length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            return None
+        try:
+            parsed = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    def _require_auth(self) -> bool:
+        if self._authorized():
+            return True
+        self._send(401, {"ok": False, "error": "unauthorized"})
+        return False
+
+    def _route(self) -> str:
+        return urlparse(self.path).path.rstrip("/") or "/"
+
+    def do_OPTIONS(self) -> None:  # noqa: N802 - 基类签名
+        self.send_response(204)
+        self.send_header("access-control-allow-origin", "*")
+        self.send_header("access-control-allow-headers", "content-type, authorization")
+        self.send_header("access-control-allow-methods", "GET, POST, OPTIONS")
+        self.end_headers()
+
+    def do_GET(self) -> None:  # noqa: N802 - 基类签名
+        route = self._route()
+        if route == "/health":
+            data_dir = self.config["data_dir"]
+            ready, reason = embeddings.embedding_ready(self.config.get("embedding") or {})
+            try:
+                entries = memory_store.scan_entries(data_dir)
+                counts: dict[str, int] = {}
+                for entry in entries:
+                    counts[entry["type"]] = counts.get(entry["type"], 0) + 1
+                ok = True
+                error = None
+            except Exception as exc:  # noqa: BLE001 - health 不抛
+                counts, ok, error = {}, False, str(exc)
+            self._send(200, {
+                "ok": ok,
+                "version": VERSION,
+                "dataDir": data_dir,
+                "counts": counts,
+                "embedding": {"enabled": bool(self.config.get("embedding", {}).get("enabled")), "ready": ready, "reason": reason},
+                "error": error,
+            }, {"access-control-allow-origin": "*"})
+            return
+        self._send(404, {"ok": False, "error": f"未知路由：{route}"})
+
+    def do_POST(self) -> None:  # noqa: N802 - 基类签名
+        route = self._route()
+        if not self._require_auth():
+            return
+        if not route.startswith("/api/"):
+            self._send(404, {"ok": False, "error": f"未知路由：{route}"})
+            return
+        body = self._body()
+        if body is None:
+            self._send(400, {"ok": False, "error": "请求体必须是 JSON 对象（≤1 MiB）"})
+            return
+        try:
+            payload = self._dispatch(route, body)
+        except Exception as exc:  # noqa: BLE001 - 统一 500
+            self._send(500, {"ok": False, "error": str(exc)})
+            return
+        if payload is None:
+            self._send(404, {"ok": False, "error": f"未知路由：{route}"})
+            return
+        self._send(200 if payload.get("ok") is not False else 400, payload)
+
+    def _dispatch(self, route: str, body: dict[str, Any]) -> dict[str, Any] | None:
+        data_dir = self.config["data_dir"]
+        if route == "/api/memory/write":
+            return memory_store.write_entry(data_dir, body)
+        if route == "/api/memory/read":
+            uri = str(body.get("uri") or "")
+            entry = memory_store.read_entry(data_dir, uri)
+            if entry is None:
+                return {"ok": False, "message": f"记忆不存在或路径不合法：{uri}"}
+            return {
+                "ok": True,
+                "uri": entry["uri"],
+                "type": entry["type"],
+                "title": entry["title"],
+                "tags": entry["tags"],
+                "created": entry["created"],
+                "updated": entry["updated"],
+                "source": entry["source"],
+                "confidence": entry["confidence"],
+                "links": entry["links"],
+                "content": entry["body"],
+            }
+        if route == "/api/memory/edit":
+            return memory_store.edit_entry(data_dir, body)
+        if route == "/api/memory/search":
+            return search_store.search(data_dir, body, self.config.get("embedding") or {})
+        if route == "/api/memory/list":
+            return memory_store.list_entries(data_dir, body)
+        if route == "/api/memory/forget":
+            if body.get("confirm") is not True:
+                return {"ok": False, "message": "删除必须显式传 confirm: true。"}
+            return memory_store.forget_entry(data_dir, body)
+        if route == "/api/memory/overview":
+            return memory_store.render_overview(data_dir)
+        if route == "/api/decisions":
+            return memory_store.write_decision(data_dir, body)
+        return None
+
+
+def serve(config: dict[str, Any], on_ready: "callable | None" = None) -> ThreadingHTTPServer:
+    """建库并启动服务（供 main 与测试复用）。"""
+    memory_store.ensure_layout(config["data_dir"])
+    MemoryHandler.config = config
+    server = ThreadingHTTPServer((config["host"], config["port"]), MemoryHandler)
+    server.daemon_threads = True
+    if on_ready is not None:
+        on_ready(server)
+    return server
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="dsh 记忆服务（独立后台进程）")
+    parser.add_argument("--data-dir", default=None, help="记忆库目录")
+    parser.add_argument("--host", default=None, help="监听地址，默认 127.0.0.1")
+    parser.add_argument("--port", type=int, default=None, help="监听端口，默认 31799")
+    parser.add_argument("--token", default=None, help="访问令牌（也可用 DSH_MEMORY_TOKEN）")
+    parser.add_argument("--config", default=None, help="JSON 配置文件路径")
+    args = parser.parse_args(argv)
+    config = resolve_config(args)
+    server = serve(config)
+    host, port = server.server_address[:2]
+    print(f"dsh memory service listening on http://{host}:{port} (data={config['data_dir']})", flush=True)
+
+    def stop(*_signal: Any) -> None:  # noqa: ARG001
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
