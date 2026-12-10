@@ -34,9 +34,12 @@ from urllib.parse import urlparse
 
 import capture
 import distill
+import agent
 import embeddings
+import mcp_http
 import memory_store
 import users
+import webui
 import search_store
 
 VERSION = "0.2.0"
@@ -75,6 +78,7 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
     embedding = file_cfg.get("embedding") if isinstance(file_cfg.get("embedding"), dict) else {}
     llm = file_cfg.get("llm") if isinstance(file_cfg.get("llm"), dict) else {}
     capture_cfg = file_cfg.get("capture") if isinstance(file_cfg.get("capture"), dict) else {}
+    agent_cfg = file_cfg.get("agent") if isinstance(file_cfg.get("agent"), dict) else {}
     capture_cfg.setdefault("enabled", True)
     return {
         "host": str(host),
@@ -85,6 +89,7 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
         "multiUser": bool(multi_user),
         "embedding": embedding,
         "llm": llm,
+        "agent": agent_cfg,
         "capture": capture_cfg,
     }
 
@@ -103,6 +108,15 @@ class MemoryHandler(BaseHTTPRequestHandler):
         if os.environ.get("DSH_MEMORY_QUIET") == "1":
             return
         sys.stderr.write("[memory] " + (fmt % args) + "\n")
+
+    def _send_html(self, html: str) -> None:
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("content-type", "text/html; charset=utf-8")
+        self.send_header("content-length", str(len(body)))
+        self.send_header("cache-control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _send(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
         body = json_bytes(payload)
@@ -178,6 +192,9 @@ class MemoryHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
+        if route == "/admin":
+            self._send_html(webui.HTML)
+            return
         if route == "/health":
             self._health()
             return
@@ -217,9 +234,11 @@ class MemoryHandler(BaseHTTPRequestHandler):
             error = None
         except Exception as exc:  # noqa: BLE001 - health 不抛
             counts, capture_stats, ok, error = {}, {"lines": 0, "files": 0}, False, str(exc)
+        agent_enabled, agent_reason = agent.ready(self.config)
         payload = {
             "ok": ok,
             "version": VERSION,
+            "agent": {"enabled": agent_enabled, "model": agent.resolve_agent_config(self.config).get("model"), "reason": agent_reason},
             "multiUser": multi,
             "dataDir": data_dir,
             "counts": counts,
@@ -235,6 +254,17 @@ class MemoryHandler(BaseHTTPRequestHandler):
         route = self._route()
         context = self._require_auth()
         if context is None:
+            return
+        if route == "/mcp":
+            body = self._body()
+            if body is None:
+                self._send(400, {"ok": False, "error": "请求体必须是 JSON-RPC 对象"})
+                return
+            response, status = mcp_http.handle(context["dir"], body, self.config)
+            if response is None:
+                self._send(status, {})
+            else:
+                self._send(status, response)
             return
         if route == "/api/users":
             self._users_post(context)
@@ -318,6 +348,10 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return memory_store.forget_entry(data_dir, body)
         if route == "/api/memory/overview":
             return memory_store.render_overview(data_dir)
+        if route == "/api/memory/query":
+            return agent.memory_query(data_dir, body, self.config)
+        if route == "/api/decision/solve":
+            return agent.decide(data_dir, body, self.config)
         if route == "/api/decisions":
             return memory_store.write_decision(data_dir, body)
         if route == "/api/capture":

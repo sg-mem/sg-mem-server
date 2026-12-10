@@ -48,6 +48,12 @@ docs/
   .state/                vectors.json / service.json / legacy-INDEX.md
 ```
 
+## 网页管理台与安装向导
+
+- 运行期管理台：`http://127.0.0.1:31799/admin`（令牌登录，含检索、Agent Bot、服务器决策、用户列表）。
+- MCP-HTTP：`POST /mcp`（8 个工具，见 `docs/design.md` §7）。
+- 引导式安装（储存目录 / 嵌入模型 / LLM / 功能开关）设计见 [`docs/web-install.md`](docs/web-install.md)（**待实现**）。
+
 ## 多用户（v0.3）
 
 `multiUser: true` 时每个用户有独立令牌与独立记忆库：

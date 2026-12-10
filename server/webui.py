@@ -1,0 +1,260 @@
+"""服务器网页管理台（单文件、零构建）：概览 / 检索 / Agent Bot / 决策 / 用户。
+
+页面本身公开（方便打开），所有数据通过 REST 取，令牌存在浏览器 localStorage，
+请求带 Authorization: Bearer <令牌>；多用户模式下每个用户只看自己的库。
+"""
+
+from __future__ import annotations
+
+HTML = r'''<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sg-mem 管理台</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0f1115; --panel:#161a21; --line:#262c36; --text:#e6e9ef; --muted:#8b93a1; --accent:#4c8dff; --ok:#3fb950; --warn:#d29922; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { position:sticky; top:0; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 16px; background:rgba(15,17,21,.92); border-bottom:1px solid var(--line); backdrop-filter:blur(6px); }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  header input { width:260px; }
+  .tabs { display:flex; gap:6px; padding:10px 16px; flex-wrap:wrap; }
+  .tab { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); cursor:pointer; }
+  .tab.active { border-color:var(--accent); color:var(--accent); }
+  main { padding:16px; max-width:1100px; }
+  section[hidden] { display:none; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  input, textarea, select, button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+  textarea { width:100%; min-height:96px; resize:vertical; }
+  button { cursor:pointer; }
+  button.primary { border-color:var(--accent); color:var(--accent); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--panel); }
+  .card b { display:block; font-size:20px; margin-top:4px; }
+  .muted { color:var(--muted); }
+  .list { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
+  .item { border:1px solid var(--line); border-radius:10px; padding:10px; background:var(--panel); }
+  .item h3 { margin:0 0 4px; font-size:14px; }
+  .item pre { white-space:pre-wrap; word-break:break-word; margin:8px 0 0; color:var(--muted); max-height:280px; overflow:auto; }
+  .answer { border-left:3px solid var(--accent); padding:10px 12px; background:var(--panel); border-radius:0 8px 8px 0; white-space:pre-wrap; }
+  .tag { font-size:12px; color:var(--muted); }
+  .err { color:#ff7b72; }
+  .pill { font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); }
+  .pill.on { color:var(--ok); border-color:var(--ok); }
+  .pill.off { color:var(--warn); border-color:var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <h1>sg-mem 管理台</h1>
+  <input id="token" type="password" placeholder="用户令牌（Bearer）" autocomplete="off">
+  <button id="connect" class="primary">连接</button>
+  <span id="status" class="muted">未连接</span>
+</header>
+<div class="tabs">
+  <button class="tab active" data-tab="overview">概览</button>
+  <button class="tab" data-tab="search">检索</button>
+  <button class="tab" data-tab="bot">Agent Bot</button>
+  <button class="tab" data-tab="decision">决策</button>
+  <button class="tab" data-tab="users">用户</button>
+</div>
+<main>
+<section id="overview">
+  <div class="cards" id="cards"></div>
+  <p class="muted" id="overviewNote"></p>
+</section>
+
+<section id="search" hidden>
+  <div class="row">
+    <input id="q" placeholder="检索词或问题" style="flex:1;min-width:220px">
+    <select id="qType"><option value="">全部类型</option><option>preference</option><option>entity</option><option>event</option><option>experience</option><option>note</option><option>resource</option><option>decision</option></select>
+    <button id="qGo" class="primary">检索</button>
+  </div>
+  <div class="list" id="qList"></div>
+</section>
+
+<section id="bot" hidden>
+  <p class="muted">服务器端 agent：先检索记忆证据，再由服务器配置的 LLM 综合回答。agent 未启用时降级为检索结果。</p>
+  <textarea id="botQuestion" placeholder="问点什么，例如：总结这个记忆库当前的部署偏好"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button id="botAsk" class="primary">提问</button>
+    <button id="botSummary">总结记忆库</button>
+    <span id="botMeta" class="muted"></span>
+  </div>
+  <div id="botAnswer" class="answer" style="margin-top:12px;display:none"></div>
+  <div class="list" id="botEvidence"></div>
+</section>
+
+<section id="decision" hidden>
+  <p class="muted">服务器端决策：agent 根据记忆从候选项中选一个并给出理由，结果写入决策库。</p>
+  <textarea id="decQuestion" placeholder="要决策的问题"></textarea>
+  <textarea id="decOptions" placeholder="候选选项，一行一个" style="margin-top:8px"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button id="decGo" class="primary">让 agent 决策</button>
+    <span id="decMeta" class="muted"></span>
+  </div>
+  <div id="decResult" class="answer" style="margin-top:12px;display:none"></div>
+</section>
+
+<section id="users" hidden>
+  <div class="row"><button id="usersRefresh">刷新用户</button><span class="muted">需要管理员令牌（/api/users 只对 admin 开放）</span></div>
+  <div class="list" id="usersList"></div>
+</section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const tokenKey = 'sgm_admin_token'
+let token = localStorage.getItem(tokenKey) || ''
+let health = null
+
+if (token) $('token').value = token
+
+function headers() {
+  const h = { 'content-type': 'application/json' }
+  if (token) h.authorization = 'Bearer ' + token
+  return h
+}
+
+async function api(path, body, method) {
+  const response = await fetch(path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) })
+  let payload = {}
+  try { payload = await response.json() } catch (e) {}
+  if (response.status === 401) throw new Error('令牌无效或缺失（HTTP 401）')
+  if (!response.ok) throw new Error(payload.message || payload.error || ('HTTP ' + response.status))
+  return payload
+}
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+function showError(id, error) {
+  $(id).innerHTML = '<p class="err">' + esc(error.message || error) + '</p>'
+}
+
+async function connect() {
+  token = $('token').value.trim()
+  localStorage.setItem(tokenKey, token)
+  $('status').textContent = '连接中…'
+  try {
+    health = await api('/health')
+  } catch (error) {
+    $('status').textContent = '连接失败：' + error.message
+    $('status').className = 'err'
+    return
+  }
+  $('status').textContent = '已连接 ' + (health.user ? '· ' + health.user.name + ' (' + health.user.role + ')' : '') + ' · v' + health.version
+  $('status').className = 'muted'
+  renderOverview()
+}
+
+function renderOverview() {
+  if (!health) return
+  const counts = health.counts || {}
+  const agent = health.agent || {}
+  const cards = [
+    ['记忆条目', Object.values(counts).reduce((a, b) => a + b, 0)],
+    ['决策记录', counts.decision || 0],
+    ['捕获行', health.capture ? health.capture.lines : 0],
+    ['服务器 agent', agent.enabled ? '已启用' : '未启用', agent.enabled ? 'on' : 'off'],
+  ]
+  $('cards').innerHTML = cards.map(([label, value, tone]) => '<div class="card"><span class="muted">' + esc(label) + '</span><b>' + esc(value) + '</b>' + (tone ? '<span class="pill ' + tone + '">' + esc(agent.model || '') + '</span>' : '') + '</div>').join('') +
+    '<div class="card"><span class="muted">记忆库</span><pre style="margin:6px 0 0;white-space:pre-wrap">' + esc(health.dataDir) + '</pre></div>'
+  $('overviewNote').textContent = agent.reason || ''
+}
+
+async function doSearch() {
+  const query = $('q').value.trim()
+  if (!query) return
+  $('qList').innerHTML = '<p class="muted">检索中…</p>'
+  try {
+    const result = await api('/api/memory/search', { query, type: $('qType').value || undefined, limit: 20 })
+    const rows = result.results || []
+    $('qList').innerHTML = rows.length === 0 ? '<p class="muted">没有匹配。</p>' : rows.map((item, index) =>
+      '<div class="item"><h3>' + esc(item.title) + '</h3><span class="tag">' + esc(item.type) + ' · ' + esc(item.uri) + ' · score ' + esc(item.score) + '</span>' +
+      '<pre>' + esc(item.snippet) + '</pre><div class="row" style="margin-top:8px"><button data-read="' + esc(item.uri) + '">查看全文</button></div><div data-view="' + index + '"></div></div>'
+    ).join('')
+  } catch (error) { showError('qList', error) }
+}
+
+async function readEntry(uri, holder) {
+  holder.innerHTML = '<p class="muted">读取中…</p>'
+  try {
+    const entry = await api('/api/memory/read', { uri })
+    holder.innerHTML = '<pre>' + esc(entry.content) + '</pre>'
+  } catch (error) { showErrorFor(holder, error) }
+}
+
+function showErrorFor(holder, error) {
+  holder.innerHTML = '<p class="err">' + esc(error.message || error) + '</p>'
+}
+
+async function botAsk(summary) {
+  const question = summary ? '请总结这个记忆库当前的核心内容（偏好、实体、事件、经验、决策）。' : $('botQuestion').value.trim()
+  if (!question) return
+  $('botMeta').textContent = summary ? '总结中…' : 'agent 思考中…'
+  $('botAnswer').style.display = 'none'
+  $('botEvidence').innerHTML = ''
+  try {
+    const result = await api('/api/memory/query', { question, limit: 8 })
+    $('botMeta').textContent = '模式：' + result.mode + (result.model ? ' · ' + result.model : '') + (result.searchMode ? ' · 检索 ' + result.searchMode : '')
+    $('botAnswer').style.display = 'block'
+    $('botAnswer').textContent = result.answer || ('（agent 未给出回答）' + (result.note ? '\n' + result.note : ''))
+    $('botEvidence').innerHTML = (result.evidence || []).map((item) =>
+      '<div class="item"><h3>' + esc(item.title) + '</h3><span class="tag">' + esc(item.type) + ' · ' + esc(item.uri) + '</span><pre>' + esc(item.snippet) + '</pre></div>'
+    ).join('') || '<p class="muted">没有检索到证据。</p>'
+  } catch (error) {
+    $('botMeta').textContent = '失败'
+    showError('botAnswer', error)
+    $('botAnswer').style.display = 'block'
+  }
+}
+
+async function doDecision() {
+  const question = $('decQuestion').value.trim()
+  const options = $('decOptions').value.split('\n').map((line) => line.trim()).filter(Boolean)
+  if (!question || options.length === 0) { $('decMeta').textContent = '需要问题 + 至少一个选项'; return }
+  $('decMeta').textContent = '决策中…'
+  $('decResult').style.display = 'none'
+  try {
+    const result = await api('/api/decision/solve', { question, options })
+    $('decResult').style.display = 'block'
+    $('decResult').textContent = (result.selected ? '选择：' + result.selected + '\n' : '') + (result.answer || '') + '\n\n理由：' + (result.rationale || '') + '\n\n记录：' + (result.uri || '')
+    $('decMeta').textContent = '已写入决策库'
+  } catch (error) { $('decMeta').textContent = '失败'; showError('decResult', error); $('decResult').style.display = 'block' }
+}
+
+async function loadUsers() {
+  try {
+    const result = await api('/api/users')
+    $('usersList').innerHTML = (result.users || []).map((user) =>
+      '<div class="item"><h3>' + esc(user.name) + ' <span class="pill">' + esc(user.role) + '</span></h3><span class="tag">' + esc(user.id) + ' · ' + esc(user.createdAt) + '</span></div>'
+    ).join('') || '<p class="muted">没有用户。</p>'
+  } catch (error) { showError('usersList', error) }
+}
+
+document.querySelectorAll('.tab').forEach((button) => button.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === button))
+  document.querySelectorAll('main > section').forEach((section) => { section.hidden = section.id !== button.dataset.tab })
+}))
+$('connect').addEventListener('click', connect)
+$('qGo').addEventListener('click', doSearch)
+$('q').addEventListener('keydown', (event) => { if (event.key === 'Enter') doSearch() })
+$('qList').addEventListener('click', (event) => {
+  const uri = event.target.dataset.read
+  if (!uri) return
+  const item = event.target.closest('.item')
+  readEntry(uri, item.querySelector('[data-view]'))
+})
+$('botAsk').addEventListener('click', () => botAsk(false))
+$('botSummary').addEventListener('click', () => botAsk(true))
+$('decGo').addEventListener('click', doDecision)
+$('usersRefresh').addEventListener('click', loadUsers)
+
+if (token) connect()
+</script>
+</body>
+</html>
+'''
