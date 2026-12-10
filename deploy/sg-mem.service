@@ -1,0 +1,14 @@
+[Unit]
+Description=sg-mem memory service (http://127.0.0.1:31799)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/ai/dsh/sg-mem
+ExecStart=/usr/bin/python3 /data/ai/dsh/sg-mem/server/memory_server.py --data-dir /data/ai/dsh/decision_library --port 31799
+Restart=on-failure
+RestartSec=2
+Environment=DSH_MEMORY_QUIET=1
+
+[Install]
+WantedBy=default.target

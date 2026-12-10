@@ -48,6 +48,22 @@ docs/
   .state/                vectors.json / service.json / legacy-INDEX.md
 ```
 
+## 启动方式
+
+手工：
+
+```bash
+python3 server/memory_server.py --data-dir ~/.dsh/decision_library --port 31799
+```
+
+推荐交给 systemd（退出/重启机器后自动拉起）：
+
+```bash
+cp deploy/sg-mem.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now sg-mem
+```
+
 ## 网页管理台与安装向导
 
 - 运行期管理台：`http://127.0.0.1:31799/admin`（令牌登录，含检索、Agent Bot、服务器决策、用户列表）。
