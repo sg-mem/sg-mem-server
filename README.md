@@ -52,6 +52,7 @@ docs/
 
 - 运行期管理台：`http://127.0.0.1:31799/admin`（令牌登录，含检索、Agent Bot、服务器决策、用户列表）。
 - MCP-HTTP：`POST /mcp`（8 个工具，见 `docs/design.md` §7）。
+- 服务端 agent bot 的工具规划：见 [`docs/agent-bot.md`](docs/agent-bot.md)（**规划稿**）。
 - 引导式安装（储存目录 / 嵌入模型 / LLM / 功能开关）设计见 [`docs/web-install.md`](docs/web-install.md)（**待实现**）。
 
 ## 多用户（v0.3）
