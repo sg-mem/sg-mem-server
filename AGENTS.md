@@ -12,6 +12,7 @@
 3. **写操作串行 + 原子替换**：`memory_store._LOCK` 内写文件，`tmp + os.replace`；
    `MEMORY.md` 是生成物，任何变更后重建。
 4. **安全**：只监听回环地址；带 token 时 `/api/*` 必须校验 `Authorization: Bearer`；
+   多用户模式（`users.py`）下令牌只存 SHA-256，按用户落到 `users/<id>/`，admin 才能调 `/api/users`；
    `resolve_uri` 拒绝 `..`、绝对路径、非 `.md`；`memory_forget` 必须 `confirm: true`
    且拒绝删除决策记录。
 5. **捕获与蒸馏解耦**：捕获默认只落原文 JSONL（脱敏后）；蒸馏是显式开关

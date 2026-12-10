@@ -48,6 +48,26 @@ docs/
   .state/                vectors.json / service.json / legacy-INDEX.md
 ```
 
+## 多用户（v0.3）
+
+`multiUser: true` 时每个用户有独立令牌与独立记忆库：
+
+```
+<data>/users.json                 用户注册表（只存 token 的 SHA-256）
+<data>/users/<id>/                该用户的 MEMORY.md / memories / decisions / captures
+```
+
+```json
+{"multiUser": true, "adminToken": "adm_…", "capture": {"enabled": true}}
+```
+
+- 启动时若注册表为空，自动建 `admin` 账号，**明文令牌只在 stderr 打印一次**。
+- 管理 API（仅 admin）：`GET /api/users`；`POST /api/users {"action":"create","name":"…","role":"user|admin"}`；
+  `{"action":"rotate","id":"…"}`；`{"action":"delete","id":"…"}`（不能删最后一个 admin，目录保留归档）。
+- 记忆 API：`Authorization: Bearer <用户令牌>`，只读写该用户目录；无令牌 401。
+- `/health` 不带令牌只报 `auth: required`；带用户令牌报该用户统计（含 `user`）。
+- 单用户模式（默认 `multiUser:false`）与 v0.2 完全一致。
+
 ## API
 
 | 方法 | 路径 | 说明 |

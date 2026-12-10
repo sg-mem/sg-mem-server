@@ -72,6 +72,16 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 工具名与入参和 REST 一一对应（§7）。DSH 自己**不**走 MCP，走 REST + 会话工具，
 因为它需要「会话里可见性」「待答登记」「TTL 复用」这些 dsh 专有能力。
 
+## 2.5 多用户（v0.3）
+
+- 账号模型参考 OpenViking（account/user/API key）：`<data>/users.json` 存
+  `id/name/role/tokenHash/createdAt`，令牌只存 SHA-256，创建/轮换时一次性返回明文。
+- 隔离：`<data>/users/<id>/` 是完整的个人记忆库（MEMORY.md/memories/decisions/captures）。
+- 认证：`Authorization: Bearer <用户令牌>`；`multiUser=true` 时缺令牌一律 401。
+  静态 `adminToken` 只用于 `/api/users`；admin 角色的用户令牌也可管理用户。
+- 首次启动自动建 admin（令牌只打印一次）；删除最后一个 admin 被拒。
+- 单用户模式（默认）不启用以上任何限制，保持 v0.2 行为。
+
 ## 3. 存储布局
 
 ```

@@ -36,6 +36,7 @@ import capture
 import distill
 import embeddings
 import memory_store
+import users
 import search_store
 
 VERSION = "0.2.0"
@@ -67,6 +68,10 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
     host = args.host or os.environ.get("DSH_MEMORY_HOST") or file_cfg.get("host") or "127.0.0.1"
     port = int(args.port or os.environ.get("DSH_MEMORY_PORT") or file_cfg.get("port") or DEFAULT_PORT)
     token = args.token if args.token is not None else (os.environ.get("DSH_MEMORY_TOKEN") or file_cfg.get("token") or "")
+    admin_token = getattr(args, "admin_token", None)
+    if admin_token is None:
+        admin_token = os.environ.get("DSH_MEMORY_ADMIN_TOKEN") or file_cfg.get("adminToken") or ""
+    multi_user = getattr(args, "multi_user", False) or os.environ.get("DSH_MEMORY_MULTIUSER", "").lower() in ("1", "true", "yes") or bool(file_cfg.get("multiUser"))
     embedding = file_cfg.get("embedding") if isinstance(file_cfg.get("embedding"), dict) else {}
     llm = file_cfg.get("llm") if isinstance(file_cfg.get("llm"), dict) else {}
     capture_cfg = file_cfg.get("capture") if isinstance(file_cfg.get("capture"), dict) else {}
@@ -76,6 +81,8 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
         "port": port,
         "data_dir": os.path.abspath(os.path.expanduser(str(data_dir))),
         "token": str(token),
+        "adminToken": str(admin_token),
+        "multiUser": bool(multi_user),
         "embedding": embedding,
         "llm": llm,
         "capture": capture_cfg,
@@ -107,13 +114,36 @@ class MemoryHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _authorized(self) -> bool:
-        token = self.config.get("token") or ""
-        if token == "":
-            return True
+    def _bearer(self) -> str:
         header = self.headers.get("authorization") or ""
-        expected = f"Bearer {token}"
-        return hmac.compare_digest(header, expected)
+        if header.lower().startswith("bearer "):
+            return header[7:].strip()
+        return ""
+
+    def _context(self) -> dict[str, Any] | None:
+        """认证上下文：legacy（单用户）/ user（多用户账号）/ admin（静态管理令牌）。"""
+        data_dir = self.config["data_dir"]
+        if not self.config.get("multiUser"):
+            token = self.config.get("token") or ""
+            if token == "" or hmac.compare_digest(f"Bearer {token}", self.headers.get("authorization") or ""):
+                return {"kind": "legacy", "dir": data_dir}
+            return None
+        bearer = self._bearer()
+        admin_token = self.config.get("adminToken") or ""
+        if admin_token and bearer and hmac.compare_digest(bearer, admin_token):
+            return {"kind": "admin", "dir": data_dir}
+        user = users.verify_token(data_dir, bearer)
+        if user is None:
+            return None
+        directory = users.user_data_dir(data_dir, user["id"])
+        os.makedirs(directory, exist_ok=True)
+        if not os.path.exists(os.path.join(directory, "MEMORY.md")):
+            memory_store.ensure_layout(directory)
+        return {"kind": "user", "dir": directory, "user": user}
+
+    @staticmethod
+    def _is_admin(context: dict[str, Any] | None) -> bool:
+        return bool(context) and (context.get("kind") == "admin" or (context.get("user") or {}).get("role") == "admin")
 
     def _body(self) -> dict[str, Any] | None:
         length = int(self.headers.get("content-length") or 0)
@@ -125,11 +155,16 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return None
         return parsed if isinstance(parsed, dict) else None
 
-    def _require_auth(self) -> bool:
-        if self._authorized():
-            return True
-        self._send(401, {"ok": False, "error": "unauthorized"})
-        return False
+    def _require_auth(self) -> dict[str, Any] | None:
+        context = self._context()
+        if context is not None:
+            return context
+        if self.config.get("multiUser"):
+            self._send(401, {"ok": False, "error": "unauthorized",
+                             "message": "多用户模式：请在 Authorization: Bearer 里带用户令牌（管理员可在 /api/users 建账号）。"})
+        else:
+            self._send(401, {"ok": False, "error": "unauthorized"})
+        return None
 
     def _route(self) -> str:
         return urlparse(self.path).path.rstrip("/") or "/"
@@ -144,33 +179,65 @@ class MemoryHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
         if route == "/health":
-            data_dir = self.config["data_dir"]
-            ready, reason = embeddings.embedding_ready(self.config.get("embedding") or {})
+            self._health()
+            return
+        if route == "/api/users":
+            context = self._require_auth()
+            if context is None:
+                return
+            if not self._is_admin(context):
+                self._send(403, {"ok": False, "error": "forbidden", "message": "只有 admin 能管理用户。"})
+                return
             try:
-                entries = memory_store.scan_entries(data_dir)
-                counts: dict[str, int] = {}
-                for entry in entries:
-                    counts[entry["type"]] = counts.get(entry["type"], 0) + 1
-                capture_stats = capture.count_captures(data_dir)
-                ok = True
-                error = None
-            except Exception as exc:  # noqa: BLE001 - health 不抛
-                counts, capture_stats, ok, error = {}, {"lines": 0, "files": 0}, False, str(exc)
-            self._send(200, {
-                "ok": ok,
-                "version": VERSION,
-                "dataDir": data_dir,
-                "counts": counts,
-                "embedding": {"enabled": bool(self.config.get("embedding", {}).get("enabled")), "ready": ready, "reason": reason},
-                "capture": capture_stats,
-                "error": error,
-            }, {"access-control-allow-origin": "*"})
+                self._send(200, {"ok": True, "multiUser": bool(self.config.get("multiUser")),
+                                 "users": users.list_users(self.config["data_dir"])})
+            except (OSError, ValueError) as exc:
+                self._send(500, {"ok": False, "error": str(exc)})
             return
         self._send(404, {"ok": False, "error": f"未知路由：{route}"})
 
+    def _health(self) -> None:
+        """健康检查：多用户模式下不带令牌只报「需要认证」；带令牌报该用户统计。"""
+        context = self._context()
+        multi = bool(self.config.get("multiUser"))
+        if multi and context is None:
+            self._send(200, {"ok": True, "version": VERSION, "multiUser": True, "auth": "required",
+                             "counts": {}, "embedding": {}, "capture": {"lines": 0, "files": 0}},
+                       {"access-control-allow-origin": "*"})
+            return
+        data_dir = context["dir"] if context is not None else self.config["data_dir"]
+        ready, reason = embeddings.embedding_ready(self.config.get("embedding") or {})
+        try:
+            entries = memory_store.scan_entries(data_dir)
+            counts: dict[str, int] = {}
+            for entry in entries:
+                counts[entry["type"]] = counts.get(entry["type"], 0) + 1
+            capture_stats = capture.count_captures(data_dir)
+            ok = True
+            error = None
+        except Exception as exc:  # noqa: BLE001 - health 不抛
+            counts, capture_stats, ok, error = {}, {"lines": 0, "files": 0}, False, str(exc)
+        payload = {
+            "ok": ok,
+            "version": VERSION,
+            "multiUser": multi,
+            "dataDir": data_dir,
+            "counts": counts,
+            "embedding": {"enabled": bool(self.config.get("embedding", {}).get("enabled")), "ready": ready, "reason": reason},
+            "capture": capture_stats,
+            "error": error,
+        }
+        if context is not None and context.get("user"):
+            payload["user"] = users.public_user(context["user"])
+        self._send(200, payload, {"access-control-allow-origin": "*"})
+
     def do_POST(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
-        if not self._require_auth():
+        context = self._require_auth()
+        if context is None:
+            return
+        if route == "/api/users":
+            self._users_post(context)
             return
         if not route.startswith("/api/"):
             self._send(404, {"ok": False, "error": f"未知路由：{route}"})
@@ -180,7 +247,7 @@ class MemoryHandler(BaseHTTPRequestHandler):
             self._send(400, {"ok": False, "error": "请求体必须是 JSON 对象（≤1 MiB）"})
             return
         try:
-            payload = self._dispatch(route, body)
+            payload = self._dispatch(route, body, context)
         except Exception as exc:  # noqa: BLE001 - 统一 500
             self._send(500, {"ok": False, "error": str(exc)})
             return
@@ -189,8 +256,36 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return
         self._send(200 if payload.get("ok") is not False else 400, payload)
 
-    def _dispatch(self, route: str, body: dict[str, Any]) -> dict[str, Any] | None:
-        data_dir = self.config["data_dir"]
+    def _users_post(self, context: dict[str, Any]) -> None:
+        """管理用户：create / delete / rotate（仅 admin）。"""
+        if not self._is_admin(context):
+            self._send(403, {"ok": False, "error": "forbidden", "message": "只有 admin 能管理用户。"})
+            return
+        body = self._body()
+        if body is None:
+            self._send(400, {"ok": False, "error": "请求体必须是 JSON 对象"})
+            return
+        action = str(body.get("action") or "create")
+        base = self.config["data_dir"]
+        try:
+            if action == "create":
+                result = users.create_user(base, str(body.get("name") or ""), str(body.get("role") or "user"))
+                if result.get("ok") and result.get("dataDir"):
+                    memory_store.ensure_layout(result["dataDir"])
+            elif action == "delete":
+                result = users.delete_user(base, str(body.get("id") or ""))
+            elif action == "rotate":
+                result = users.rotate_token(base, str(body.get("id") or ""))
+            else:
+                self._send(400, {"ok": False, "message": f"未知 action：{action}（create/delete/rotate）"})
+                return
+        except (OSError, ValueError) as exc:
+            self._send(500, {"ok": False, "error": str(exc)})
+            return
+        self._send(200 if result.get("ok") is not False else 400, result)
+
+    def _dispatch(self, route: str, body: dict[str, Any], context: dict[str, Any]) -> dict[str, Any] | None:
+        data_dir = context["dir"]
         if route == "/api/memory/write":
             return memory_store.write_entry(data_dir, body)
         if route == "/api/memory/read":
@@ -240,6 +335,11 @@ def serve(config: dict[str, Any], on_ready: "callable | None" = None) -> Threadi
     """建库并启动服务（供 main 与测试复用）。"""
     memory_store.ensure_layout(config["data_dir"])
     MemoryHandler.config = config
+    if config.get("multiUser"):
+        boot = users.ensure_admin(config["data_dir"])
+        if boot.get("created"):
+            sys.stderr.write("[memory] 多用户模式首次启动，已创建 admin 账号；令牌只显示这一次：\n")
+            sys.stderr.write(f"[memory]   {boot.get('token')}\n")
     server = ThreadingHTTPServer((config["host"], config["port"]), MemoryHandler)
     server.daemon_threads = True
     if on_ready is not None:
@@ -253,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default=None, help="监听地址，默认 127.0.0.1")
     parser.add_argument("--port", type=int, default=None, help="监听端口，默认 31799")
     parser.add_argument("--token", default=None, help="访问令牌（也可用 DSH_MEMORY_TOKEN）")
+    parser.add_argument("--multi-user", action="store_true", help="开启多用户（每用户独立记忆库）")
+    parser.add_argument("--admin-token", default=None, help="静态管理令牌（仅 /api/users 用）")
     parser.add_argument("--config", default=None, help="JSON 配置文件路径")
     args = parser.parse_args(argv)
     config = resolve_config(args)
