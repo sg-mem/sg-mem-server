@@ -264,7 +264,7 @@ def _read_entry_file(data_dir: str, path: str, uri: str) -> dict[str, Any] | Non
 def _normalize_type(entry_type: Any, uri: str) -> str | None:
     if isinstance(entry_type, str) and entry_type in MEMORY_TYPES:
         return entry_type
-    sub = "/".join(uri.split("/")[:2])
+    sub = "/".join(uri.split("/")[:-1])
     for name, directory in TYPE_DIRS.items():
         if directory == sub:
             return name

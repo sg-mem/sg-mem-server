@@ -165,6 +165,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(result["total"], 2)
 
 
+class LegacyDecisionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = os.path.join(self.tmp.name, "library")
+        os.makedirs(os.path.join(self.dir, "decisions"), exist_ok=True)
+        memory_store.ensure_layout(self.dir)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_legacy_single_type_decision_is_listed(self) -> None:
+        # v0.1 的决策记录 front-matter 是 type: single（不是 decision）：
+        # 扫描要按目录归成 decision，否则旧记录在记忆库里「消失」。
+        with open(os.path.join(self.dir, "decisions", "old.md"), "w", encoding="utf-8") as handle:
+            handle.write("---\nid: old\ntype: single\nquestion: \"旧问题\"\ncreated: 2026-12-01T10:00:00+08:00\n---\n\n# 旧问题\n")
+        entries = memory_store.scan_entries(self.dir)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["type"], "decision")
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
