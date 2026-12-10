@@ -42,7 +42,7 @@ import users
 import webui
 import search_store
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_BODY = 1024 * 1024
 DEFAULT_PORT = 31799
 

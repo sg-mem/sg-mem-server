@@ -48,7 +48,7 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 - **决策记录**：`/api/decisions` 写 `decisions/<id>.md` 并重建总览，作为审计证据。
 - **蒸馏**：`/api/distill` 把一段原文（对话、笔记、网页）用 LLM 抽成 1..N 条记忆。
 - **MCP-HTTP**：`POST /mcp` 暴露 `memory_*` 工具给非 DSH 的 agent。
-- **管理 GUI**：`GET /admin` 一页（概览、搜索、条目浏览、配置说明）。
+- **管理 GUI**：`GET /admin` 一页（令牌登录、概览、检索、Agent Bot、服务器决策、用户列表）。
 - **鉴权**：可选 `token`；只监听回环地址。
 
 ### 2.2 DSH 客户端（仓库 `dsh-sg-mem-client`）
@@ -223,7 +223,7 @@ source: "session:<决策会话 id>"
 配置字段（全部 `.volatile()`）与设置页字段见 `docs/client.md` §8–§9；
 `libraryPath` 为兼容旧配置保留，`memoryPath` 为空时才回落到它。
 
-## 7. MCP-HTTP（给其他 agent，**待实现**）
+## 7. MCP-HTTP（给其他 agent，已实现）
 
 - 端点：`POST /mcp`，JSON-RPC 2.0，`content-type: application/json`。
 - 支持：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`；
@@ -241,6 +241,18 @@ source: "session:<决策会话 id>"
 
 ```json
 {"mcpServers":{"dsh-memory":{"type":"http","url":"http://127.0.0.1:31799/mcp"}}}
+
+### 7.6 服务器 agent
+
+`agent` 配置段（字段缺省回退 `llm` 段）：
+
+```json
+{"agent":{"enabled":true,"baseURL":"https://api.deepseek.com/v1","apiKeyEnv":"DEEPSEEK_API_KEY","model":"deepseek-chat","maxEvidence":6,"timeout":60}}
+```
+
+- `memory_query`：检索证据 → LLM 综合回答；未启用/失败时 `mode:"retrieval"` + `note`，不报 500。
+- `decision_solve`：检索证据 → LLM 在候选项里选一个 → 写 `decisions/<id>.md`；agent 不可用时明确报错。
+- `/health` 带 `agent: {enabled, model, reason}`；`/api/agent/chat`（多步工具循环）见 `docs/agent-bot.md` 规划，尚未实现。
 ```
 
 ## 7.5 对话自动捕获
