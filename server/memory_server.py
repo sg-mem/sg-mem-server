@@ -38,6 +38,7 @@ import agent
 import embeddings
 import mcp_http
 import memory_store
+import setup
 import users
 import webui
 import search_store
@@ -118,6 +119,21 @@ class MemoryHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("location", location)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
+    def _loopback(self) -> bool:
+        address = self.client_address[0] if self.client_address else ""
+        return address in ("127.0.0.1", "::1", "::ffff:127.0.0.1") or address.startswith("127.")
+
+    def _setup_authorized(self) -> bool:
+        token = self.config.get("setupToken") or ""
+        header = self.headers.get("x-setup-token") or ""
+        return token != "" and hmac.compare_digest(header, token)
+
     def _send(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
         body = json_bytes(payload)
         self.send_response(status)
@@ -192,8 +208,27 @@ class MemoryHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
+        if route == "/setup":
+            if not self._loopback():
+                self._send(403, {"ok": False, "error": "安装向导只允许回环地址访问"})
+                return
+            if setup.completed(self.config):
+                self._redirect("/admin")
+                return
+            html = webui.SETUP_HTML.replace("__SETUP_TOKEN__", str(self.config.get("setupToken") or ""))
+            self._send_html(html)
+            return
         if route == "/admin":
             self._send_html(webui.HTML)
+            return
+        if route == "/api/setup/status":
+            if not self._loopback():
+                self._send(403, {"ok": False, "error": "安装向导只允许回环地址访问"})
+                return
+            if not self._setup_authorized():
+                self._send(403, {"ok": False, "error": "setupToken 无效"})
+                return
+            self._send(200, setup.status(self.config))
             return
         if route == "/health":
             self._health()
@@ -252,6 +287,9 @@ class MemoryHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
+        if route.startswith("/api/setup/"):
+            self._setup_post(route)
+            return
         context = self._require_auth()
         if context is None:
             return
@@ -285,6 +323,41 @@ class MemoryHandler(BaseHTTPRequestHandler):
             self._send(404, {"ok": False, "error": f"未知路由：{route}"})
             return
         self._send(200 if payload.get("ok") is not False else 400, payload)
+
+    def _setup_post(self, route: str) -> None:
+        """安装期 API：回环 + setupToken；完成后只读状态。"""
+        if not self._loopback():
+            self._send(403, {"ok": False, "error": "安装向导只允许回环地址访问"})
+            return
+        if not self._setup_authorized():
+            self._send(403, {"ok": False, "error": "setupToken 无效（重启服务后页面令牌会更新，请重新打开 /setup）"})
+            return
+        body = self._body()
+        if body is None:
+            self._send(400, {"ok": False, "error": "请求体必须是 JSON 对象"})
+            return
+        try:
+            if route == "/api/setup/status":
+                self._send(200, setup.status(self.config))
+                return
+            if route == "/api/setup/test":
+                kind = str(body.get("kind") or "")
+                payload = body.get("config") if isinstance(body.get("config"), dict) else {}
+                self._send(200, setup.probe(kind, payload, self.config))
+                return
+            if route == "/api/setup/apply":
+                if setup.completed(self.config):
+                    self._send(403, {"ok": False, "error": "安装已完成；改配置请编辑 .state/service.json 后重启"})
+                    return
+                self._send(200, setup.apply_setup(self.config, body))
+                return
+            if route == "/api/setup/selfcheck":
+                self._send(200, setup.selfcheck(self.config["data_dir"], self.config))
+                return
+        except Exception as exc:  # noqa: BLE001
+            self._send(500, {"ok": False, "error": str(exc)})
+            return
+        self._send(404, {"ok": False, "error": f"未知路由：{route}"})
 
     def _users_post(self, context: dict[str, Any]) -> None:
         """管理用户：create / delete / rotate（仅 admin）。"""
@@ -368,6 +441,7 @@ class MemoryHandler(BaseHTTPRequestHandler):
 def serve(config: dict[str, Any], on_ready: "callable | None" = None) -> ThreadingHTTPServer:
     """建库并启动服务（供 main 与测试复用）。"""
     memory_store.ensure_layout(config["data_dir"])
+    config.setdefault("setupToken", setup.new_setup_token())
     MemoryHandler.config = config
     if config.get("multiUser"):
         boot = users.ensure_admin(config["data_dir"])

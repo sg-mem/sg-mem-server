@@ -258,3 +258,140 @@ if (token) connect()
 </body>
 </html>
 '''
+
+
+SETUP_HTML = r'''<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sg-mem 安装向导</title>
+<style>
+  body { margin:0; font:14px/1.6 -apple-system,"Segoe UI",sans-serif; background:#0f1115; color:#e6e9ef; }
+  main { max-width:820px; margin:0 auto; padding:28px 18px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .muted { color:#8b93a1; }
+  .step { border:1px solid #262c36; border-radius:12px; background:#161a21; padding:16px; margin:16px 0; }
+  .step h2 { font-size:15px; margin:0 0 10px; }
+  label { display:block; margin:8px 0 4px; color:#b8c0cc; }
+  input[type=text], input[type=password] { width:100%; box-sizing:border-box; background:#0f1115; color:#e6e9ef; border:1px solid #262c36; border-radius:8px; padding:8px 10px; font:inherit; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#161a21; color:#e6e9ef; border:1px solid #262c36; border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
+  button.primary { border-color:#4c8dff; color:#4c8dff; }
+  pre { white-space:pre-wrap; word-break:break-word; background:#0f1115; border:1px solid #262c36; border-radius:8px; padding:10px; max-height:240px; overflow:auto; }
+  .ok { color:#3fb950; } .bad { color:#ff7b72; }
+</style>
+</head>
+<body>
+<main>
+  <h1>sg-mem 安装向导</h1>
+  <p class="muted">储存目录 / 嵌入模型（默认本地）/ LLM 模型 / 功能开关。完成后写入服务配置，需要重启服务生效。</p>
+  <div id="status" class="muted" style="margin:12px 0"></div>
+
+  <div class="step">
+    <h2>① 储存目录</h2>
+    <label>数据目录（绝对路径）</label>
+    <input id="dataDir" type="text" placeholder="/home/user/.dsh/decision_library">
+    <div class="row" style="margin-top:8px"><label style="margin:0"><input id="multiUser" type="checkbox"> 多用户（每用户独立库）</label>
+      <button id="probeStorage">检测目录</button><span id="outStorage" class="muted"></span></div>
+  </div>
+
+  <div class="step">
+    <h2>② 嵌入模型（默认本地）</h2>
+    <div class="row"><label style="margin:0"><input id="embeddingEnabled" type="checkbox"> 开启向量检索</label>
+      <span class="muted">本地服务：Ollama / llama.cpp 的 OpenAI 兼容接口</span></div>
+    <label>接口地址</label><input id="embeddingBase" type="text" value="http://127.0.0.1:11434/v1">
+    <label>模型</label><input id="embeddingModel" type="text" value="bge-m3">
+    <div class="row" style="margin-top:8px"><button id="probeEmbedding">检测嵌入</button><span id="outEmbedding" class="muted"></span></div>
+  </div>
+
+  <div class="step">
+    <h2>③ LLM 模型（服务器 agent / 蒸馏）</h2>
+    <label>接口地址</label><input id="llmBase" type="text" placeholder="https://api.deepseek.com/v1">
+    <label>模型</label><input id="llmModel" type="text" placeholder="deepseek-chat">
+    <label>密钥（直接填，或填环境变量名）</label>
+    <div class="row"><input id="llmKey" type="password" placeholder="sk-… 或 DEEPSEEK_API_KEY" style="flex:1;min-width:220px">
+      <label style="margin:0"><input id="llmKeyIsEnv" type="checkbox"> 这是环境变量名</label></div>
+    <div class="row" style="margin-top:8px"><button id="probeLLM">检测 LLM</button><span id="outLLM" class="muted"></span></div>
+  </div>
+
+  <div class="step">
+    <h2>④ 功能开关</h2>
+    <label><input id="captureEnabled" type="checkbox" checked> 对话自动捕获</label>
+    <label><input id="autoDistill" type="checkbox"> 捕获自动蒸馏（需要 LLM）</label>
+    <label><input id="agentEnabled" type="checkbox"> 服务器 agent（memory_query / decision_solve）</label>
+  </div>
+
+  <div class="row">
+    <button id="apply" class="primary">应用配置</button>
+    <button id="selfcheck">自检</button>
+    <span id="outApply" class="muted"></span>
+  </div>
+  <pre id="result" style="display:none"></pre>
+</main>
+<script>
+const setupToken = "__SETUP_TOKEN__"
+const $ = (id) => document.getElementById(id)
+const out = (id, ok, message) => { const node = $(id); node.className = ok ? 'ok' : 'bad'; node.textContent = message }
+
+async function call(path, payload) {
+  const response = await fetch(path, { method: payload === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-setup-token': setupToken }, body: payload === undefined ? undefined : JSON.stringify(payload) })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.message || body.error || ('HTTP ' + response.status))
+  return body
+}
+
+function storageConfig() { return { dataDir: $('dataDir').value.trim(), multiUser: $('multiUser').checked } }
+function embeddingConfig() { return { embedding: { enabled: $('embeddingEnabled').checked, provider: 'local', baseURL: $('embeddingBase').value.trim(), model: $('embeddingModel').value.trim() } } }
+function llmConfig() {
+  const key = $('llmKey').value.trim()
+  const section = { enabled: true, baseURL: $('llmBase').value.trim(), model: $('llmModel').value.trim() }
+  if (key) { if ($('llmKeyIsEnv').checked) section.apiKeyEnv = key; else section.apiKey = key }
+  return section
+}
+
+async function load() {
+  try {
+    const state = await call('/api/setup/status')
+    $('status').textContent = '当前数据目录：' + state.dataDir + (state.completed ? '（已完成安装）' : '')
+  } catch (error) { $('status').textContent = '状态读取失败：' + error.message }
+}
+
+async function probe(kind, config, outId) {
+  out(outId, false, '检测中…')
+  try { const result = await call('/api/setup/test', { kind, config }); out(outId, result.ok, result.ok ? '通过：' + JSON.stringify(result) : result.message) }
+  catch (error) { out(outId, false, error.message) }
+}
+
+async function apply() {
+  const config = { ...storageConfig(), ...embeddingConfig() }
+  const llm = llmConfig()
+  config.llm = llm
+  config.agent = { enabled: $('agentEnabled').checked, baseURL: llm.baseURL, model: llm.model, ...(llm.apiKey ? { apiKey: llm.apiKey } : {}), ...(llm.apiKeyEnv ? { apiKeyEnv: llm.apiKeyEnv } : {}) }
+  config.capture = { enabled: $('captureEnabled').checked, autoDistill: $('autoDistill').checked }
+  $('outApply').textContent = '写入中…'
+  try {
+    const result = await call('/api/setup/apply', config)
+    $('outApply').textContent = result.restartRequired ? '已写入配置，请重启 sg-mem 服务后访问 /admin' : '已写入'
+    $('result').style.display = 'block'
+    $('result').textContent = JSON.stringify(result, null, 2)
+  } catch (error) { $('outApply').textContent = '失败：' + error.message }
+}
+
+async function selfcheck() {
+  $('result').style.display = 'block'
+  $('result').textContent = '自检中…'
+  try { $('result').textContent = JSON.stringify(await call('/api/setup/selfcheck', {}), null, 2) }
+  catch (error) { $('result').textContent = '自检失败：' + error.message }
+}
+
+$('probeStorage').addEventListener('click', () => probe('storage', storageConfig(), 'outStorage'))
+$('probeEmbedding').addEventListener('click', () => probe('embedding', embeddingConfig(), 'outEmbedding'))
+$('probeLLM').addEventListener('click', () => probe('llm', { llm: llmConfig() }, 'outLLM'))
+$('apply').addEventListener('click', apply)
+$('selfcheck').addEventListener('click', selfcheck)
+load()
+</script>
+</body>
+</html>
+'''
