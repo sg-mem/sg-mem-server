@@ -1,0 +1,112 @@
+"""对话自动捕获：DSH 插件在 turn/end 上报，服务端脱敏后落 JSONL。
+
+存储：``<data>/captures/YYYY-MM-DD.jsonl``，一行一条轮次记录：
+
+```json
+{"receivedAt":"...","sessionId":"...","turn":3,"cwd":"...","title":"...",
+ "messages":[{"role":"user","content":"...","time":...}], "redacted":["SK"]}
+```
+
+- 捕获不依赖 LLM：LLM 关着也照存原文（脱敏后）。
+- 蒸馏是可选后处理：``capture.autoDistill=true`` 且 ``llm.enabled=true`` 才自动跑；
+  失败只写 note，捕获本身仍算成功。
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import threading
+
+import distill
+import redact
+
+_LOCK = threading.Lock()
+DEFAULT_MAX_CHARS = 4000
+
+
+def iso_now() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def captures_dir(data_dir: str) -> str:
+    return os.path.join(data_dir, "captures")
+
+
+def capture_path(data_dir: str, day: str | None = None) -> str:
+    day = day or datetime.datetime.now().astimezone().strftime("%Y-%m-%d")
+    return os.path.join(captures_dir(data_dir), f"{day}.jsonl")
+
+
+def store_capture(data_dir: str, payload: dict, capture_config: dict | None = None, llm_config: dict | None = None) -> dict:
+    """校验 + 脱敏 + 追加落盘；返回 ``{ok, stored, path, redacted, note?}``。"""
+    capture_config = capture_config or {}
+    if capture_config.get("enabled") is False:
+        return {"ok": False, "stored": 0, "note": "捕获已关闭（capture.enabled=false）"}
+    session_id = str(payload.get("sessionId") or "").strip()
+    if session_id == "":
+        return {"ok": False, "stored": 0, "note": "sessionId 不能为空"}
+    raw_messages = payload.get("messages")
+    if not isinstance(raw_messages, list) or not raw_messages:
+        return {"ok": True, "stored": 0, "note": "没有可捕获的消息"}
+
+    max_chars = int(capture_config.get("maxMessageChars") or DEFAULT_MAX_CHARS)
+    messages, kinds = redact.redact_messages(raw_messages, max_chars)
+    if not messages:
+        return {"ok": True, "stored": 0, "note": "脱敏后没有可存储的消息"}
+
+    record = {
+        "receivedAt": iso_now(),
+        "sessionId": session_id,
+        "turn": payload.get("turn"),
+        "cwd": str(payload.get("cwd") or ""),
+        "title": str(payload.get("title") or ""),
+        "source": str(payload.get("source") or "dsh"),
+        "messages": messages,
+        "redacted": kinds,
+    }
+    path = capture_path(data_dir)
+    os.makedirs(captures_dir(data_dir), exist_ok=True)
+    with _LOCK:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    note = None
+    if kinds:
+        note = f"已脱敏 {', '.join(kinds)}"
+    result = {"ok": True, "stored": len(messages), "path": path, "redacted": kinds}
+
+    if capture_config.get("autoDistill") is True:
+        transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+        try:
+            distilled = distill.distill(transcript, {**(llm_config or {}), "data_dir": data_dir}, source=f"capture:{session_id}")
+            result["distilled"] = distilled.get("written") or []
+            if distilled.get("note"):
+                note = "；".join(filter(None, [note, distilled["note"]]))
+        except Exception as error:  # noqa: BLE001 - 自动蒸馏失败不影响捕获
+            note = "；".join(filter(None, [note, f"自动蒸馏失败：{error}"]))
+    if note:
+        result["note"] = note
+    return result
+
+
+def count_captures(data_dir: str) -> dict:
+    """统计捕获行数/文件数（health 与 GUI 用）。"""
+    total = 0
+    files = 0
+    directory = captures_dir(data_dir)
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return {"lines": 0, "files": 0}
+    for name in names:
+        if not name.endswith(".jsonl"):
+            continue
+        files += 1
+        try:
+            with open(os.path.join(directory, name), "r", encoding="utf-8") as handle:
+                total += sum(1 for _ in handle)
+        except OSError:
+            continue
+    return {"lines": total, "files": files}

@@ -1,11 +1,11 @@
-# dsh 记忆库设计（v0.2）
+# sg-mem（简单记忆）设计（v0.2）
 
 > 状态：设计定稿中。后端核心（存储 / 检索 / 向量预留 / 决策记录）已实现并有单测；
 > MCP-HTTP、蒸馏、管理 GUI 按本文实现。DSH 客户端在 v0.2 里只保留「薄客户端」职责。
 
 ## 0. 一句话
 
-把原来的「决策库」升级成**全能记忆库**：记忆存进一个独立后台服务（Python，C/S 的 S），
+**sg-mem（简单记忆）**：Memory 存进一个独立后台服务（Python，C/S 的 S），
 DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其他 agent 用 MCP 接同一个服务。
 
 ```
@@ -51,7 +51,7 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 - **管理 GUI**：`GET /admin` 一页（概览、搜索、条目浏览、配置说明）。
 - **鉴权**：可选 `token`；只监听回环地址。
 
-### 2.2 DSH 客户端（本仓库 host 半边）
+### 2.2 DSH 客户端（仓库 `dsh-sg-mem-client`）
 
 - 注册 **6 个常规记忆工具**：`memory_write / read / edit / search / list / forget`，
   实现就是调后端 REST（见 §6）。
@@ -232,6 +232,11 @@ source: "session:<决策会话 id>"
 ```json
 {"mcpServers":{"dsh-memory":{"type":"http","url":"http://127.0.0.1:31799/mcp"}}}
 ```
+
+## 7.5 对话自动捕获
+
+DSH 客户端在 `turn/end` 把本轮 user/assistant 文本上报 `POST /api/capture`；服务端脱敏后落
+`captures/YYYY-MM-DD.jsonl`，可选 LLM 蒸馏成记忆条目。详见 [`capture.md`](capture.md)。
 
 ## 8. 启动与配置
 

@@ -32,6 +32,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
+import capture
+import distill
 import embeddings
 import memory_store
 import search_store
@@ -66,12 +68,17 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
     port = int(args.port or os.environ.get("DSH_MEMORY_PORT") or file_cfg.get("port") or DEFAULT_PORT)
     token = args.token if args.token is not None else (os.environ.get("DSH_MEMORY_TOKEN") or file_cfg.get("token") or "")
     embedding = file_cfg.get("embedding") if isinstance(file_cfg.get("embedding"), dict) else {}
+    llm = file_cfg.get("llm") if isinstance(file_cfg.get("llm"), dict) else {}
+    capture_cfg = file_cfg.get("capture") if isinstance(file_cfg.get("capture"), dict) else {}
+    capture_cfg.setdefault("enabled", True)
     return {
         "host": str(host),
         "port": port,
         "data_dir": os.path.abspath(os.path.expanduser(str(data_dir))),
         "token": str(token),
         "embedding": embedding,
+        "llm": llm,
+        "capture": capture_cfg,
     }
 
 
@@ -144,16 +151,18 @@ class MemoryHandler(BaseHTTPRequestHandler):
                 counts: dict[str, int] = {}
                 for entry in entries:
                     counts[entry["type"]] = counts.get(entry["type"], 0) + 1
+                capture_stats = capture.count_captures(data_dir)
                 ok = True
                 error = None
             except Exception as exc:  # noqa: BLE001 - health 不抛
-                counts, ok, error = {}, False, str(exc)
+                counts, capture_stats, ok, error = {}, {"lines": 0, "files": 0}, False, str(exc)
             self._send(200, {
                 "ok": ok,
                 "version": VERSION,
                 "dataDir": data_dir,
                 "counts": counts,
                 "embedding": {"enabled": bool(self.config.get("embedding", {}).get("enabled")), "ready": ready, "reason": reason},
+                "capture": capture_stats,
                 "error": error,
             }, {"access-control-allow-origin": "*"})
             return
@@ -216,6 +225,14 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return memory_store.render_overview(data_dir)
         if route == "/api/decisions":
             return memory_store.write_decision(data_dir, body)
+        if route == "/api/capture":
+            return capture.store_capture(data_dir, body, self.config.get("capture") or {}, self.config.get("llm") or {})
+        if route == "/api/distill":
+            text = str(body.get("text") or "")
+            if text.strip() == "":
+                return {"ok": False, "message": "text 不能为空。"}
+            llm_config = {**(self.config.get("llm") or {}), "data_dir": data_dir}
+            return distill.distill(text, llm_config, source=str(body.get("source") or "api"), max_entries=int(body.get("max") or 8))
         return None
 
 
