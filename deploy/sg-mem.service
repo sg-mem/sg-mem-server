@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/data/ai/dsh/sg-mem
-ExecStart=/usr/bin/python3 /data/ai/dsh/sg-mem/server/memory_server.py --host 192.168.4.107 --data-dir /data/ai/dsh/decision_library --port 31799
+WorkingDirectory=/data/ai/sg-mem/sg-mem-server
+ExecStart=/usr/bin/python3 /data/ai/sg-mem/sg-mem-server/server/memory_server.py --host 192.168.4.107 --data-dir /data/ai/dsh/decision_library --port 31799
 Restart=on-failure
 RestartSec=2
 Environment=DSH_MEMORY_QUIET=1
