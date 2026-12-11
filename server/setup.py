@@ -36,12 +36,30 @@ def new_setup_token() -> str:
     return "setup_" + secrets.token_hex(16)
 
 
-def service_config_path(data_dir: str) -> str:
-    return os.path.join(data_dir, ".state", "service.json")
+def default_config_path() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "sg-mem", "service.json")
 
 
-def read_service_config(data_dir: str) -> dict[str, Any]:
-    path = service_config_path(data_dir)
+def service_config_path(data_dir: str, config_path: str | None = None) -> str:
+    if config_path:
+        return os.path.abspath(os.path.expanduser(config_path))
+    # 兼容旧版：配置曾放在 <data_dir>/.state/service.json
+    legacy = os.path.join(data_dir, ".state", "service.json")
+    if os.path.isfile(legacy):
+        return legacy
+    preferred = default_config_path()
+    parent = os.path.dirname(preferred)
+    if os.path.isdir(parent) and os.access(parent, os.W_OK | os.X_OK):
+        return preferred
+    # XDG 目录不可写（受限环境/测试）时回退旧位置
+    if os.access(os.path.dirname(os.path.dirname(legacy)) or data_dir, os.W_OK | os.X_OK) or os.path.isdir(data_dir):
+        return legacy
+    return preferred
+
+
+def read_service_config(data_dir: str, config_path: str | None = None) -> dict[str, Any]:
+    path = service_config_path(data_dir, config_path)
     if not os.path.isfile(path):
         return {}
     try:
@@ -59,7 +77,7 @@ def completed(config: dict[str, Any]) -> bool:
 
 def status(config: dict[str, Any]) -> dict[str, Any]:
     data_dir = config["data_dir"]
-    file_cfg = read_service_config(data_dir)
+    file_cfg = read_service_config(data_dir, config.get("config_path"))
     agent_enabled, agent_reason = agent.ready(config)
     embedding_enabled, embedding_reason = embeddings.embedding_ready(config.get("embedding") or {})
     try:
@@ -140,7 +158,10 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     if multi_user is not None and not isinstance(multi_user, bool):
         return {"ok": False, "message": "multiUser 必须是布尔值"}
     os.makedirs(data_dir, exist_ok=True)
-    file_cfg = read_service_config(data_dir)
+    config_path = str(config.get("config_path") or service_config_path(data_dir))
+    # 读取现有配置（保留未知字段/令牌）
+    file_cfg = read_service_config(data_dir, config_path)
+    file_cfg["dataDir"] = data_dir
     file_cfg["multiUser"] = bool(multi_user if multi_user is not None else file_cfg.get("multiUser", False))
     for key in ("embedding", "agent", "llm", "capture"):
         value = body.get(key)
@@ -149,8 +170,14 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             file_cfg[key] = merged
     file_cfg.setdefault("capture", {"enabled": True})
     file_cfg["setup"] = {"version": VERSION, "completedAt": iso_now()}
-    path = service_config_path(data_dir)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # 写入目标：优先配置路径（与记忆库目录分离）；不可写则回退旧位置
+    path = os.path.abspath(os.path.expanduser(config_path))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    except OSError:
+        path = os.path.join(data_dir, ".state", "service.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        config_path = path
     temporary = path + ".tmp"
     with open(temporary, "w", encoding="utf-8") as handle:
         history = json.dumps(file_cfg, ensure_ascii=False, indent=2) + "\n"
@@ -159,7 +186,7 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         os.fsync(handle.fileno())
     os.replace(temporary, path)
     return {"ok": True, "dataDir": data_dir, "restartRequired": True, "configPath": path,
-            "next": "重启 sg-mem 服务后访问 /admin；如需保留当前连接，先确认新数据目录已就绪。"}
+            "next": "配置已保存。点“重启服务”立即生效（或手动重启 sg-mem 服务）。"}
 
 
 def selfcheck(data_dir: str, config: dict[str, Any]) -> dict[str, Any]:

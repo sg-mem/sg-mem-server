@@ -395,6 +395,7 @@ SETUP_HTML = r'''<!doctype html>
   <div class="row">
     <button id="apply" class="primary">应用配置</button>
     <button id="selfcheck">自检</button>
+    <button id="restart">重启服务</button>
     <span id="outApply" class="muted"></span>
   </div>
   <pre id="result" style="display:none"></pre>
@@ -442,10 +443,19 @@ async function apply() {
   $('outApply').textContent = '写入中…'
   try {
     const result = await call('/api/setup/apply', config)
-    $('outApply').textContent = result.restartRequired ? '已写入配置，请重启 sg-mem 服务后访问 /admin' : '已写入'
+    $('outApply').textContent = result.restartRequired ? '已写入配置，可点击“重启服务”立即生效' : '已写入'
     $('result').style.display = 'block'
     $('result').textContent = JSON.stringify(result, null, 2)
   } catch (error) { $('outApply').textContent = '失败：' + error.message }
+}
+
+async function restartServer() {
+  $('outApply').textContent = '正在重启服务…'
+  try {
+    const result = await call('/api/setup/restart', {})
+    $('outApply').textContent = result.message || '服务正在重启…'
+    setTimeout(() => { location.href = '/admin' }, 2500)
+  } catch (error) { $('outApply').textContent = '重启失败：' + error.message }
 }
 
 async function selfcheck() {
@@ -460,6 +470,7 @@ $('probeEmbedding').addEventListener('click', () => probe('embedding', embedding
 $('probeLLM').addEventListener('click', () => probe('llm', { llm: llmConfig() }, 'outLLM'))
 $('apply').addEventListener('click', apply)
 $('selfcheck').addEventListener('click', selfcheck)
+$('restart').addEventListener('click', restartServer)
 load()
 </script>
 </body>

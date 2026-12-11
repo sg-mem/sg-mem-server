@@ -49,6 +49,11 @@ MAX_BODY = 1024 * 1024
 DEFAULT_PORT = 31799
 
 
+def default_config_path() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "sg-mem", "service.json")
+
+
 def load_config_file(path: str | None) -> dict[str, Any]:
     """读 JSON 配置文件；坏文件直接报错，免得带病启动。"""
     if not path:
@@ -62,14 +67,27 @@ def load_config_file(path: str | None) -> dict[str, Any]:
 
 def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
     """命令行 / 环境 / 配置文件合并成最终配置。"""
-    file_cfg = load_config_file(args.config) if args.config else {}
+    explicit_config = args.config or os.environ.get("DSH_MEMORY_CONFIG")
+    config_path = os.path.abspath(os.path.expanduser(explicit_config)) if explicit_config else default_config_path()
+    file_cfg: dict[str, Any] = {}
+    if explicit_config:
+        file_cfg = load_config_file(explicit_config)
+    elif os.path.exists(config_path):
+        file_cfg = load_config_file(config_path)
+    # 兼容旧版：配置曾放在 <data_dir>/.state/service.json
+    legacy_path = None
     data_dir = (args.data_dir or os.environ.get("DSH_MEMORY_DATA")
                 or file_cfg.get("dataDir")
                 or os.path.join(os.path.expanduser("~"), ".dsh", "memory-library"))
-    if not args.config:
-        candidate = os.path.join(data_dir, ".state", "service.json")
-        if os.path.exists(candidate):
-            file_cfg = load_config_file(candidate)
+    if not file_cfg:
+        legacy_path = os.path.join(os.path.abspath(os.path.expanduser(str(data_dir))), ".state", "service.json")
+        if os.path.exists(legacy_path):
+            file_cfg = load_config_file(legacy_path)
+            config_path = legacy_path
+    elif not explicit_config and not os.path.exists(config_path):
+        # 已从别处拿到 file_cfg（不太会发生），保持 config_path
+        pass
+    # 若显式/默认配置存在但没写 dataDir，同时旧位置有 dataDir 配置，不覆盖；data_dir 以命令行/环境优先
     host = args.host or os.environ.get("DSH_MEMORY_HOST") or file_cfg.get("host") or "127.0.0.1"
     port = int(args.port or os.environ.get("DSH_MEMORY_PORT") or file_cfg.get("port") or DEFAULT_PORT)
     token = args.token if args.token is not None else (os.environ.get("DSH_MEMORY_TOKEN") or file_cfg.get("token") or "")
@@ -86,6 +104,7 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
         "host": str(host),
         "port": port,
         "data_dir": os.path.abspath(os.path.expanduser(str(data_dir))),
+        "config_path": os.path.abspath(os.path.expanduser(str(config_path))),
         "token": str(token),
         "adminToken": str(admin_token),
         "multiUser": bool(multi_user),
@@ -364,10 +383,11 @@ class MemoryHandler(BaseHTTPRequestHandler):
                 self._send(200, setup.probe(kind, payload, self.config))
                 return
             if route == "/api/setup/apply":
-                if setup.completed(self.config):
-                    self._send(403, {"ok": False, "error": "安装已完成；改配置请编辑 .state/service.json 后重启"})
-                    return
                 self._send(200, setup.apply_setup(self.config, body))
+                return
+            if route == "/api/setup/restart":
+                restart_self(self.server)
+                self._send(200, {"ok": True, "message": "服务正在重启…"})
                 return
             if route == "/api/setup/selfcheck":
                 self._send(200, setup.selfcheck(self.config["data_dir"], self.config))
@@ -447,6 +467,11 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return agent.record_answer(data_dir, body)
         if route == "/api/decisions":
             return memory_store.write_decision(data_dir, body)
+        if route == "/api/admin/restart":
+            if not self._is_admin(context):
+                return {"ok": False, "error": "forbidden", "message": "只有 admin 能重启服务。"}
+            restart_self(self.server)
+            return {"ok": True, "message": "服务正在重启…"}
         if route == "/api/capture":
             return capture.store_capture(data_dir, body, self.config.get("capture") or {}, self.config.get("llm") or {})
         if route == "/api/distill":
@@ -456,6 +481,21 @@ class MemoryHandler(BaseHTTPRequestHandler):
             llm_config = {**(self.config.get("llm") or {}), "data_dir": data_dir}
             return distill.distill(text, llm_config, source=str(body.get("source") or "api"), max_entries=int(body.get("max") or 8))
         return None
+
+
+def restart_self(server: ThreadingHTTPServer) -> None:
+    """重启当前服务进程（尽力保留原命令行）。"""
+    def _do() -> None:
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+        try:
+            server.server_close()
+        except Exception:
+            pass
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    threading.Thread(target=_do, daemon=True).start()
 
 
 def serve(config: dict[str, Any], on_ready: "callable | None" = None) -> ThreadingHTTPServer:
