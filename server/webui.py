@@ -107,6 +107,7 @@ HTML = r'''<!doctype html>
 <div id="appArea" style="display:none">
 <section id="overview">
   <div class="cards" id="cards"></div>
+  <div id="setupChecklist" class="item" style="margin-top:14px;display:none"></div>
   <p class="muted" id="overviewNote"></p>
 </section>
 
@@ -333,7 +334,7 @@ async function loadUsers() {
 
 document.querySelectorAll('.tab').forEach((button) => button.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === button))
-  document.querySelectorAll('main > section').forEach((section) => { section.hidden = section.id !== button.dataset.tab })
+  document.querySelectorAll('#appArea section').forEach((section) => { section.hidden = section.id !== button.dataset.tab })
 }))
 $('connect').addEventListener('click', connect)
 $('loginBtn').addEventListener('click', connect)
@@ -383,9 +384,42 @@ $('usersRefresh').addEventListener('click', loadUsers)
 function syncSEmbeddingMode(){ const remote=$('sEmbeddingMode').value==='remote'; $('sEmbeddingRemote').style.display=remote?'block':'none' }
 $('sEmbeddingMode').addEventListener('change', syncSEmbeddingMode)
 
+let configStatus = null
+
+function renderChecklist() {
+  const box = $('setupChecklist')
+  if (!configStatus) { box.style.display = 'none'; return }
+  const h = configStatus
+  const emb = h.embedding || {}
+  const llm = h.llm || {}
+  const agent = h.agent || {}
+  const cap = h.capture || {}
+  const items = [
+    { ok: !!(health && health.user), title: '管理员已初始化并登录', desc: '后台已可用。', action: null },
+    { ok: !!(h.dataDir), title: '存储目录已设置', desc: h.dataDir ? ('当前：' + h.dataDir) : '请在设置中填写记忆库目录。', action: 'settings' },
+    { ok: !emb.enabled || !!(emb.baseURL && emb.model), title: '检索方式已确认', desc: emb.enabled ? ('向量检索：' + (emb.model || '未填模型') + ' @ ' + (emb.baseURL || '未填地址')) : '当前使用本程序内置关键词检索（无需外部模型）。', action: 'settings' },
+    { ok: !!(llm.baseURL && llm.model), title: 'LLM 已配置（可选）', desc: (llm.baseURL && llm.model) ? ('已配置：' + llm.model) : '未配置 LLM；不影响基础记忆存储/检索，但 Agent Bot 与自动蒸馏不可用。', action: 'settings', optional: true },
+    { ok: !agent.enabled || !!(llm.baseURL && llm.model), title: 'Agent Bot 已确认（可选）', desc: agent.enabled ? '已启用服务器 Agent。' : '未启用；可在设置中开启（需要 LLM）。', action: 'settings', optional: true },
+    { ok: cap.enabled !== false, title: '对话捕获已确认', desc: cap.enabled !== false ? '对话捕获已开启。' : '对话捕获已关闭。', action: 'settings', optional: true },
+  ]
+  const pending = items.filter(x => !x.ok)
+  box.style.display = 'block'
+  box.innerHTML = '<h3 style="margin:0 0 8px;font-size:15px">完善信息 <span class="muted" style="font-weight:400;font-size:13px">(' + (items.length - pending.length) + '/' + items.length + ' 已完成)</span></h3>'
+    + '<div class="list" style="margin-top:8px">' + items.map(x => {
+      const icon = x.ok ? '✅' : (x.optional ? '⬜' : '⚠️')
+      const go = (!x.ok && x.action) ? ' <button data-goto="' + esc(x.action) + '" style="padding:2px 10px;font-size:12px">去设置</button>' : ''
+      return '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><div><span style="margin-right:8px">' + icon + '</span><b style="font-size:14px">' + esc(x.title) + '</b>' + go + '</div><div class="muted" style="margin:4px 0 0 26px">' + esc(x.desc) + '</div></div>'
+    }).join('') + '</div>'
+  box.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === btn.dataset.goto))
+    document.querySelectorAll('#appArea section').forEach(s => { s.hidden = s.id !== btn.dataset.goto })
+  }))
+}
+
 async function loadSettings() {
   try {
     const h = await api('/api/admin/config', {action:'read'})
+    configStatus = h
     $('sDataDir').value = h.dataDir || '/data/ai/dsh/decision_library'
     $('sMultiUser').checked = !!h.multiUser
     const emb = h.embedding || {}
@@ -401,6 +435,7 @@ async function loadSettings() {
     $('sAutoDistill').checked = !!cap.autoDistill
     syncSEmbeddingMode()
     $('sMsg').textContent = '已加载'
+    renderChecklist()
   } catch (e) { $('sMsg').textContent = '加载失败：' + e.message; $('sMsg').className='err' }
 }
 
