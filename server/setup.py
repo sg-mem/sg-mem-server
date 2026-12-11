@@ -84,6 +84,8 @@ def status(config: dict[str, Any]) -> dict[str, Any]:
         user_count = len(users.list_users(data_dir)) if config.get("multiUser") else 0
     except Exception:  # noqa: BLE001 - 状态不抛
         user_count = 0
+    emb = config.get("embedding") if isinstance(config.get("embedding"), dict) else {}
+    llm_cfg = config.get("llm") if isinstance(config.get("llm"), dict) else {}
     return {
         "ok": True,
         "completed": completed(file_cfg),
@@ -91,7 +93,8 @@ def status(config: dict[str, Any]) -> dict[str, Any]:
         "multiUser": bool(config.get("multiUser")),
         "usersExist": user_count,
         "agent": {"enabled": agent_enabled, "reason": agent_reason, "model": agent.resolve_agent_config(config).get("model")},
-        "embedding": {"enabled": embedding_enabled, "reason": embedding_reason},
+        "embedding": {"enabled": embedding_enabled, "reason": embedding_reason, "baseURL": emb.get("baseURL"), "model": emb.get("model")},
+        "llm": {"baseURL": llm_cfg.get("baseURL"), "model": llm_cfg.get("model")},
         "capture": config.get("capture") or {},
         "restartRequired": False,
     }

@@ -355,7 +355,7 @@ SETUP_HTML = r'''<!doctype html>
 <body>
 <main>
   <h1>sg-mem 安装向导</h1>
-  <p class="muted">储存目录 / 嵌入模型（默认本地）/ LLM 模型 / 功能开关。完成后写入服务配置，需要重启服务生效。</p>
+  <p class="muted">配置记忆库目录、检索方式、可选 LLM 与功能开关。配置与记忆目录分开保存；保存后会自动重启服务生效。</p>
   <div id="status" class="muted" style="margin:12px 0"></div>
 
   <div class="step">
@@ -367,18 +367,44 @@ SETUP_HTML = r'''<!doctype html>
   </div>
 
   <div class="step">
-    <h2>② 嵌入模型（默认本地）</h2>
-    <div class="row"><label style="margin:0"><input id="embeddingEnabled" type="checkbox"> 开启向量检索</label>
-      <span class="muted">本地服务：Ollama / llama.cpp 的 OpenAI 兼容接口</span></div>
-    <label>接口地址</label><input id="embeddingBase" type="text" value="http://127.0.0.1:11434/v1">
-    <label>模型</label><input id="embeddingModel" type="text" value="bge-m3">
-    <div class="row" style="margin-top:8px"><button id="probeEmbedding">检测嵌入</button><span id="outEmbedding" class="muted"></span></div>
+    <h2>② 检索方式</h2>
+    <label>模式</label>
+    <select id="embeddingMode" style="width:100%;box-sizing:border-box;background:#0f1115;color:#e6e9ef;border:1px solid #262c36;border-radius:8px;padding:8px 10px;font:inherit">
+      <option value="builtin">内置关键词检索（本程序内置，无需模型/无需外部服务）</option>
+      <option value="remote">向量检索（OpenAI 兼容嵌入接口，可接本机 Ollama/LM Studio 或在线 API）</option>
+    </select>
+    <div id="embeddingRemote" style="display:none;margin-top:8px">
+      <label>接口地址</label><input id="embeddingBase" type="text" value="http://127.0.0.1:11434/v1" placeholder="http://127.0.0.1:11434/v1">
+      <label>模型</label>
+      <input id="embeddingModel" type="text" value="bge-m3" list="embeddingModelList" placeholder="选择或输入模型名">
+      <datalist id="embeddingModelList">
+        <option value="bge-m3"></option>
+        <option value="nomic-embed-text"></option>
+        <option value="text-embedding-3-small"></option>
+        <option value="text-embedding-3-large"></option>
+        <option value="bge-large-zh-v1.5"></option>
+      </datalist>
+      <div class="row" style="margin-top:8px"><button id="probeEmbedding">检测嵌入</button><span id="outEmbedding" class="muted"></span></div>
+    </div>
+    <p class="muted" id="embeddingBuiltinHint" style="margin:8px 0 0">当前使用本程序内置的关键词检索，无需额外模型。</p>
   </div>
 
   <div class="step">
     <h2>③ LLM 模型（服务器 agent / 蒸馏）</h2>
-    <label>接口地址</label><input id="llmBase" type="text" placeholder="https://api.deepseek.com/v1">
-    <label>模型</label><input id="llmModel" type="text" placeholder="deepseek-chat">
+    <p class="muted" style="margin:0 0 8px">可选。填写后可启用服务器 agent（memory_query 综合回答）与自动蒸馏；不填也能正常使用记忆存储与关键词检索。</p>
+    <label>接口地址</label><input id="llmBase" type="text" placeholder="https://api.deepseek.com/v1" list="llmBaseList">
+    <datalist id="llmBaseList">
+      <option value="https://api.deepseek.com/v1"></option>
+      <option value="https://api.openai.com/v1"></option>
+      <option value="http://127.0.0.1:11434/v1"></option>
+    </datalist>
+    <label>模型</label><input id="llmModel" type="text" placeholder="deepseek-chat" list="llmModelList">
+    <datalist id="llmModelList">
+      <option value="deepseek-chat"></option>
+      <option value="deepseek-reasoner"></option>
+      <option value="gpt-4o-mini"></option>
+      <option value="qwen2.5:7b"></option>
+    </datalist>
     <label>密钥（直接填，或填环境变量名）</label>
     <div class="row"><input id="llmKey" type="password" placeholder="sk-… 或 DEEPSEEK_API_KEY" style="flex:1;min-width:220px">
       <label style="margin:0"><input id="llmKeyIsEnv" type="checkbox"> 这是环境变量名</label></div>
@@ -413,7 +439,9 @@ async function call(path, payload) {
 }
 
 function storageConfig() { return { dataDir: $('dataDir').value.trim(), multiUser: $('multiUser').checked } }
-function embeddingConfig() { return { embedding: { enabled: $('embeddingEnabled').checked, provider: 'local', baseURL: $('embeddingBase').value.trim(), model: $('embeddingModel').value.trim() } } }
+function embeddingMode() { return $('embeddingMode').value }
+function syncEmbeddingMode() { const remote = embeddingMode() === 'remote'; $('embeddingRemote').style.display = remote ? 'block' : 'none'; $('embeddingBuiltinHint').style.display = remote ? 'none' : 'block' }
+function embeddingConfig() { return { embedding: { enabled: embeddingMode() === 'remote', provider: 'openai-compatible', baseURL: $('embeddingBase').value.trim(), model: $('embeddingModel').value.trim() } } }
 function llmConfig() {
   const key = $('llmKey').value.trim()
   const section = { enabled: true, baseURL: $('llmBase').value.trim(), model: $('llmModel').value.trim() }
@@ -425,6 +453,14 @@ async function load() {
   try {
     const state = await call('/api/setup/status')
     $('status').textContent = '当前数据目录：' + state.dataDir + (state.completed ? '（已完成安装）' : '')
+    const emb = state.embedding || {}
+    $('embeddingMode').value = emb.enabled ? 'remote' : 'builtin'
+    if (emb.baseURL) $('embeddingBase').value = emb.baseURL
+    if (emb.model) $('embeddingModel').value = emb.model
+    syncEmbeddingMode()
+    const llm = state.llm || {}
+    if (llm.baseURL) $('llmBase').value = llm.baseURL
+    if (llm.model) $('llmModel').value = llm.model
   } catch (error) { $('status').textContent = '状态读取失败：' + error.message }
 }
 
@@ -443,19 +479,25 @@ async function apply() {
   $('outApply').textContent = '写入中…'
   try {
     const result = await call('/api/setup/apply', config)
-    $('outApply').textContent = result.restartRequired ? '已写入配置，可点击“重启服务”立即生效' : '已写入'
     $('result').style.display = 'block'
     $('result').textContent = JSON.stringify(result, null, 2)
+    if (result.restartRequired) {
+      $('outApply').textContent = '已写入配置，正在重启服务…'
+      await restartServer(true)
+    } else {
+      $('outApply').textContent = '已写入，即将进入管理台…'
+      setTimeout(() => { location.href = '/admin' }, 800)
+    }
   } catch (error) { $('outApply').textContent = '失败：' + error.message }
 }
 
-async function restartServer() {
+async function restartServer(auto) {
   $('outApply').textContent = '正在重启服务…'
   try {
     const result = await call('/api/setup/restart', {})
-    $('outApply').textContent = result.message || '服务正在重启…'
+    $('outApply').textContent = (result.message || '服务正在重启…') + ' 即将进入管理台…'
     setTimeout(() => { location.href = '/admin' }, 2500)
-  } catch (error) { $('outApply').textContent = '重启失败：' + error.message }
+  } catch (error) { $('outApply').textContent = '重启失败：' + error.message + (auto ? '（配置已保存，可手动重启后进入 /admin）' : '') }
 }
 
 async function selfcheck() {
@@ -467,6 +509,7 @@ async function selfcheck() {
 
 $('probeStorage').addEventListener('click', () => probe('storage', storageConfig(), 'outStorage'))
 $('probeEmbedding').addEventListener('click', () => probe('embedding', embeddingConfig(), 'outEmbedding'))
+$('embeddingMode').addEventListener('change', syncEmbeddingMode)
 $('probeLLM').addEventListener('click', () => probe('llm', { llm: llmConfig() }, 'outLLM'))
 $('apply').addEventListener('click', apply)
 $('selfcheck').addEventListener('click', selfcheck)
