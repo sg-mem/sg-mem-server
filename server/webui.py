@@ -99,7 +99,7 @@ HTML = r'''<!doctype html>
 </section>
 
 <section id="users" hidden>
-  <div class="row"><button id="usersRefresh">刷新用户</button><span class="muted">需要管理员令牌（/api/users 只对 admin 开放）</span></div>
+  <div class="row"><button id="usersRefresh">刷新用户</button><span class="muted">需要管理员登录（/api/users 只对 admin 开放）</span></div>
   <div class="list" id="usersList"></div>
 </section>
 </main>
