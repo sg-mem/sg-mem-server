@@ -154,6 +154,37 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     return parsed
 
 
+def record_answer(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """记录一条决策答案（不调用 LLM）；供 dsh_decision_answer / REST 使用。"""
+    question = str(payload.get("question") or "").strip()
+    if question == "":
+        return {"ok": False, "message": "question 不能为空。"}
+    labels = _option_labels(payload.get("options"))
+    selected_raw = payload.get("selected")
+    selected = [str(item) for item in selected_raw] if isinstance(selected_raw, list) else ([str(selected_raw)] if selected_raw else [])
+    answer_raw = payload.get("answer")
+    answer = [str(item) for item in answer_raw] if isinstance(answer_raw, list) else ([str(answer_raw)] if answer_raw else [])
+    rationale = str(payload.get("rationale") or "").strip()
+    confidence = payload.get("confidence")
+    confidence = float(confidence) if isinstance(confidence, (int, float)) else None
+    record: dict[str, Any] = {
+        "question": question,
+        "options": labels,
+        "selected": selected,
+        "answer": answer,
+        "rationale": rationale,
+        "status": str(payload.get("status") or ("decided" if (selected or answer) else "open")),
+        "session": "server-agent",
+    }
+    if payload.get("id"):
+        record["id"] = str(payload["id"])
+    if confidence is not None:
+        record["confidence"] = confidence
+    if payload.get("callerCwd") is not None:
+        record["callerCwd"] = str(payload["callerCwd"])
+    return memory_store.write_decision(data_dir, record)
+
+
 def _option_labels(options: Any) -> list[str]:
     labels: list[str] = []
     for option in options or []:

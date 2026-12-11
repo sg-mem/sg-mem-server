@@ -90,8 +90,8 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "decision_solve",
-        "description": "服务器端决策：agent 根据记忆从选项里选一个，落库为决策记录（需要服务端启用 agent）。",
+        "name": "decision_ask",
+        "description": "服务器端决策（dsh 特色）：agent 根据记忆从选项里选一个，落库为决策记录（需要服务端启用 agent）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -101,6 +101,23 @@ TOOLS: list[dict[str, Any]] = [
                 "limit": {"type": "number"},
             },
             "required": ["question", "options"],
+        },
+    },
+    {
+        "name": "decision_answer",
+        "description": "记录一条决策答案（不调用 LLM）：把问题、选项、选择/回答、理由落库为决策记录。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "selected": {"type": ["string", "array"], "items": {"type": "string"}},
+                "answer": {"type": ["string", "array"], "items": {"type": "string"}},
+                "rationale": {"type": "string"},
+                "confidence": {"type": "number"},
+                "id": {"type": "string"},
+            },
+            "required": ["question"],
         },
     },
 ]
@@ -138,8 +155,10 @@ def call_tool(data_dir: str, name: str, args: dict[str, Any], config: dict[str, 
         return memory_store.forget_entry(data_dir, args)
     if name == "memory_query":
         return agent.memory_query(data_dir, args, config)
-    if name == "decision_solve":
+    if name == "decision_ask":
         return agent.decide(data_dir, args, config)
+    if name == "decision_answer":
+        return agent.record_answer(data_dir, args)
     raise ValueError(f"未知工具：{name}")
 
 

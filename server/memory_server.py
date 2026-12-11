@@ -172,6 +172,10 @@ class MemoryHandler(BaseHTTPRequestHandler):
         user = users.verify_token(data_dir, bearer)
         if user is None:
             return None
+        claimed = (self.headers.get("x-sg-mem-user-id") or self.headers.get("x-sg-mem-user") or "").strip()
+        if claimed and claimed != str(user.get("id")):
+            return {"kind": "denied", "status": 403,
+                    "message": "user_id 与令牌不匹配：user_id 必须是该令牌所属用户。"}
         directory = users.user_data_dir(data_dir, user["id"])
         os.makedirs(directory, exist_ok=True)
         if not os.path.exists(os.path.join(directory, "MEMORY.md")):
@@ -195,6 +199,10 @@ class MemoryHandler(BaseHTTPRequestHandler):
     def _require_auth(self) -> dict[str, Any] | None:
         context = self._context()
         if context is not None:
+            if context.get("kind") == "denied":
+                self._send(int(context.get("status") or 403), {"ok": False, "error": "forbidden",
+                                                               "message": context.get("message") or "无权访问"})
+                return None
             return context
         if self.config.get("multiUser"):
             self._send(401, {"ok": False, "error": "unauthorized",
@@ -430,8 +438,10 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return memory_store.render_overview(data_dir)
         if route == "/api/memory/query":
             return agent.memory_query(data_dir, body, self.config)
-        if route == "/api/decision/solve":
+        if route in ("/api/decision/solve", "/api/decision/ask"):
             return agent.decide(data_dir, body, self.config)
+        if route == "/api/decision/answer":
+            return agent.record_answer(data_dir, body)
         if route == "/api/decisions":
             return memory_store.write_decision(data_dir, body)
         if route == "/api/capture":

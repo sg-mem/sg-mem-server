@@ -1,7 +1,6 @@
 # sg-mem 后端 · agent 约束
 
-独立记忆服务（Python 3 标准库，零依赖）。DSH 客户端在另一仓库
-`/data/ai/dsh/dsh-sg-mem-client`；设计见 `docs/design.md`，捕获见 `docs/capture.md`。
+独立记忆服务（Python 3 标准库，零依赖）。DSH 客户端在同级仓库 `dsh-sg-mem-client`（本地路径见 `AGENTS.local.md`）；设计见 `docs/design.md`，捕获见 `docs/capture.md`。
 
 ## 硬约束
 
@@ -13,6 +12,7 @@
    `MEMORY.md` 是生成物，任何变更后重建。
 4. **安全**：只监听回环地址；带 token 时 `/api/*` 必须校验 `Authorization: Bearer`；
    多用户模式（`users.py`）下令牌只存 SHA-256，按用户落到 `users/<id>/`，admin 才能调 `/api/users`；
+   身份参数是 `Authorization: Bearer <user_token>` + `X-SG-MEM-User-Id: <user_id>`（不匹配 403）；
    `resolve_uri` 拒绝 `..`、绝对路径、非 `.md`；`memory_forget` 必须 `confirm: true`
    且拒绝删除决策记录。
 5. **捕获与蒸馏解耦**：捕获默认只落原文 JSONL（脱敏后）；蒸馏是显式开关

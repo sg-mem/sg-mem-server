@@ -74,7 +74,8 @@ class McpHttpTests(unittest.TestCase):
         _, listed = self._post("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
         self.assertIn("memory_query", names)
-        self.assertIn("decision_solve", names)
+        self.assertIn("decision_ask", names)
+        self.assertIn("decision_answer", names)
         _, written = self._post("/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                          "params": {"name": "memory_write",
                                                     "arguments": {"type": "note", "title": "MCP 写入", "content": "来自 /mcp"}}})

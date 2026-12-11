@@ -76,12 +76,14 @@ class MultiUserHttpTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return port
 
-    def _call(self, port: int, path: str, payload: dict, token: str | None = None) -> tuple[int, dict]:
+    def _call(self, port: int, path: str, payload: dict, token: str | None = None, user_id: str | None = None) -> tuple[int, dict]:
         data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method="POST")
         request.add_header("content-type", "application/json")
         if token:
             request.add_header("authorization", f"Bearer {token}")
+        if user_id:
+            request.add_header("x-sg-mem-user-id", user_id)
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
                 return response.status, json.loads(response.read().decode("utf-8"))
@@ -135,6 +137,16 @@ class MultiUserHttpTests(unittest.TestCase):
         status, listed = self._get(port, "/api/users", created["token"])
         self.assertEqual(status, 403)
         self.assertFalse(listed["ok"])
+
+    def test_user_id_must_match_token(self) -> None:
+        port = self._start()
+        status, created = self._call(port, "/api/users", {"action": "create", "name": "pair"}, self.admin_token)
+        token, user_id = created["token"], created["user"]["id"]
+        status, ok = self._call(port, "/api/memory/list", {}, token, user_id=user_id)
+        self.assertEqual(status, 200, ok)
+        status, denied = self._call(port, "/api/memory/list", {}, token, user_id="someone-else")
+        self.assertEqual(status, 403)
+        self.assertIn("user_id", denied.get("message", ""))
 
     def test_capture_scoped_per_user(self) -> None:
         port = self._start()
