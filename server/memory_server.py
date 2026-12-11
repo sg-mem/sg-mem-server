@@ -223,6 +223,9 @@ class MemoryHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
+        if route == "/":
+            self._redirect("/admin")
+            return
         if route == "/setup":
             if not self._loopback():
                 self._send(403, {"ok": False, "error": "安装向导只允许回环地址访问"})
