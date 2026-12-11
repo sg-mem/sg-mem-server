@@ -59,8 +59,30 @@ HTML = r'''<!doctype html>
   <button class="tab" data-tab="bot">Agent Bot</button>
   <button class="tab" data-tab="decision">决策</button>
   <button class="tab" data-tab="users">用户</button>
+  <button class="tab" data-tab="settings">设置</button>
 </div>
 <main>
+<section id="gate">
+  <div class="item" id="gateInit" style="max-width:520px">
+    <h3>初始化管理员</h3>
+    <p class="muted">首次使用，请先创建管理员账号。</p>
+    <label>管理员账号</label>
+    <input id="initName" type="text" value="admin" style="width:100%">
+    <label>管理员密码（至少 6 位）</label>
+    <input id="initPass" type="password" style="width:100%" placeholder="设置密码">
+    <label>确认密码</label>
+    <input id="initPass2" type="password" style="width:100%" placeholder="再次输入密码">
+    <div class="row" style="margin-top:10px"><button id="initBtn" class="primary">创建管理员并进入后台</button><span id="initMsg" class="muted"></span></div>
+  </div>
+  <div class="item" id="gateLogin" style="max-width:520px;display:none">
+    <h3>登录后台</h3>
+    <p class="muted">请输入管理员密码登录。</p>
+    <label>密码</label>
+    <input id="loginPass" type="password" style="width:100%" placeholder="管理员密码">
+    <div class="row" style="margin-top:10px"><button id="loginBtn" class="primary">登录</button><span id="loginMsg" class="muted"></span></div>
+  </div>
+</section>
+<div id="appArea" style="display:none">
 <section id="overview">
   <div class="cards" id="cards"></div>
   <p class="muted" id="overviewNote"></p>
@@ -102,6 +124,44 @@ HTML = r'''<!doctype html>
   <div class="row"><button id="usersRefresh">刷新用户</button><span class="muted">需要管理员登录（/api/users 只对 admin 开放）</span></div>
   <div class="list" id="usersList"></div>
 </section>
+
+<section id="settings" hidden>
+  <p class="muted">后台设置（管理员）。保存后会自动重启服务生效。</p>
+  <div class="item">
+    <h3>存储 / 模式</h3>
+    <label>数据目录（记忆库）</label>
+    <input id="sDataDir" type="text" style="width:100%">
+    <div class="row" style="margin-top:8px"><label style="margin:0"><input id="sMultiUser" type="checkbox"> 多用户（每用户独立库）</label></div>
+    <label>管理员账号（初始化/重置）</label><input id="sAdminName" type="text" value="admin">
+    <label>管理员密码（留空则不修改）</label><input id="sAdminPassword" type="password" placeholder="至少 6 位">
+  </div>
+  <div class="item">
+    <h3>检索方式</h3>
+    <select id="sEmbeddingMode" style="width:100%"><option value="builtin">内置关键词检索（本程序内置）</option><option value="remote">向量检索（OpenAI 兼容嵌入接口）</option></select>
+    <div id="sEmbeddingRemote" style="margin-top:8px">
+      <label>嵌入接口地址</label><input id="sEmbeddingBase" type="text" style="width:100%" placeholder="http://127.0.0.1:11434/v1">
+      <label>嵌入模型</label><input id="sEmbeddingModel" type="text" style="width:100%" placeholder="bge-m3">
+    </div>
+  </div>
+  <div class="item">
+    <h3>LLM（agent / 蒸馏）</h3>
+    <label>接口地址</label><input id="sLlmBase" type="text" style="width:100%" placeholder="https://api.deepseek.com/v1">
+    <label>模型</label><input id="sLlmModel" type="text" style="width:100%" placeholder="deepseek-chat">
+    <label>API Key / 环境变量名</label><input id="sLlmKey" type="password" style="width:100%" placeholder="sk-... 或环境变量名">
+    <label style="margin-top:8px"><input id="sLlmKeyIsEnv" type="checkbox"> 上面填写的是环境变量名</label>
+    <div class="row" style="margin-top:8px">
+      <label style="margin:0"><input id="sAgentEnabled" type="checkbox"> 启用服务器 agent</label>
+      <label style="margin:0"><input id="sCaptureEnabled" type="checkbox" checked> 对话自动捕获</label>
+      <label style="margin:0"><input id="sAutoDistill" type="checkbox"> 自动蒸馏</label>
+    </div>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <button id="sSave" class="primary">保存并重启</button>
+    <button id="sReload">重新加载</button>
+    <span id="sMsg" class="muted"></span>
+  </div>
+</section>
+</div>
 </main>
 
 <script>
@@ -135,8 +195,19 @@ function showError(id, error) {
   $(id).innerHTML = '<p class="err">' + esc(error.message || error) + '</p>'
 }
 
+function showGate(mode) {
+  $('gate').style.display = 'block'
+  $('appArea').style.display = 'none'
+  $('gateInit').style.display = mode === 'init' ? 'block' : 'none'
+  $('gateLogin').style.display = mode === 'login' ? 'block' : 'none'
+}
+function showApp() {
+  $('gate').style.display = 'none'
+  $('appArea').style.display = 'block'
+}
 async function connect() {
-  token = $('token').value.trim()
+  token = $('token').value.trim() || $('loginPass').value.trim()
+  if ($('loginPass').value.trim()) $('token').value = token
   localStorage.setItem(tokenKey, token)
   $('status').textContent = '连接中…'
   try {
@@ -148,7 +219,9 @@ async function connect() {
   }
   $('status').textContent = '已连接 ' + (health.user ? '· ' + health.user.name + ' (' + health.user.role + ')' : '') + ' · v' + health.version
   $('status').className = 'muted'
+  showApp()
   renderOverview()
+  loadSettings()
 }
 
 function renderOverview() {
@@ -241,6 +314,37 @@ document.querySelectorAll('.tab').forEach((button) => button.addEventListener('c
   document.querySelectorAll('main > section').forEach((section) => { section.hidden = section.id !== button.dataset.tab })
 }))
 $('connect').addEventListener('click', connect)
+$('loginBtn').addEventListener('click', connect)
+$('initBtn').addEventListener('click', async () => {
+  const name = $('initName').value.trim() || 'admin'
+  const p1 = $('initPass').value
+  const p2 = $('initPass2').value
+  if (p1.length < 6) { $('initMsg').textContent = '密码至少 6 位'; $('initMsg').className='err'; return }
+  if (p1 !== p2) { $('initMsg').textContent = '两次密码不一致'; $('initMsg').className='err'; return }
+  $('initMsg').textContent = '创建中…'; $('initMsg').className='muted'
+  try {
+    const r = await fetch('/api/bootstrap/init-admin', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({name, password:p1})})
+    const body = await r.json().catch(()=> ({}))
+    if (!r.ok || body.ok === false) throw new Error(body.message || body.error || ('HTTP '+r.status))
+    $('token').value = p1
+    $('loginPass').value = p1
+    $('initMsg').textContent = '创建成功，正在登录…'
+    await connect()
+  } catch (e) { $('initMsg').textContent = e.message; $('initMsg').className='err' }
+})
+
+async function boot() {
+  try {
+    const s = await (await fetch('/api/bootstrap/status')).json()
+    if (!s.hasAdmin) { showGate('init'); return }
+    if (token) { await connect(); return }
+    showGate('login')
+  } catch (e) {
+    if (token) { await connect(); return }
+    showGate('login')
+  }
+}
+boot()
 $('qGo').addEventListener('click', doSearch)
 $('q').addEventListener('keydown', (event) => { if (event.key === 'Enter') doSearch() })
 $('qList').addEventListener('click', (event) => {
@@ -253,6 +357,56 @@ $('botAsk').addEventListener('click', () => botAsk(false))
 $('botSummary').addEventListener('click', () => botAsk(true))
 $('decGo').addEventListener('click', doDecision)
 $('usersRefresh').addEventListener('click', loadUsers)
+
+function syncSEmbeddingMode(){ const remote=$('sEmbeddingMode').value==='remote'; $('sEmbeddingRemote').style.display=remote?'block':'none' }
+$('sEmbeddingMode').addEventListener('change', syncSEmbeddingMode)
+
+async function loadSettings() {
+  try {
+    const h = await api('/api/admin/config', {action:'read'})
+    $('sDataDir').value = h.dataDir || '/data/ai/dsh/decision_library'
+    $('sMultiUser').checked = !!h.multiUser
+    const emb = h.embedding || {}
+    $('sEmbeddingMode').value = emb.enabled ? 'remote' : 'builtin'
+    $('sEmbeddingBase').value = emb.baseURL || 'http://127.0.0.1:11434/v1'
+    $('sEmbeddingModel').value = emb.model || 'bge-m3'
+    const llm = h.llm || {}
+    $('sLlmBase').value = llm.baseURL || ''
+    $('sLlmModel').value = llm.model || ''
+    $('sAgentEnabled').checked = !!(h.agent && h.agent.enabled)
+    const cap = h.capture || {}
+    $('sCaptureEnabled').checked = cap.enabled !== false
+    $('sAutoDistill').checked = !!cap.autoDistill
+    syncSEmbeddingMode()
+    $('sMsg').textContent = '已加载'
+  } catch (e) { $('sMsg').textContent = '加载失败：' + e.message; $('sMsg').className='err' }
+}
+
+async function saveSettings() {
+  $('sMsg').textContent = '保存中…'; $('sMsg').className='muted'
+  try {
+    const body = {
+      dataDir: $('sDataDir').value.trim(),
+      multiUser: $('sMultiUser').checked,
+      embedding: { enabled: $('sEmbeddingMode').value==='remote', baseURL: $('sEmbeddingBase').value.trim(), model: $('sEmbeddingModel').value.trim() },
+      llm: { baseURL: $('sLlmBase').value.trim(), model: $('sLlmModel').value.trim() },
+      agent: { enabled: $('sAgentEnabled').checked, baseURL: $('sLlmBase').value.trim(), model: $('sLlmModel').value.trim() },
+      capture: { enabled: $('sCaptureEnabled').checked, autoDistill: $('sAutoDistill').checked }
+    }
+    const key = $('sLlmKey').value.trim()
+    if (key) { if ($('sLlmKeyIsEnv').checked) body.llm.apiKeyEnv = key; else body.llm.apiKey = key }
+    const adminName = $('sAdminName').value.trim()
+    const adminPassword = $('sAdminPassword').value
+    if (adminName) body.adminName = adminName
+    if (adminPassword) body.adminPassword = adminPassword
+    const r = await api('/api/admin/config', body)
+    $('sMsg').textContent = '已保存，正在重启…'
+    try { await api('/api/admin/restart', {}) } catch(e) {}
+    setTimeout(()=>location.reload(), 2500)
+  } catch (e) { $('sMsg').textContent = '保存失败：' + e.message; $('sMsg').className='err' }
+}
+$('sSave').addEventListener('click', saveSettings)
+$('sReload').addEventListener('click', loadSettings)
 
 if (token) connect()
 </script>

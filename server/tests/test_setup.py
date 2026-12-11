@@ -133,11 +133,11 @@ class SetupHttpTests(unittest.TestCase):
             return error.code, error.read().decode()
 
     def test_page_and_token(self) -> None:
+        # /setup 已并入 /admin（首次初始化走 /api/bootstrap/init-admin）
         status, body = self._request("/setup")
+        # _request 跟随了重定向到 /admin（urllib 默认跟随），应返回管理台
         self.assertEqual(status, 200, body[:200])
-        self.assertIn("安装向导", body)
-        self.assertIn(self.token, body)
-        self.assertNotIn("%%SETUP_TOKEN%%", body)
+        self.assertIn("sg-mem 管理台", body)
 
     def test_requires_setup_token(self) -> None:
         status, _ = self._request("/api/setup/status")

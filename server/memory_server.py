@@ -243,9 +243,12 @@ class MemoryHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
         if route == "/":
-            self._send_html(webui.HOME_HTML)
+            self._redirect("/admin")
             return
         if route == "/setup":
+            self._redirect("/admin")
+            return
+        if route == "/setup_legacy_disabled":
             if not self._loopback():
                 self._send(403, {"ok": False, "error": "安装向导只允许回环地址访问"})
                 return
@@ -269,6 +272,17 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return
         if route == "/health":
             self._health()
+            return
+        if route == "/api/bootstrap/status":
+            data_dir = self.config["data_dir"]
+            try:
+                reg = users.load_registry(data_dir)
+                admins = [u for u in reg.get("users", []) if u.get("role") == "admin" and not u.get("disabled")]
+                has_admin = len(admins) > 0
+            except Exception:
+                has_admin = False
+            file_cfg = setup.read_service_config(data_dir, self.config.get("config_path"))
+            self._send(200, {"ok": True, "multiUser": bool(self.config.get("multiUser")), "hasAdmin": has_admin, "setupCompleted": setup.completed(file_cfg)})
             return
         if route == "/api/users":
             context = self._require_auth()
@@ -350,6 +364,24 @@ class MemoryHandler(BaseHTTPRequestHandler):
         body = self._body()
         if body is None:
             self._send(400, {"ok": False, "error": "请求体必须是 JSON 对象（≤1 MiB）"})
+            return
+        if route == "/api/bootstrap/init-admin":
+            data_dir = self.config["data_dir"]
+            try:
+                reg = users.load_registry(data_dir)
+                admins = [u for u in reg.get("users", []) if u.get("role") == "admin" and not u.get("disabled")]
+            except Exception:
+                admins = []
+            if admins:
+                self._send(403, {"ok": False, "error": "管理员已初始化，请直接登录"})
+                return
+            name = str(body.get("name") or "admin").strip() or "admin"
+            password = str(body.get("password") or "")
+            result = users.upsert_admin(data_dir, name, password)
+            if not result.get("ok"):
+                self._send(400, result)
+                return
+            self._send(200, {"ok": True, "message": "管理员已创建，请使用该密码登录"})
             return
         try:
             payload = self._dispatch(route, body, context)
@@ -467,6 +499,12 @@ class MemoryHandler(BaseHTTPRequestHandler):
             return agent.record_answer(data_dir, body)
         if route == "/api/decisions":
             return memory_store.write_decision(data_dir, body)
+        if route == "/api/admin/config":
+            if not self._is_admin(context):
+                return {"ok": False, "error": "forbidden", "message": "只有 admin 能修改配置。"}
+            if body.get("action") == "read":
+                return setup.status(self.config)
+            return setup.apply_setup(self.config, body)
         if route == "/api/admin/restart":
             if not self._is_admin(context):
                 return {"ok": False, "error": "forbidden", "message": "只有 admin 能重启服务。"}
