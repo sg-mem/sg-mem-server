@@ -224,7 +224,10 @@ class MemoryHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
         if route == "/":
-            self._redirect("/admin")
+            if (not setup.completed(self.config)) and self._loopback():
+                self._redirect("/setup")
+            else:
+                self._redirect("/admin")
             return
         if route == "/setup":
             if not self._loopback():

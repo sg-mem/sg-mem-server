@@ -51,6 +51,7 @@ HTML = r'''<!doctype html>
   <input id="token" type="password" placeholder="用户令牌（Bearer）" autocomplete="off">
   <button id="connect" class="primary">连接</button>
   <span id="status" class="muted">未连接</span>
+  <span class="muted" style="margin-left:auto">首次使用？先打开 <a href="/setup" style="color:var(--accent)">/setup 安装向导</a>；已有账号请填写令牌后连接。</span>
 </header>
 <div class="tabs">
   <button class="tab active" data-tab="overview">概览</button>
@@ -121,7 +122,7 @@ async function api(path, body, method) {
   const response = await fetch(path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) })
   let payload = {}
   try { payload = await response.json() } catch (e) {}
-  if (response.status === 401) throw new Error('令牌无效或缺失（HTTP 401）')
+  if (response.status === 401) throw new Error('令牌无效或缺失（HTTP 401）。请填写正确的用户令牌；首次部署可打开 /setup 完成初始化，或查看服务启动日志里的 admin 令牌。')
   if (!response.ok) throw new Error(payload.message || payload.error || ('HTTP ' + response.status))
   return payload
 }
