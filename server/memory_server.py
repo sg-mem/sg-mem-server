@@ -504,10 +504,13 @@ def serve(config: dict[str, Any], on_ready: "callable | None" = None) -> Threadi
     config.setdefault("setupToken", setup.new_setup_token())
     MemoryHandler.config = config
     if config.get("multiUser"):
-        boot = users.ensure_admin(config["data_dir"])
-        if boot.get("created"):
-            sys.stderr.write("[memory] 多用户模式首次启动，已创建 admin 账号；令牌只显示这一次：\n")
-            sys.stderr.write(f"[memory]   {boot.get('token')}\n")
+        try:
+            registry = users.load_registry(config["data_dir"])
+            admins = [u for u in registry.get("users", []) if u.get("role") == "admin" and not u.get("disabled")]
+            if not admins:
+                sys.stderr.write("[memory] 多用户模式：尚未初始化管理员，请打开 /setup 设置管理员密码。\n")
+        except Exception:
+            pass
     server = ThreadingHTTPServer((config["host"], config["port"]), MemoryHandler)
     server.daemon_threads = True
     if on_ready is not None:

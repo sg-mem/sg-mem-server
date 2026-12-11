@@ -83,6 +83,8 @@ class SetupFunctionTests(unittest.TestCase):
             json.dump({"adminToken": "keep-me", "custom": {"x": 1}, "multiUser": False}, handle)
         result = setup.apply_setup(self.config, {
             "dataDir": self.dir, "multiUser": True,
+            "adminName": "admin",
+            "adminPassword": "test-pass-123",
             "embedding": {"enabled": True, "baseURL": "http://127.0.0.1:11434/v1", "model": "bge-m3"},
             "agent": {"enabled": True, "baseURL": "http://x/v1", "model": "m"},
             "capture": {"enabled": True, "autoDistill": False},

@@ -173,6 +173,23 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             file_cfg[key] = merged
     file_cfg.setdefault("capture", {"enabled": True})
     file_cfg["setup"] = {"version": VERSION, "completedAt": iso_now()}
+
+    admin_password = str(body.get("adminPassword") or "")
+    admin_name = str(body.get("adminName") or "admin").strip() or "admin"
+    if file_cfg.get("multiUser"):
+        if admin_password:
+            admin_result = users.upsert_admin(data_dir, admin_name, admin_password)
+            if not admin_result.get("ok"):
+                return {"ok": False, "message": admin_result.get("message") or "管理员初始化失败"}
+        else:
+            try:
+                reg = users.load_registry(data_dir)
+                admins = [u for u in reg.get("users", []) if u.get("role") == "admin" and not u.get("disabled")]
+            except Exception:
+                admins = []
+            if not admins:
+                return {"ok": False, "message": "多用户模式首次初始化请设置管理员密码（至少 6 位）。"}
+
     # 写入目标：优先配置路径（与记忆库目录分离）；不可写则回退旧位置
     path = os.path.abspath(os.path.expanduser(config_path))
     try:

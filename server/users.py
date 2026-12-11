@@ -166,6 +166,49 @@ def verify_token(data_dir: str, token: str) -> dict | None:
     return None
 
 
+def set_user_token(data_dir: str, user_id: str, token: str) -> dict:
+    """把令牌设为指定值（用于首次初始化密码）；不回显令牌。"""
+    token = str(token or "")
+    if len(token) < 6:
+        return {"ok": False, "message": "密码/令牌至少 6 位。"}
+    with _LOCK:
+        registry = load_registry(data_dir)
+        user = _find(registry, user_id)
+        if user is None:
+            return {"ok": False, "message": f"用户不存在：{user_id}"}
+        user["tokenHash"] = hash_token(token)
+        user["updatedAt"] = iso_now()
+        save_registry(data_dir, registry)
+    return {"ok": True, "user": public_user(user)}
+
+
+def upsert_admin(data_dir: str, name: str, password: str) -> dict:
+    """首次初始化 admin：不存在则创建，存在则更新密码（仅当无其他 admin 冲突时）。"""
+    name = str(name or "admin").strip() or "admin"
+    password = str(password or "")
+    if len(password) < 6:
+        return {"ok": False, "message": "管理员密码至少 6 位。"}
+    with _LOCK:
+        registry = load_registry(data_dir)
+        admin = None
+        for user in registry["users"]:
+            if user.get("role") == "admin" and not user.get("disabled") and (user.get("name") == name or admin is None):
+                admin = user
+                if user.get("name") == name:
+                    break
+        if admin is None:
+            created = create_user(data_dir, name, "admin")
+            if not created.get("ok"):
+                return created
+            return set_user_token(data_dir, created["user"]["id"], password) | {"created": True, "name": name}
+        # 更新已有 admin 的密码
+        admin["name"] = name
+        admin["tokenHash"] = hash_token(password)
+        admin["updatedAt"] = iso_now()
+        save_registry(data_dir, registry)
+        return {"ok": True, "created": False, "user": public_user(admin), "name": name}
+
+
 def ensure_admin(data_dir: str) -> dict:
     """空注册表时建一个 admin（首次启动打印一次令牌）。"""
     with _LOCK:
