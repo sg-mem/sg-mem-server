@@ -12,37 +12,59 @@ HTML = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sg-mem 管理台</title>
+<link rel="stylesheet" href="/static/bootstrap.min.css">
 <style>
-  :root { color-scheme: light dark; --bg:#0f1115; --panel:#161a21; --line:#262c36; --text:#e6e9ef; --muted:#8b93a1; --accent:#4c8dff; --ok:#3fb950; --warn:#d29922; }
+  :root {
+    --bg:#f6f7fb; --panel:#ffffff; --panel2:#fbfcfe; --line:#e5e7ef; --text:#1f2937; --muted:#6b7280;
+    --accent:#2563eb; --accent-soft:#eff6ff; --ok:#16a34a; --warn:#d97706; --danger:#dc2626;
+    --radius:12px; --shadow:0 1px 2px rgba(15,23,42,.04), 0 6px 16px rgba(15,23,42,.04);
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.5 -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
-  header { position:sticky; top:0; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 16px; background:rgba(15,17,21,.92); border-bottom:1px solid var(--line); backdrop-filter:blur(6px); }
-  header h1 { font-size:16px; margin:0 8px 0 0; }
+  body { margin:0; font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
+  header { position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:14px 24px; background:rgba(255,255,255,.92); border-bottom:1px solid var(--line); backdrop-filter:blur(8px); }
+  header h1 { font-size:18px; margin:0 10px 0 0; font-weight:700; letter-spacing:.2px; }
   header input { width:260px; }
-  .tabs { display:flex; gap:6px; padding:10px 16px; flex-wrap:wrap; }
-  .tab { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); cursor:pointer; }
-  .tab.active { border-color:var(--accent); color:var(--accent); }
-  main { padding:16px; max-width:1100px; }
-  section[hidden] { display:none; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  input, textarea, select, button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
-  textarea { width:100%; min-height:96px; resize:vertical; }
-  button { cursor:pointer; }
-  button.primary { border-color:var(--accent); color:var(--accent); }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; }
-  .card { border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--panel); }
-  .card b { display:block; font-size:20px; margin-top:4px; }
+  .tabs { display:flex; gap:8px; padding:16px 24px 0; flex-wrap:wrap; max-width:1200px; margin:0 auto; }
+  .tab { padding:8px 14px; border:1px solid transparent; border-radius:999px; background:transparent; color:var(--muted); cursor:pointer; font-weight:500; }
+  .tab:hover { background:#eef2ff; color:var(--accent); }
+  .tab.active { background:var(--accent-soft); border-color:#bfdbfe; color:var(--accent); }
+  main { padding:20px 24px 40px; max-width:1200px; margin:0 auto; }
+  section[hidden] { display:none !important; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-left:0; margin-right:0; }
+  input, textarea, select, button { background:#fff; color:var(--text); border:1px solid #d1d5db; border-radius:10px; padding:9px 12px; font:inherit; transition:.15s ease; }
+  input:focus, textarea:focus, select:focus { outline:none; border-color:#93c5fd; box-shadow:0 0 0 3px rgba(37,99,235,.08); }
+  textarea { width:100%; min-height:110px; resize:vertical; }
+  button { cursor:pointer; background:#fff; }
+  button:hover { border-color:#9ca3af; background:#fafafa; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:500; }
+  button.primary:hover { background:#1d4ed8; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; }
+  .card { border:1px solid var(--line); border-radius:var(--radius); padding:18px; background:var(--panel); box-shadow:var(--shadow); }
+  .card b { display:block; font-size:28px; margin-top:6px; font-weight:700; }
   .muted { color:var(--muted); }
-  .list { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
-  .item { border:1px solid var(--line); border-radius:10px; padding:10px; background:var(--panel); }
-  .item h3 { margin:0 0 4px; font-size:14px; }
-  .item pre { white-space:pre-wrap; word-break:break-word; margin:8px 0 0; color:var(--muted); max-height:280px; overflow:auto; }
-  .answer { border-left:3px solid var(--accent); padding:10px 12px; background:var(--panel); border-radius:0 8px 8px 0; white-space:pre-wrap; }
+  .list { margin-top:14px; display:flex; flex-direction:column; gap:10px; }
+  .item { border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; background:var(--panel); box-shadow:var(--shadow); }
+  .item h3 { margin:0 0 6px; font-size:15px; font-weight:600; }
+  .item pre { white-space:pre-wrap; word-break:break-word; margin:10px 0 0; color:#4b5563; max-height:280px; overflow:auto; background:#f9fafb; padding:10px; border-radius:8px; border:1px solid #f0f0f0; }
+  .answer { border-left:4px solid var(--accent); padding:14px 16px; background:#f8fbff; border-radius:0 10px 10px 0; white-space:pre-wrap; }
   .tag { font-size:12px; color:var(--muted); }
-  .err { color:#ff7b72; }
-  .pill { font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); }
-  .pill.on { color:var(--ok); border-color:var(--ok); }
-  .pill.off { color:var(--warn); border-color:var(--warn); }
+  .err { color:var(--danger); }
+  .pill { font-size:12px; padding:2px 10px; border-radius:999px; border:1px solid var(--line); margin-left:8px; background:#f9fafb; }
+  .pill.on { color:var(--ok); border-color:#bbf7d0; background:#f0fdf4; }
+  .pill.off { color:var(--warn); border-color:#fde68a; background:#fffbeb; }
+  label { display:block; margin:10px 0 6px; color:#374151; font-size:13px; font-weight:500; }
+  #gate .item { max-width:520px; margin:40px auto; padding:28px; }
+  #gate h3 { font-size:20px; margin-bottom:4px; }
+  #gate input { width:100%; }
+  #appArea > section { margin-top:8px; }
+  #overviewNote { margin-top:14px; }
+  .item label { margin-top:10px; }
+  .item input[type="text"], .item input[type="password"], .item select { width:100%; }
+  @media (max-width: 720px) {
+    header { padding:12px 16px; }
+    header input { width:100%; }
+    .tabs, main { padding-left:16px; padding-right:16px; }
+  }
 </style>
 </head>
 <body>
@@ -51,7 +73,7 @@ HTML = r'''<!doctype html>
   <input id="token" type="password" placeholder="管理员密码 / 用户令牌" autocomplete="off">
   <button id="connect" class="primary">连接</button>
   <span id="status" class="muted">未连接</span>
-  <span class="muted" style="margin-left:auto">首次使用？先打开 <a href="/setup" style="color:var(--accent)">/setup 安装向导</a> 设置管理员密码；已有账号请填写密码后连接。</span>
+  <span class="muted" style="margin-left:auto">首次使用请先初始化管理员；已有账号请输入密码登录。</span>
 </header>
 <div class="tabs">
   <button class="tab active" data-tab="overview">概览</button>
@@ -182,7 +204,7 @@ async function api(path, body, method) {
   const response = await fetch(path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) })
   let payload = {}
   try { payload = await response.json() } catch (e) {}
-  if (response.status === 401) throw new Error('认证失败（HTTP 401）。请填写正确的管理员密码/用户令牌；首次部署请先打开 /setup 完成初始化。')
+  if (response.status === 401) throw new Error('认证失败（HTTP 401）。请填写正确的管理员密码/用户令牌；首次使用请先在本页初始化管理员。')
   if (!response.ok) throw new Error(payload.message || payload.error || ('HTTP ' + response.status))
   return payload
 }
@@ -422,48 +444,71 @@ HOME_HTML = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sg-mem · 简单记忆</title>
+<link rel="stylesheet" href="/static/bootstrap.min.css">
 <style>
-  :root { color-scheme: light dark; --bg:#0f1115; --panel:#161a21; --line:#262c36; --text:#e6e9ef; --muted:#8b93a1; --accent:#4c8dff; }
+  :root {
+    --bg:#f6f7fb; --panel:#ffffff; --line:#e5e7ef; --text:#1f2937; --muted:#6b7280;
+    --accent:#2563eb; --accent-soft:#eff6ff; --radius:14px;
+    --shadow:0 1px 2px rgba(15,23,42,.04), 0 8px 24px rgba(15,23,42,.05);
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.7 -apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); }
-  .wrap { max-width:860px; margin:0 auto; padding:48px 20px; }
-  h1 { margin:0 0 8px; font-size:32px; }
-  .sub { color:var(--muted); margin:0 0 28px; font-size:16px; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin:24px 0; }
-  .card { display:block; padding:18px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:inherit; text-decoration:none; }
-  .card:hover { border-color:var(--accent); }
-  .card h3 { margin:0 0 6px; font-size:16px; color:var(--accent); }
-  .card p { margin:0; color:var(--muted); font-size:13px; }
-  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-  pre { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; font-size:13px; }
+  body { margin:0; font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:960px; margin:0 auto; padding:56px 24px 72px; }
+  .hero { margin-bottom:28px; }
+  .badge { display:inline-block; padding:4px 10px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:12px; font-weight:600; margin-bottom:14px; border:1px solid #bfdbfe; }
+  h1 { margin:0 0 10px; font-size:40px; line-height:1.2; letter-spacing:.2px; }
+  .sub { color:var(--muted); margin:0 0 18px; font-size:18px; }
+  .lead { font-size:16px; color:#374151; max-width:780px; }
+  .actions { display:flex; gap:12px; flex-wrap:wrap; margin:24px 0 8px; }
+  .btn-main { display:inline-block; padding:10px 18px; border-radius:10px; text-decoration:none; font-weight:600; border:1px solid #d1d5db; color:var(--text); background:#fff; }
+  .btn-main.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn-main:hover { text-decoration:none; filter:brightness(.98); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; margin:30px 0; }
+  .card-link { display:block; padding:20px; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); color:inherit; text-decoration:none; box-shadow:var(--shadow); transition:.15s ease; }
+  .card-link:hover { border-color:#93c5fd; transform:translateY(-1px); text-decoration:none; color:inherit; }
+  .card-link h3 { margin:0 0 8px; font-size:17px; color:var(--accent); }
+  .card-link p { margin:0; color:var(--muted); font-size:14px; line-height:1.7; }
+  h2 { font-size:20px; margin:34px 0 12px; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  code { background:#f3f4f6; padding:2px 6px; border-radius:6px; font-size:.92em; }
+  pre { background:#f8fafc; color:#1f2937; border:1px solid var(--line); border-radius:12px; padding:16px; overflow:auto; font-size:13px; line-height:1.7; }
+  pre code { background:transparent; padding:0; }
   .muted { color:var(--muted); }
   a { color:var(--accent); }
-  ul { padding-left:20px; }
+  ul { padding-left:20px; margin:10px 0; }
+  li { margin:6px 0; }
+  .footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--line); color:var(--muted); font-size:13px; }
 </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>sg-mem</h1>
-    <p class="sub">简单记忆（Simple Agent Memory）—— 给 Agent 用的本地记忆服务。</p>
-
-    <p>sg-mem 是一个独立运行的记忆后端：把记忆以 Markdown 落盘，提供检索、对话捕获与可选的 LLM 蒸馏/决策能力；DSH 插件、CLI、任何 MCP 客户端都能接入同一份记忆库。</p>
+    <div class="hero">
+      <span class="badge">Simple Agent Memory</span>
+      <h1>sg-mem</h1>
+      <p class="sub">给 Agent 用的本地记忆服务</p>
+      <p class="lead">sg-mem 是一个独立运行的记忆后端：把记忆以 Markdown 落盘，提供检索、对话捕获与可选的 LLM 蒸馏/决策能力。DSH 插件、CLI、任何 MCP 客户端都能接入同一份记忆库。</p>
+      <div class="actions">
+        <a class="btn-main primary" href="/admin">进入管理台</a>
+        <a class="btn-main" href="/health">查看健康状态</a>
+      </div>
+    </div>
 
     <div class="cards">
-      <a class="card" href="/admin">
+      <a class="card-link" href="/admin">
         <h3>管理台 /admin</h3>
-        <p>登录后查看概览、检索记忆、与 Agent Bot 对话、管理用户与决策。</p>
+        <p>首次打开先初始化管理员；登录后查看概览、检索记忆、与 Agent Bot 对话、管理用户与设置。</p>
       </a>
-      <a class="card" href="/setup">
-        <h3>安装向导 /setup</h3>
-        <p>首次部署时在本机完成存储/LLM/嵌入/多用户等配置与自检（仅回环地址可用）。</p>
-      </a>
-      <a class="card" href="/health">
+      <a class="card-link" href="/health">
         <h3>健康检查 /health</h3>
         <p>查看服务版本、运行状态与条目统计（多用户模式下需令牌）。</p>
       </a>
+      <a class="card-link" href="/mcp" onclick="event.preventDefault();alert('MCP 接口请使用 POST /mcp（JSON-RPC）');">
+        <h3>MCP-HTTP /mcp</h3>
+        <p>面向 MCP 客户端的 JSON-RPC 接口，支持 tools/list 与 tools/call。</p>
+      </a>
     </div>
 
-    <h3>接口</h3>
+    <h2>接口</h2>
     <ul>
       <li><code>POST /api/memory/*</code> — 记忆的写入/读取/编辑/检索/列表/删除</li>
       <li><code>POST /api/memory/query</code> — 服务器端记忆召回（agent 启用时综合回答）</li>
@@ -472,15 +517,15 @@ HOME_HTML = r'''<!doctype html>
       <li><code>POST /api/capture</code> — 对话捕获上报</li>
     </ul>
 
-    <h3>快速接入</h3>
-<pre>curl http://127.0.0.1:31799/health
+    <h2>快速接入</h2>
+<pre><code>curl http://127.0.0.1:31799/health
 
 # MCP-HTTP（列出工具）
 curl -X POST http://127.0.0.1:31799/mcp \
   -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</pre>
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
 
-    <p class="muted">sg-mem-server · Python 标准库零依赖 · 数据目录由服务端 <code>--data-dir</code> 指定。</p>
+    <div class="footer">sg-mem-server · Python 标准库零依赖 · 本地静态资源（含 Bootstrap）随服务提供。</div>
   </div>
 </body>
 </html>'''
@@ -490,6 +535,7 @@ SETUP_HTML = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sg-mem 安装向导</title>
+<link rel="stylesheet" href="/static/bootstrap.min.css">
 <style>
   body { margin:0; font:14px/1.6 -apple-system,"Segoe UI",sans-serif; background:#0f1115; color:#e6e9ef; }
   main { max-width:820px; margin:0 auto; padding:28px 18px 60px; }

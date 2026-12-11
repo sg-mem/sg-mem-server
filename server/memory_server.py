@@ -240,10 +240,28 @@ class MemoryHandler(BaseHTTPRequestHandler):
         self.send_header("access-control-allow-methods", "GET, POST, OPTIONS")
         self.end_headers()
 
+    def _send_file(self, path: str, content_type: str) -> None:
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except OSError:
+            self._send(404, {"ok": False, "error": "not found"})
+            return
+        self.send_response(200)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(body)))
+        self.send_header("cache-control", "public, max-age=86400")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:  # noqa: N802 - 基类签名
         route = self._route()
+        if route == "/static/bootstrap.min.css":
+            static_path = os.path.join(os.path.dirname(__file__), "static", "bootstrap.min.css")
+            self._send_file(static_path, "text/css; charset=utf-8")
+            return
         if route == "/":
-            self._redirect("/admin")
+            self._send_html(webui.HOME_HTML)
             return
         if route == "/setup":
             self._redirect("/admin")
@@ -399,7 +417,7 @@ class MemoryHandler(BaseHTTPRequestHandler):
             self._send(403, {"ok": False, "error": "安装向导只允许回环地址访问"})
             return
         if not self._setup_authorized():
-            self._send(403, {"ok": False, "error": "setupToken 无效（重启服务后页面令牌会更新，请重新打开 /setup）"})
+            self._send(403, {"ok": False, "error": "setupToken 无效（重启服务后页面令牌会更新，请重新打开 /admin）"})
             return
         body = self._body()
         if body is None:
@@ -546,7 +564,7 @@ def serve(config: dict[str, Any], on_ready: "callable | None" = None) -> Threadi
             registry = users.load_registry(config["data_dir"])
             admins = [u for u in registry.get("users", []) if u.get("role") == "admin" and not u.get("disabled")]
             if not admins:
-                sys.stderr.write("[memory] 多用户模式：尚未初始化管理员，请打开 /setup 设置管理员密码。\n")
+                sys.stderr.write("[memory] 多用户模式：尚未初始化管理员，请打开 /admin 完成初始化。\n")
         except Exception:
             pass
     server = ThreadingHTTPServer((config["host"], config["port"]), MemoryHandler)

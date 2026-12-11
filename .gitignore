@@ -7,5 +7,6 @@ node_modules/
 # 私密文档
 *.s.md
 *.local.md
-AiWork/__pycache__/
+__pycache__/
 *.pyc
+*.pyo
