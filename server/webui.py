@@ -261,6 +261,75 @@ if (token) connect()
 '''
 
 
+
+HOME_HTML = r'''<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sg-mem · 简单记忆</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0f1115; --panel:#161a21; --line:#262c36; --text:#e6e9ef; --muted:#8b93a1; --accent:#4c8dff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.7 -apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:860px; margin:0 auto; padding:48px 20px; }
+  h1 { margin:0 0 8px; font-size:32px; }
+  .sub { color:var(--muted); margin:0 0 28px; font-size:16px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin:24px 0; }
+  .card { display:block; padding:18px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:inherit; text-decoration:none; }
+  .card:hover { border-color:var(--accent); }
+  .card h3 { margin:0 0 6px; font-size:16px; color:var(--accent); }
+  .card p { margin:0; color:var(--muted); font-size:13px; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  pre { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; font-size:13px; }
+  .muted { color:var(--muted); }
+  a { color:var(--accent); }
+  ul { padding-left:20px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>sg-mem</h1>
+    <p class="sub">简单记忆（Simple Agent Memory）—— 给 Agent 用的本地记忆服务。</p>
+
+    <p>sg-mem 是一个独立运行的记忆后端：把记忆以 Markdown 落盘，提供检索、对话捕获与可选的 LLM 蒸馏/决策能力；DSH 插件、CLI、任何 MCP 客户端都能接入同一份记忆库。</p>
+
+    <div class="cards">
+      <a class="card" href="/admin">
+        <h3>管理台 /admin</h3>
+        <p>登录后查看概览、检索记忆、与 Agent Bot 对话、管理用户与决策。</p>
+      </a>
+      <a class="card" href="/setup">
+        <h3>安装向导 /setup</h3>
+        <p>首次部署时在本机完成存储/LLM/嵌入/多用户等配置与自检（仅回环地址可用）。</p>
+      </a>
+      <a class="card" href="/health">
+        <h3>健康检查 /health</h3>
+        <p>查看服务版本、运行状态与条目统计（多用户模式下需令牌）。</p>
+      </a>
+    </div>
+
+    <h3>接口</h3>
+    <ul>
+      <li><code>POST /api/memory/*</code> — 记忆的写入/读取/编辑/检索/列表/删除</li>
+      <li><code>POST /api/memory/query</code> — 服务器端记忆召回（agent 启用时综合回答）</li>
+      <li><code>POST /api/decision/ask</code>、<code>/api/decision/answer</code> — 决策问答与记录</li>
+      <li><code>POST /mcp</code> — MCP-HTTP（JSON-RPC，tools/list + tools/call）</li>
+      <li><code>POST /api/capture</code> — 对话捕获上报</li>
+    </ul>
+
+    <h3>快速接入</h3>
+<pre>curl http://127.0.0.1:31799/health
+
+# MCP-HTTP（列出工具）
+curl -X POST http://127.0.0.1:31799/mcp \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</pre>
+
+    <p class="muted">sg-mem-server · Python 标准库零依赖 · 数据目录由服务端 <code>--data-dir</code> 指定。</p>
+  </div>
+</body>
+</html>'''
 SETUP_HTML = r'''<!doctype html>
 <html lang="zh-CN">
 <head>
