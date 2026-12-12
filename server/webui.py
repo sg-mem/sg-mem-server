@@ -24,11 +24,16 @@ HTML = r'''<!doctype html>
   header { position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:14px 24px; background:rgba(255,255,255,.92); border-bottom:1px solid var(--line); backdrop-filter:blur(8px); }
   header h1 { font-size:18px; margin:0 10px 0 0; font-weight:700; letter-spacing:.2px; }
   header input { width:260px; }
-  .tabs { display:flex; gap:8px; padding:16px 24px 0; flex-wrap:wrap; max-width:1200px; margin:0 auto; }
-  .tab { padding:8px 14px; border:1px solid transparent; border-radius:999px; background:transparent; color:var(--muted); cursor:pointer; font-weight:500; }
-  .tab:hover { background:#eef2ff; color:var(--accent); }
-  .tab.active { background:var(--accent-soft); border-color:#bfdbfe; color:var(--accent); }
-  main { padding:20px 24px 40px; max-width:1200px; margin:0 auto; }
+  main { padding:20px 24px 40px; max-width:1360px; margin:0 auto; }
+  .app-shell { display:flex; gap:20px; align-items:flex-start; margin-top:8px; }
+  .sidebar { width:220px; flex:0 0 220px; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:12px; position:sticky; top:76px; }
+  .sidebar-group + .sidebar-group { margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
+  .sidebar-label { font-size:12px; color:var(--muted); padding:4px 10px; margin-bottom:6px; font-weight:600; letter-spacing:.2px; }
+  .nav-item { display:block; width:100%; text-align:left; padding:10px 12px; border:1px solid transparent; border-radius:10px; background:transparent; color:#4b5563; cursor:pointer; font-weight:500; margin:2px 0; }
+  .nav-item:hover { background:#f3f6ff; color:var(--accent); }
+  .nav-item.active { background:var(--accent-soft); border-color:#bfdbfe; color:var(--accent); }
+  .content { flex:1; min-width:0; }
+  .content > section { margin-top:0; }
   section[hidden] { display:none !important; }
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-left:0; margin-right:0; }
   input, textarea, select, button { background:#fff; color:var(--text); border:1px solid #d1d5db; border-radius:10px; padding:9px 12px; font:inherit; transition:.15s ease; }
@@ -60,29 +65,26 @@ HTML = r'''<!doctype html>
   #overviewNote { margin-top:14px; }
   .item label { margin-top:10px; }
   .item input[type="text"], .item input[type="password"], .item select { width:100%; }
+  @media (max-width: 900px) {
+    .app-shell { flex-direction:column; }
+    .sidebar { width:100%; flex:none; position:static; display:flex; flex-wrap:wrap; gap:6px; align-items:flex-start; }
+    .sidebar-group { display:contents; }
+    .sidebar-label { width:100%; margin-top:4px; }
+    .nav-item { width:auto; margin:0; }
+  }
   @media (max-width: 720px) {
     header { padding:12px 16px; }
-    header input { width:100%; }
-    .tabs, main { padding-left:16px; padding-right:16px; }
+    main { padding-left:16px; padding-right:16px; }
   }
 </style>
 </head>
 <body>
 <header>
   <h1>sg-mem 管理台</h1>
-  <input id="token" type="password" placeholder="管理员密码 / 用户令牌" autocomplete="off">
-  <button id="connect" class="primary">连接</button>
-  <span id="status" class="muted">未连接</span>
-  <span class="muted" style="margin-left:auto">首次使用请先初始化管理员；已有账号请输入密码登录。</span>
+  <span id="status" class="muted">未登录</span>
+  <span id="userInfo" class="muted" style="margin-left:auto"></span>
+  <button id="logoutBtn" style="display:none">退出</button>
 </header>
-<div class="tabs">
-  <button class="tab active" data-tab="overview">概览</button>
-  <button class="tab" data-tab="search">检索</button>
-  <button class="tab" data-tab="bot">Agent Bot</button>
-  <button class="tab" data-tab="decision">决策</button>
-  <button class="tab" data-tab="users">用户</button>
-  <button class="tab" data-tab="settings">设置</button>
-</div>
 <main>
 <section id="gate">
   <div class="item" id="gateInit" style="max-width:520px">
@@ -104,7 +106,22 @@ HTML = r'''<!doctype html>
     <div class="row" style="margin-top:10px"><button id="loginBtn" class="primary">登录</button><span id="loginMsg" class="muted"></span></div>
   </div>
 </section>
-<div id="appArea" style="display:none">
+<div id="appArea" class="app-shell" style="display:none">
+  <aside class="sidebar">
+    <div class="sidebar-group">
+      <div class="sidebar-label">工作台</div>
+      <button class="nav-item active" data-tab="overview">概览</button>
+      <button class="nav-item" data-tab="search">记忆检索</button>
+      <button class="nav-item" data-tab="bot">Agent Bot</button>
+      <button class="nav-item" data-tab="decision">决策</button>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-label">管理</div>
+      <button class="nav-item" data-tab="users">用户</button>
+      <button class="nav-item" data-tab="settings">设置</button>
+    </div>
+  </aside>
+  <div class="content">
 <section id="overview">
   <div class="cards" id="cards"></div>
   <div id="setupChecklist" class="item" style="margin-top:14px;display:none"></div>
@@ -184,6 +201,7 @@ HTML = r'''<!doctype html>
     <span id="sMsg" class="muted"></span>
   </div>
 </section>
+  </div>
 </div>
 </main>
 
@@ -192,8 +210,6 @@ const $ = (id) => document.getElementById(id)
 const tokenKey = 'sgm_admin_token'
 let token = localStorage.getItem(tokenKey) || ''
 let health = null
-
-if (token) $('token').value = token
 
 function headers() {
   const h = { 'content-type': 'application/json' }
@@ -205,7 +221,7 @@ async function api(path, body, method) {
   const response = await fetch(path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) })
   let payload = {}
   try { payload = await response.json() } catch (e) {}
-  if (response.status === 401) throw new Error('认证失败（HTTP 401）。请填写正确的管理员密码/用户令牌；首次使用请先在本页初始化管理员。')
+  if (response.status === 401) throw new Error('认证失败（HTTP 401）：密码错误或登录已失效，请重新登录。')
   if (!response.ok) throw new Error(payload.message || payload.error || ('HTTP ' + response.status))
   return payload
 }
@@ -228,20 +244,44 @@ function showApp() {
   $('gate').style.display = 'none'
   $('appArea').style.display = 'block'
 }
-async function connect() {
-  token = $('token').value.trim() || $('loginPass').value.trim()
-  if ($('loginPass').value.trim()) $('token').value = token
-  localStorage.setItem(tokenKey, token)
-  $('status').textContent = '连接中…'
+function setLoggedOut(message) {
+  localStorage.removeItem(tokenKey)
+  token = ''
+  health = null
+  $('status').textContent = '未登录'
+  $('status').className = 'muted'
+  $('userInfo').textContent = ''
+  $('logoutBtn').style.display = 'none'
+  showGate('login')
+  if (message) { $('loginMsg').textContent = message; $('loginMsg').className = 'muted' }
+}
+
+async function doLogin(password) {
+  token = String(password || '').trim()
+  if (!token) { $('loginMsg').textContent = '请输入密码'; $('loginMsg').className = 'err'; return }
+  $('loginMsg').textContent = '登录中…'
+  $('loginMsg').className = 'muted'
+  $('status').textContent = '登录中…'
   try {
     health = await api('/health')
   } catch (error) {
-    $('status').textContent = '连接失败：' + error.message
+    localStorage.removeItem(tokenKey)
+    token = ''
+    $('status').textContent = '未登录'
     $('status').className = 'err'
+    showGate('login')
+    $('loginMsg').textContent = error.message
+    $('loginMsg').className = 'err'
     return
   }
-  $('status').textContent = '已连接 ' + (health.user ? '· ' + health.user.name + ' (' + health.user.role + ')' : '') + ' · v' + health.version
+  localStorage.setItem(tokenKey, token)
+  const who = health.user ? (health.user.name + ' (' + health.user.role + ')') : 'admin'
+  $('status').textContent = '已登录'
   $('status').className = 'muted'
+  $('userInfo').textContent = who + ' · v' + (health.version || '')
+  $('logoutBtn').style.display = 'inline-block'
+  $('loginPass').value = ''
+  $('loginMsg').textContent = ''
   showApp()
   renderOverview()
   loadSettings()
@@ -332,12 +372,13 @@ async function loadUsers() {
   } catch (error) { showError('usersList', error) }
 }
 
-document.querySelectorAll('.tab').forEach((button) => button.addEventListener('click', () => {
-  document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === button))
+document.querySelectorAll('.nav-item').forEach((button) => button.addEventListener('click', () => {
+  document.querySelectorAll('.nav-item').forEach((item) => item.classList.toggle('active', item === button))
   document.querySelectorAll('#appArea section').forEach((section) => { section.hidden = section.id !== button.dataset.tab })
 }))
-$('connect').addEventListener('click', connect)
-$('loginBtn').addEventListener('click', connect)
+$('loginBtn').addEventListener('click', () => doLogin($('loginPass').value))
+$('loginPass').addEventListener('keydown', (event) => { if (event.key === 'Enter') doLogin($('loginPass').value) })
+$('logoutBtn').addEventListener('click', () => setLoggedOut('已退出登录'))
 $('initBtn').addEventListener('click', async () => {
   const name = $('initName').value.trim() || 'admin'
   const p1 = $('initPass').value
@@ -349,21 +390,21 @@ $('initBtn').addEventListener('click', async () => {
     const r = await fetch('/api/bootstrap/init-admin', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({name, password:p1})})
     const body = await r.json().catch(()=> ({}))
     if (!r.ok || body.ok === false) throw new Error(body.message || body.error || ('HTTP '+r.status))
-    $('token').value = p1
-    $('loginPass').value = p1
     $('initMsg').textContent = '创建成功，正在登录…'
-    await connect()
+    await doLogin(p1)
   } catch (e) { $('initMsg').textContent = e.message; $('initMsg').className='err' }
 })
 
 async function boot() {
   try {
     const s = await (await fetch('/api/bootstrap/status')).json()
-    if (!s.hasAdmin) { showGate('init'); return }
-    if (token) { await connect(); return }
+    if (!s.hasAdmin) { showGate('init'); $('status').textContent = '未初始化'; return }
+    if (token) { await doLogin(token); return }
+    $('status').textContent = '未登录'
     showGate('login')
   } catch (e) {
-    if (token) { await connect(); return }
+    if (token) { await doLogin(token); return }
+    $('status').textContent = '未登录'
     showGate('login')
   }
 }
@@ -411,7 +452,7 @@ function renderChecklist() {
       return '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><div><span style="margin-right:8px">' + icon + '</span><b style="font-size:14px">' + esc(x.title) + '</b>' + go + '</div><div class="muted" style="margin:4px 0 0 26px">' + esc(x.desc) + '</div></div>'
     }).join('') + '</div>'
   box.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === btn.dataset.goto))
+    document.querySelectorAll('.nav-item').forEach(x => x.classList.toggle('active', x.dataset.tab === btn.dataset.goto))
     document.querySelectorAll('#appArea section').forEach(s => { s.hidden = s.id !== btn.dataset.goto })
   }))
 }
@@ -464,8 +505,6 @@ async function saveSettings() {
 }
 $('sSave').addEventListener('click', saveSettings)
 $('sReload').addEventListener('click', loadSettings)
-
-if (token) connect()
 </script>
 </body>
 </html>
