@@ -413,6 +413,9 @@ onUnmounted(() => {
             <el-button type="primary" plain @click="addEmbeddingProvider">添加向量服务商</el-button>
           </div>
 
+          <p class="muted" style="margin: 0 0 8px">
+            本地模型统一存放：<code>{{ embedding?.modelDir || '数据目录/.models' }}</code>（下载后离线可用）
+          </p>
           <el-table :data="form.providers.embedding" class="provider-table">
             <el-table-column label="默认" width="80">
               <template #default="{ row }">
@@ -439,10 +442,10 @@ onUnmounted(() => {
                 <el-input v-else v-model="row.model" placeholder="如 bge-m3" />
               </template>
             </el-table-column>
-            <el-table-column label="端点 / 模型目录" min-width="220">
+            <el-table-column label="端点（远程）" min-width="220">
               <template #default="{ row }">
                 <el-input v-if="row.type === 'remote'" v-model="row.baseURL" placeholder="https://api.example.com/v1" />
-                <el-input v-else v-model="row.modelDir" placeholder="留空=默认模型目录" />
+                <span v-else class="muted">本地模型统一目录</span>
               </template>
             </el-table-column>
             <el-table-column label="API Key" min-width="170">

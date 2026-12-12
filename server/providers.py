@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 from typing import Any
 
@@ -43,6 +44,13 @@ def _clean_key(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _absolute_or_empty(value: Any) -> str:
+    text = _clean_key(value)
+    if not text or not os.path.isabs(os.path.expanduser(text)):
+        return ""
+    return os.path.abspath(os.path.expanduser(text))
+
+
 def normalize_provider(kind: str, raw: dict[str, Any], *, existing: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise invalid_argument(f"{kind} 服务商必须是对象")
@@ -66,7 +74,7 @@ def normalize_provider(kind: str, raw: dict[str, Any], *, existing: dict[str, An
             "enabled": enabled,
             "type": ptype,
             "model": model,
-            "modelDir": _clean_key(raw.get("modelDir")),
+            "modelDir": _absolute_or_empty(raw.get("modelDir")),
             "baseURL": _clean_key(raw.get("baseURL")),
             "apiKey": _clean_key(raw.get("apiKey")),
             "apiKeyEnv": _clean_key(raw.get("apiKeyEnv")),
@@ -163,7 +171,7 @@ def legacy_sections(file_cfg: dict[str, Any]) -> tuple[dict[str, list[dict[str, 
             "enabled": bool(embedding.get("enabled")),
             "type": ptype,
             "model": str(embedding.get("model") or ""),
-            "modelDir": str(embedding.get("modelDir") or ""),
+            "modelDir": _absolute_or_empty(embedding.get("modelDir")),
             "baseURL": str(embedding.get("baseURL") or ""),
             "apiKey": str(embedding.get("apiKey") or ""),
             "apiKeyEnv": str(embedding.get("apiKeyEnv") or ""),
@@ -243,10 +251,10 @@ def active_for_space(kind: str, providers: dict[str, list[dict[str, Any]]],
 def embedding_config(provider: dict[str, Any] | None, config: dict[str, Any]) -> dict[str, Any]:
     if provider is None:
         return {"enabled": False, "provider": "local", "model": "", "modelDir": "", "baseURL": ""}
-    model_dir = str(provider.get("modelDir") or "")
+    model_dir = _absolute_or_empty(provider.get("modelDir"))
     if not model_dir:
         existing = config.get("embedding") if isinstance(config.get("embedding"), dict) else {}
-        model_dir = str(existing.get("modelDir") or "")
+        model_dir = _absolute_or_empty(existing.get("modelDir"))
     return {
         "enabled": bool(provider.get("enabled", True)),
         "provider": str(provider.get("type") or "local"),

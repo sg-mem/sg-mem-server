@@ -173,7 +173,8 @@ def model_root(embedding_cfg: dict[str, Any] | None, data_dir: str | None = None
     """模型根目录：配置优先，其次 ``<data_dir>/.models``。"""
     cfg = embedding_cfg or {}
     explicit = str(cfg.get("modelDir") or "").strip()
-    if explicit:
+    # 只接受绝对路径；相对值（历史配置里的脏值，如 "admin"）一律回退默认目录。
+    if explicit and os.path.isabs(os.path.expanduser(explicit)):
         return os.path.abspath(os.path.expanduser(explicit))
     if data_dir:
         return os.path.join(os.path.abspath(os.path.expanduser(data_dir)), ".models")

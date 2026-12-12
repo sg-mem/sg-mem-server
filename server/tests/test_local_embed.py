@@ -54,6 +54,9 @@ class CatalogTests(unittest.TestCase):
     def test_model_root_prefers_config_then_data_dir(self) -> None:
         self.assertEqual(local_embed.model_root({"modelDir": "/x/models"}, "/data"), "/x/models")
         self.assertEqual(local_embed.model_root({}, "/data"), "/data/.models")
+        # 相对路径是历史脏值，必须回退到数据目录默认目录
+        self.assertEqual(local_embed.model_root({"modelDir": "admin"}, "/data"),
+                         "/data/.models")
         self.assertEqual(local_embed.model_root({}, None), "")
 
 

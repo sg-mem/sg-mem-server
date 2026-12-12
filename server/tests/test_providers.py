@@ -43,6 +43,15 @@ class ProviderUnitTests(unittest.TestCase):
         with self.assertRaises(Exception):
             providers.normalize_list("llm", [{"name": "无模型", "baseURL": "http://x", "model": ""}])
 
+    def test_relative_model_dir_is_dropped(self) -> None:
+        provider = providers.normalize_provider(
+            "embedding", {"name": "x", "type": "local", "model": "m", "modelDir": "admin"})
+        self.assertEqual(provider["modelDir"], "")
+        cfg = providers.embedding_config(
+            {"id": "e", "type": "local", "model": "m", "modelDir": "admin"},
+            {"embedding": {"modelDir": "/data/models"}})
+        self.assertEqual(cfg["modelDir"], "/data/models")
+
     def test_public_view_masks_key(self) -> None:
         provider = {"id": "llm_x", "name": "x", "apiKey": "secret", "apiKeyEnv": "ENV"}
         view = providers.public_view(provider)
