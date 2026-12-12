@@ -105,9 +105,17 @@ journalctl --user -u sg-mem -f
 ```json
 {
   "capture": { "enabled": true, "autoDistill": false, "maxMessageChars": 4000 },
-  "embedding": { "enabled": false, "provider": "local", "model": "bge-small-zh-v1.5", "modelDir": "/home/dongasai/sg-mem/.models", "baseURL": "", "apiKey": "", "apiKeyEnv": "" },
-  "llm": { "enabled": false, "baseURL": "", "model": "", "apiKey": "", "apiKeyEnv": "", "maxTokens": 2048 },
-  "agent": { "enabled": false, "baseURL": "", "model": "", "apiKey": "", "apiKeyEnv": "", "maxEvidence": 6, "timeout": 60 },
+  "providers": {
+    "embedding": [
+      { "id": "emb_local", "name": "本地 BGE", "enabled": true, "type": "local", "model": "bge-small-zh-v1.5", "modelDir": "" },
+      { "id": "emb_remote", "name": "远程 BGE-M3", "enabled": true, "type": "remote", "model": "bge-m3", "baseURL": "https://api.example.com/v1", "apiKeyEnv": "EMB_KEY" }
+    ],
+    "llm": [
+      { "id": "llm_deepseek", "name": "DeepSeek", "enabled": true, "baseURL": "https://api.deepseek.com/v1", "model": "deepseek-chat", "apiKeyEnv": "DEEPSEEK_KEY" }
+    ]
+  },
+  "providerDefaults": { "embedding": "emb_local", "llm": "llm_deepseek", "agent": "llm_deepseek" },
+  "agent": { "enabled": false, "maxEvidence": 6, "timeout": 60 },
   "trash": { "enabled": true, "path": "trash", "retentionDays": 30, "autoPurge": true },
   "spaces": { "maxPerUser": 0, "defaultMemoryAccess": "self" },
   "auth": { "sessionTtlHours": 8, "minPasswordLength": 6 },
@@ -118,8 +126,9 @@ journalctl --user -u sg-mem -f
 | 段 | 作用 | 默认 |
 | --- | --- | --- |
 | `capture` | 对话捕获（JSONL）与自动蒸馏 | `enabled: true` |
-| `embedding` | 语义检索：`provider=local`（内置 ONNX 模型，离线）或 `remote`（OpenAI 兼容 `/embeddings`） | 关闭 |
-| `llm` | 蒸馏用的 chat completions | 关闭 |
+| `providers.embedding` | 多个向量服务商：`type=local`（内置 ONNX，离线）或 `remote`（OpenAI 兼容 `/embeddings`） | 空 |
+| `providers.llm` | 多个 LLM 服务商（蒸馏/Agent/决策共用） | 空 |
+| `providerDefaults` | 全局默认服务商 id（embedding/llm/agent） | 空 |
 | `agent` | 服务器 agent（admin 决策 / client `memory_query`）；字段缺省回退 `llm` | 关闭 |
 | `trash` | 回收站：开关、相对 `data_root` 的路径、保留天数、到期自动清理 | 开启 / `trash` / 30 天 |
 | `spaces` | 空间策略：每用户空间上限（0=不限）、新成员默认记忆范围 | 0 / `self` |
@@ -146,6 +155,7 @@ journalctl --user -u sg-mem -f
 - key 创建时必须授权 ≥1 个空间（read/write），创建后 grants/expiry 不可改；轮换只换 secret。
 - 空间解析：请求头 `X-SG-MEM-Space` → URL `?space=` → 单关联 key 自动推导；多关联缺空间 400。
 - key 继承 owner 在该空间的角色与 `memoryAccess`；owner/admin 强制 `all`。
+- 空间可用服务商：系统管理员在空间「模型服务」里配置允许范围；空间 owner/admin 只能在该范围内选当前服务商。
 - 记忆两层：`self`（`user/<uid>/`）与 `space`（`public/`）。`self` 读自己 + public；
   `all` 额外读他人 self（只读）；写只写自己的 self + public；owner/admin 可代删他人 self（写审计）。
 - 登录密码存 `password_hash`；key 只存 SHA-256；任何接口都不返回明文/hash。

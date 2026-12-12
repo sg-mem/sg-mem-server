@@ -15,6 +15,7 @@ from typing import Any
 import access
 import agent
 import memory_store
+import providers
 import search_store
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -128,9 +129,10 @@ def call_tool(ctx: access.SpaceIdentity, name: str, args: dict[str, Any],
     """执行一个工具；未知工具抛 ValueError。"""
     if name in WRITE_TOOLS and not ctx.can_write:
         return {"ok": False, "error": "forbidden", "message": "当前 key 只读，不能执行写操作"}
+    effective = providers.config_for_space(ctx.space or {}, config)
     libraries = access.libraries(ctx.space_dir, ctx)
     if name == "memory_search":
-        return search_store.search(ctx.space_dir, args, config.get("embedding") or {},
+        return search_store.search(ctx.space_dir, args, effective.get("embedding") or {},
                                    libraries=libraries,
                                    vectors_path=_vectors_path(config, ctx.space_id))
     if name == "memory_read":
@@ -169,7 +171,7 @@ def call_tool(ctx: access.SpaceIdentity, name: str, args: dict[str, Any],
             return {"ok": False, "message": "key 不能代删他人个人层记忆"}
         return memory_store.forget_entry(ctx.space_dir, args)
     if name == "memory_query":
-        return agent.memory_query(ctx.space_dir, args, config, libraries,
+        return agent.memory_query(ctx.space_dir, args, effective, libraries,
                                   _vectors_path(config, ctx.space_id))
     if name == "decision_answer":
         layer = access.write_layer(ctx, args.get("layer"))

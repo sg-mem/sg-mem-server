@@ -30,6 +30,7 @@ import type {
   RuleFile,
   SpaceDetail,
   SpaceList,
+  SpaceProviderState,
   TrashList,
 } from './types'
 
@@ -357,5 +358,28 @@ export async function fetchAudit(limit = 100, spaceId?: string): Promise<AuditLi
   const { data } = await http.get<AuditList>('/audit', {
     params: { limit, ...(spaceId ? { spaceId } : {}) },
   })
+  return data
+}
+
+// ---- 模型服务商 ----
+
+export async function fetchSpaceProviders(spaceId: string): Promise<SpaceProviderState> {
+  const { data } = await http.get<SpaceProviderState>(`/spaces/${spaceId}/providers`)
+  return data
+}
+
+export async function saveSpaceProviderPolicy(
+  spaceId: string,
+  payload: { embedding: string[]; llm: string[] },
+): Promise<SpaceProviderState> {
+  const { data } = await http.put<SpaceProviderState>(`/spaces/${spaceId}/providers/policy`, payload)
+  return data
+}
+
+export async function saveSpaceProviderActive(
+  spaceId: string,
+  payload: { embedding?: string; llm?: string; agent?: string },
+): Promise<SpaceProviderState> {
+  const { data } = await http.patch<SpaceProviderState>(`/spaces/${spaceId}/providers/active`, payload)
   return data
 }

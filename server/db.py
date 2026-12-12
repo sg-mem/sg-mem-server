@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 DB_NAME = "runtime.db"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # 单进程内串行化写事务，避免自动重启窗口/多线程下 BEGIN IMMEDIATE 互相等待。
 _WRITE_LOCK = threading.RLock()
@@ -189,6 +189,11 @@ def init_db(data_root: str) -> dict[str, Any]:
             for statement in _statements(SCHEMA_V1):
                 conn.execute(statement)
             set_meta(conn, "schema_version", "1")
+            current = 1
+        if current < 2:
+            conn.execute(
+                "ALTER TABLE spaces ADD COLUMN provider_policy_json TEXT NOT NULL DEFAULT '{}'")
+            set_meta(conn, "schema_version", "2")
     return {"created": created, "version": SCHEMA_VERSION, "path": db_path(data_root)}
 
 

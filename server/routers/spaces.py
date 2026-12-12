@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request
 import access
 import distill
 import memory_store
+import providers
 import registry
 import settings as space_settings
 import storage
@@ -51,6 +52,7 @@ def _space_view(request: Request, identity: access.SpaceIdentity, *,
         "storageMode": space.get("storageMode"),
         "storagePath": space.get("storagePath"),
         "settings": space_settings.resolve_space_settings(space, _config(request)),
+        "providerPolicy": space.get("providerPolicy") or {},
         "createdAt": space.get("createdAt"),
         "updatedAt": space.get("updatedAt"),
         "role": identity.role,
@@ -231,6 +233,96 @@ async def transfer_owner(request: Request, space_id: str,
                                    actor_user_id=session.user_id)
 
 
+# ---- 模型服务商（空间可用策略 / 当前选择） ----
+
+
+def _provider_state(request: Request, identity: access.SpaceIdentity) -> dict[str, Any]:
+    system_cfg = _config(request)
+    providers_cfg = system_cfg.get("providers") if isinstance(system_cfg.get("providers"), dict) else {
+        "embedding": [], "llm": []}
+    defaults = system_cfg.get("providerDefaults") if isinstance(system_cfg.get("providerDefaults"), dict) else {}
+    space = identity.space or {}
+    available: dict[str, list[dict[str, Any]]] = {}
+    all_providers: dict[str, list[dict[str, Any]]] = {}
+    active: dict[str, str] = {}
+    for kind in ("embedding", "llm"):
+        chosen, items, active_id = providers.active_for_space(kind, providers_cfg, defaults, space)
+        available[kind] = [providers.public_view(item) for item in items]
+        all_providers[kind] = [providers.public_view(item) for item in providers_cfg.get(kind) or []
+                               if item.get("enabled", True)]
+        active[kind] = active_id
+    return {"available": available, "all": all_providers, "active": active,
+            "policy": space.get("providerPolicy") or {},
+            "defaults": defaults}
+
+
+@router.get("/spaces/{space_id}/providers")
+async def get_space_providers(request: Request, space_id: str,
+                              session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    state = _provider_state(request, identity)
+    return {"ok": True, **state,
+            "canManagePolicy": identity.is_system_admin,
+            "canSelect": identity.is_manager}
+
+
+@router.put("/spaces/{space_id}/providers/policy")
+async def put_provider_policy(request: Request, space_id: str,
+                              session: SessionContext = Depends(require_system_admin)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    body = await json_body(request)
+    system_cfg = _config(request)
+    providers_cfg = system_cfg.get("providers") if isinstance(system_cfg.get("providers"), dict) else {
+        "embedding": [], "llm": []}
+    policy: dict[str, list[str]] = {}
+    for kind in ("embedding", "llm"):
+        raw = body.get(kind)
+        if raw is None:
+            policy[kind] = []
+            continue
+        if not isinstance(raw, list):
+            raise invalid_argument(f"{kind} 必须是服务商 id 数组")
+        known = {str(item.get("id")) for item in providers_cfg.get(kind) or []}
+        unknown = [str(item) for item in raw if str(item) not in known]
+        if unknown:
+            raise invalid_argument(f"未知 {kind} 服务商：{', '.join(unknown)}")
+        policy[kind] = [str(item) for item in raw]
+    registry.update_space(_data_root(request), space_id, provider_policy=policy,
+                          actor_user_id=session.user_id,
+                          action="space.providers.policy")
+    identity.space["providerPolicy"] = policy
+    state = _provider_state(request, identity)
+    return {"ok": True, **state}
+
+
+@router.patch("/spaces/{space_id}/providers/active")
+async def patch_provider_active(request: Request, space_id: str,
+                                session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    _manager(identity)
+    body = await json_body(request)
+    state = _provider_state(request, identity)
+    current = space_settings.resolve_space_settings(identity.space or {}, _config(request))
+    selection = dict((current.get("providers") or {}))
+    for kind in ("embedding", "llm", "agent"):
+        if kind not in body:
+            continue
+        value = str(body.get(kind) or "").strip()
+        if value:
+            lookup_kind = "llm" if kind == "agent" else kind
+            allowed = {item["id"] for item in state["available"].get(lookup_kind) or []}
+            if value not in allowed:
+                raise forbidden(f"{kind} 服务商不在该空间可用范围内：{value}")
+        selection[kind] = {"active": value}
+    merged = space_settings.merge_space_settings(current, {"providers": selection})
+    registry.update_space(_data_root(request), space_id, settings=merged,
+                          actor_user_id=session.user_id,
+                          action="space.providers.active")
+    identity.space["settings"] = merged
+    updated = _provider_state(request, identity)
+    return {"ok": True, **updated, "settings": merged.get("providers") or {}}
+
+
 # ---- 蒸馏 / 审批 ----
 
 
@@ -246,8 +338,9 @@ async def run_distill(request: Request, space_id: str,
     identity = resolve_space_scope(request, space_id)
     _distill_allowed(identity)
     body = await json_body(request, allow_empty=True)
-    llm_config = {**(_config(request).get("llm") or {}),
-                  "model": str(body.get("model") or (_config(request).get("llm") or {}).get("model") or "")}
+    effective = providers.config_for_space(identity.space or {}, _config(request))
+    llm_config = {**(effective.get("llm") or {}),
+                  "model": str(body.get("model") or (effective.get("llm") or {}).get("model") or "")}
     result = distill.distill_space(identity.space_dir, llm_config,
                                    actor=session.user_id, actor_name=session.user["name"],
                                    max_entries=int(body.get("max") or 6))

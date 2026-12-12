@@ -20,6 +20,7 @@ SPACE_SETTINGS_DEFAULTS: dict[str, Any] = {
     "memory": {"redactSecrets": True, "maxEntryBytes": 1048576},
     "quota": {"maxEntries": 0, "maxBytes": 0},
     "backup": {"enabled": True, "keep": 7},
+    "providers": {"embedding": {"active": ""}, "llm": {"active": ""}, "agent": {"active": ""}},
 }
 
 # 只属于系统配置的顶层键（出现即 400）。
@@ -27,7 +28,8 @@ FORBIDDEN_TOP = {"llm", "embedding", "apikey", "apikeyenv", "host", "port",
                  "datadir", "data_dir", "trash", "auth", "spaces", "limits",
                  "storage", "configpath", "config_path", "requestlog", "request_log"}
 
-ALLOWED_TOP = {"version", "retrieval", "capture", "distill", "memory", "quota", "backup"}
+ALLOWED_TOP = {"version", "retrieval", "capture", "distill", "memory", "quota", "backup",
+               "providers"}
 
 _NUMERIC_RANGES: dict[tuple[str, str], tuple[float, float]] = {
     ("retrieval", "topK"): (1, 50),
@@ -57,6 +59,9 @@ def _check_forbidden(raw: dict[str, Any], path: str = "") -> None:
         return
     for key, value in raw.items():
         lowered = str(key).lower()
+        # providers 组里的 embedding/llm/agent 只是「选哪个服务商」，不是系统配置。
+        if path == "providers." and lowered in {"embedding", "llm", "agent"}:
+            continue
         if lowered in FORBIDDEN_TOP:
             raise invalid_argument(f"空间设置不能包含系统字段：{path + key}")
         if isinstance(value, dict):

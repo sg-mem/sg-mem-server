@@ -36,6 +36,7 @@ const manageItems = computed(() => {
     { path: `${base}?tab=overview`, label: '空间信息', icon: DataAnalysis },
     { path: `${base}?tab=members`, label: '成员与权限', icon: User },
     { path: `${base}?tab=settings`, label: '空间设置', icon: Setting },
+    { path: `${base}?tab=models`, label: '模型服务', icon: Setting },
     { path: `${base}?tab=rules`, label: '空间规则', icon: MenuIcon },
     { path: `${base}?tab=distill`, label: '蒸馏审批', icon: DataAnalysis },
     { path: `${base}?tab=danger`, label: '危险区', icon: Delete },

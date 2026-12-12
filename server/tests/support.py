@@ -35,6 +35,7 @@ def make_config(tmpdir: str, **overrides) -> dict:
     }
     config.update(overrides)
     os.makedirs(data, exist_ok=True)
+    os.environ["SG_MEM_CONFIG_DIR"] = os.path.join(tmpdir, "config")
     return config
 
 

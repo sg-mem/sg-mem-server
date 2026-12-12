@@ -13,13 +13,16 @@ import {
   fetchRule,
   fetchRules,
   fetchSpace,
+  fetchSpaceProviders,
   listMembers,
   patchMember,
   patchSpace,
   removeMember,
   saveRule,
+  saveSpaceProviderActive,
+  saveSpaceProviderPolicy,
 } from '@/api'
-import type { DistillDraft, MemberRecord, RuleFile, SpaceDetail } from '@/api/types'
+import type { DistillDraft, MemberRecord, ModelProvider, RuleFile, SpaceDetail, SpaceProviderState } from '@/api/types'
 import { useSpaceStore } from '@/stores/space'
 
 const route = useRoute()
@@ -54,6 +57,13 @@ const ruleName = ref('')
 const ruleContent = ref('')
 const ruleSaving = ref(false)
 
+const providerState = ref<SpaceProviderState | null>(null)
+const activeEmbedding = ref('')
+const activeLlm = ref('')
+const allowedEmbedding = ref<string[]>([])
+const allowedLlm = ref<string[]>([])
+const savingProviders = ref(false)
+
 const deleteName = ref('')
 const deleting = ref(false)
 
@@ -63,12 +73,18 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [detail, memberRows, ruleRows] = await Promise.all([
+    const [detail, memberRows, ruleRows, providerRows] = await Promise.all([
       fetchSpace(spaceId.value),
       listMembers(spaceId.value),
       fetchRules(spaceId.value),
+      fetchSpaceProviders(spaceId.value),
     ])
     space.value = detail.space
+    providerState.value = providerRows
+    activeEmbedding.value = providerRows.active.embedding
+    activeLlm.value = providerRows.active.llm
+    allowedEmbedding.value = [...(providerRows.policy.embedding || [])]
+    allowedLlm.value = [...(providerRows.policy.llm || [])]
     members.value = memberRows.members
     rules.value = ruleRows.rules
     if (detail.space.canManage) {
@@ -116,6 +132,45 @@ async function saveSettings(): Promise<void> {
   } finally {
     savingSettings.value = false
   }
+}
+
+async function saveProviderActive(): Promise<void> {
+  savingProviders.value = true
+  try {
+    const result = await saveSpaceProviderActive(spaceId.value, {
+      embedding: activeEmbedding.value,
+      llm: activeLlm.value,
+      agent: activeLlm.value,
+    })
+    providerState.value = result
+    ElMessage.success('空间模型服务已更新')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    savingProviders.value = false
+  }
+}
+
+async function saveProviderPolicy(): Promise<void> {
+  savingProviders.value = true
+  try {
+    const result = await saveSpaceProviderPolicy(spaceId.value, {
+      embedding: allowedEmbedding.value,
+      llm: allowedLlm.value,
+    })
+    providerState.value = result
+    activeEmbedding.value = result.active.embedding
+    activeLlm.value = result.active.llm
+    ElMessage.success('空间可用服务商已更新')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    savingProviders.value = false
+  }
+}
+
+function providerName(kind: 'embedding' | 'llm', id: string): string {
+  return (providerState.value?.available[kind] || []).find((item: ModelProvider) => item.id === id)?.name || id
 }
 
 async function submitMember(): Promise<void> {
@@ -407,6 +462,72 @@ onMounted(async () => {
         </el-table>
       </el-tab-pane>
 
+      <el-tab-pane label="模型服务" name="models">
+        <el-alert
+          type="info"
+          :closable="false"
+          title="向量 / LLM 服务商由平台管理员维护；空间只能从平台允许的范围内选择。"
+        />
+        <div v-if="providerState" class="model-grid">
+          <el-card shadow="never">
+            <template #header><b>向量服务（语义检索）</b></template>
+            <el-radio-group v-if="canManage" v-model="activeEmbedding">
+              <el-radio v-for="item in providerState.available.embedding" :key="item.id" :value="item.id">
+                {{ item.name }}（{{ item.type }} · {{ item.model }}）
+              </el-radio>
+            </el-radio-group>
+            <p v-else class="muted">当前：{{ providerName('embedding', activeEmbedding) }}</p>
+            <el-empty v-if="!providerState.available.embedding.length" description="平台还没有为该空间配置可用向量服务" />
+            <el-button
+              v-if="canManage" type="primary" :loading="savingProviders" style="margin-top: 12px"
+              @click="saveProviderActive"
+            >
+              保存选择
+            </el-button>
+          </el-card>
+
+          <el-card shadow="never">
+            <template #header><b>LLM 服务（蒸馏 / Agent）</b></template>
+            <el-radio-group v-if="canManage" v-model="activeLlm">
+              <el-radio v-for="item in providerState.available.llm" :key="item.id" :value="item.id">
+                {{ item.name }}（{{ item.model }}）
+              </el-radio>
+            </el-radio-group>
+            <p v-else class="muted">当前：{{ providerName('llm', activeLlm) }}</p>
+            <el-empty v-if="!providerState.available.llm.length" description="平台还没有为该空间配置可用 LLM 服务" />
+          </el-card>
+        </div>
+
+        <el-card v-if="providerState?.canManagePolicy" shadow="never" style="margin-top: 16px">
+          <template #header><b>平台允许的服务商（系统管理员）</b></template>
+          <p class="muted">不勾选 = 允许全部已启用服务商；勾选后该空间只能使用所选服务商。</p>
+          <div class="policy-row">
+            <div>
+              <div class="policy-label">向量服务</div>
+              <el-checkbox-group v-model="allowedEmbedding">
+                <el-checkbox v-for="item in providerState.all.embedding" :key="item.id" :value="item.id">
+                  {{ item.name }}
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+            <div>
+              <div class="policy-label">LLM 服务</div>
+              <el-checkbox-group v-model="allowedLlm">
+                <el-checkbox v-for="item in providerState.all.llm" :key="item.id" :value="item.id">
+                  {{ item.name }}
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </div>
+          <el-button
+            type="primary" :loading="savingProviders" style="margin-top: 12px"
+            @click="saveProviderPolicy"
+          >
+            保存可用范围
+          </el-button>
+        </el-card>
+      </el-tab-pane>
+
       <el-tab-pane label="空间规则" name="rules">
         <el-table :data="rules">
           <el-table-column prop="name" label="规则" width="160" />
@@ -494,5 +615,24 @@ onMounted(async () => {
 .source {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
+}
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.model-grid :deep(.el-radio) {
+  display: flex;
+  margin: 6px 0;
+}
+.policy-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+.policy-label {
+  font-weight: 600;
+  margin-bottom: 6px;
 }
 </style>

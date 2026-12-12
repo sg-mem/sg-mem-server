@@ -106,12 +106,21 @@ def _space_view(row: sqlite3.Row) -> dict[str, Any]:
         "storageMode": row["storage_mode"],
         "storagePath": row["storage_path"],
         "settings": settings if isinstance(settings, dict) else {},
+        "providerPolicy": _json_obj(row["provider_policy_json"]),
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "trashedAt": row["trashed_at"],
         "trashedFrom": row["trashed_from"],
         "trashedTo": row["trashed_to"],
     }
+
+
+def _json_obj(raw: Any) -> dict[str, Any]:
+    try:
+        value = json.loads(raw or "{}")
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _member_view(row: sqlite3.Row) -> dict[str, Any]:
@@ -320,6 +329,7 @@ def touch_login(data_root: str, user_id: str) -> None:
 def _create_space_tx(conn: sqlite3.Connection, *, owner_id: str, name: str,
                      settings: dict[str, Any] | None = None,
                      storage_mode: str = "managed", storage_path: str | None = None,
+                     provider_policy: dict[str, Any] | None = None,
                      is_initial: bool = False) -> dict[str, Any]:
     name = str(name or "").strip()
     if not name:
@@ -338,9 +348,11 @@ def _create_space_tx(conn: sqlite3.Connection, *, owner_id: str, name: str,
     now = iso_now()
     conn.execute(
         "INSERT INTO spaces(id, name, owner_user_id, status, storage_mode, storage_path, "
-        "settings_json, created_at, updated_at) VALUES(?,?,?, 'active', ?, ?, ?, ?, ?)",
+        "settings_json, provider_policy_json, created_at, updated_at) "
+        "VALUES(?,?,?, 'active', ?, ?, ?, ?, ?, ?)",
         (space_id, name, owner_id, mode, rel,
-         json.dumps(settings or {}, ensure_ascii=False), now, now),
+         json.dumps(settings or {}, ensure_ascii=False),
+         json.dumps(provider_policy or {}, ensure_ascii=False), now, now),
     )
     conn.execute(
         "INSERT INTO space_members(space_id, user_id, role, memory_access, joined_at, invited_by) "
@@ -353,6 +365,7 @@ def _create_space_tx(conn: sqlite3.Connection, *, owner_id: str, name: str,
 
 def create_space(data_root: str, owner_id: str, name: str, *,
                  settings: dict[str, Any] | None = None,
+                 provider_policy: dict[str, Any] | None = None,
                  max_per_user: int = 0,
                  actor_user_id: str | None = None) -> dict[str, Any]:
     with db.write_tx(data_root) as conn:
@@ -362,7 +375,8 @@ def create_space(data_root: str, owner_id: str, name: str, *,
                 (owner_id,)).fetchone()["n"]
             if count >= max_per_user:
                 raise ApiError("space_limit_reached", f"每个用户最多创建 {max_per_user} 个空间")
-        space = _create_space_tx(conn, owner_id=owner_id, name=name, settings=settings)
+        space = _create_space_tx(conn, owner_id=owner_id, name=name, settings=settings,
+                                 provider_policy=provider_policy)
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id or owner_id,
           space_id=space["id"], action="space.create", target=space["id"])
     return space
@@ -421,6 +435,7 @@ def list_spaces(data_root: str, *, user_id: str | None = None, view: str = "mine
 
 def update_space(data_root: str, space_id: str, *, name: str | None = None,
                  settings: dict[str, Any] | None = None,
+                 provider_policy: dict[str, Any] | None = None,
                  status: str | None = None,
                  storage_mode: str | None = None,
                  storage_path: str | None = None,
@@ -441,6 +456,9 @@ def update_space(data_root: str, space_id: str, *, name: str | None = None,
         if settings is not None:
             fields.append("settings_json = ?")
             params.append(json.dumps(settings, ensure_ascii=False))
+        if provider_policy is not None:
+            fields.append("provider_policy_json = ?")
+            params.append(json.dumps(provider_policy, ensure_ascii=False))
         if status is not None:
             if status not in ("active", "archived", "migrating", "trashed"):
                 raise invalid_argument("status 非法")

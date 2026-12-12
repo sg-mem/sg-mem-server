@@ -18,6 +18,7 @@ import threading
 import db
 import distill
 import memory_store
+import providers
 import registry
 import settings as space_settings
 import storage
@@ -90,7 +91,7 @@ def _set_last_run(data_root: str, space_id: str, stamp: str) -> None:
 def _run_space(config: dict, space: dict, resolved: dict) -> dict:
     data_root = config["data_dir"]
     space_dir = storage.ensure_space_dir(space, data_root, registry.all_spaces(data_root))
-    llm_config = dict(config.get("llm") or {})
+    llm_config = dict((providers.config_for_space(space, config).get("llm") or {}))
     result = distill.distill_space(space_dir, llm_config, actor="system:scheduler",
                                    actor_name="定时蒸馏", max_entries=6)
     registry.audit(data_root, actor_kind="system", action="space.distill.schedule",

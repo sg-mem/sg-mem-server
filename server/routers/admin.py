@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import threading
 from typing import Any
@@ -18,8 +19,10 @@ import agent
 import embeddings
 import local_embed
 import memory_store
+import providers
 import registry
 import search_store
+import config as config_module
 import setup
 import storage
 from auth import (ADMIN_COOKIE, SessionContext, extract_space_id, is_loopback,
@@ -43,6 +46,10 @@ def _data_root(request: Request) -> str:
 
 def _vectors_path(request: Request, space_id: str) -> str:
     return os.path.join(_data_root(request), "state", "vectors", f"{space_id}.json")
+
+
+def _effective(request: Request, ctx: access.SpaceIdentity) -> dict[str, Any]:
+    return providers.config_for_space(ctx.space or {}, _config(request))
 
 
 # 本地模型下载任务：id -> {state, done, total, message}；进程内共享，前端轮询。
@@ -326,9 +333,12 @@ async def apply_config(request: Request,
         trash = body["trash"]
         if trash.get("enabled", True):
             storage.validate_trash_path(_data_root(request), str(trash.get("path") or "trash"))
-    result = setup.apply_setup(_config(request), body)
+    old = _config(request)
+    result = setup.apply_setup(old, body)
     if result.get("ok"):
-        request.app.state.config = setup.reload_config(request.app.state.config)
+        request.app.state.config = config_module.resolve_config(argparse.Namespace(
+            config=old.get("config_path"), data_dir=old.get("data_dir"),
+            host=None, port=None))
         registry.audit(_data_root(request), actor_kind="admin_session",
                        actor_user_id=session.user_id, action="system.config.update")
     return JSONResponse(result)
@@ -406,7 +416,7 @@ async def admin_memory_search(request: Request,
                               ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
     libraries = access.libraries(ctx.space_dir, ctx)
     result = search_store.search(ctx.space_dir, await json_body(request),
-                                 _config(request).get("embedding") or {},
+                                 _effective(request, ctx).get("embedding") or {},
                                  libraries=libraries,
                                  vectors_path=_vectors_path(request, ctx.space_id))
     result["spaceId"] = ctx.space_id
@@ -515,7 +525,7 @@ async def admin_memory_query(request: Request,
                              ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
     libraries = access.libraries(ctx.space_dir, ctx)
     result = agent.memory_query(ctx.space_dir, await json_body(request),
-                                _config(request), libraries,
+                                _effective(request, ctx), libraries,
                                 _vectors_path(request, ctx.space_id))
     result["spaceId"] = ctx.space_id
     return result_response(result)
@@ -527,7 +537,7 @@ async def admin_decision_solve(request: Request,
     libraries = access.libraries(ctx.space_dir, ctx)
     body = await json_body(request)
     layer = access.write_layer(ctx, body.get("layer"))
-    result = agent.decide(ctx.space_dir, body, _config(request), libraries,
+    result = agent.decide(ctx.space_dir, body, _effective(request, ctx), libraries,
                           _vectors_path(request, ctx.space_id), layer=layer,
                           author=ctx.user_id, author_name=ctx.user_name)
     result["spaceId"] = ctx.space_id

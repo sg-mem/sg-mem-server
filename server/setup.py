@@ -19,6 +19,7 @@ import agent
 import db
 import embeddings
 import local_embed
+import providers as providers_mod
 import registry
 import storage
 
@@ -67,6 +68,10 @@ def reload_config(config: dict[str, Any]) -> dict[str, Any]:
         value = file_cfg.get(key)
         if isinstance(value, dict):
             result[key] = {**(result.get(key) or {}), **value}
+    if isinstance(file_cfg.get("providers"), dict):
+        result["providers"] = file_cfg["providers"]
+    if isinstance(file_cfg.get("providerDefaults"), dict):
+        result["providerDefaults"] = file_cfg["providerDefaults"]
     if "embedding" not in file_cfg:
         result["embedding"] = {**(result.get("embedding") or {})}
     if isinstance(file_cfg.get("trash"), dict):
@@ -126,6 +131,10 @@ def status(config: dict[str, Any]) -> dict[str, Any]:
         },
         "llm": {"baseURL": llm_cfg.get("baseURL"), "model": llm_cfg.get("model")},
         "capture": config.get("capture") or {},
+        "providers": providers_mod.public_providers(
+            config.get("providers") if isinstance(config.get("providers"), dict)
+            else {"embedding": [], "llm": []}),
+        "providerDefaults": config.get("providerDefaults") or {},
         "trash": config.get("trash") or {},
         "spaces": config.get("spaces") or {},
         "restartRequired": False,
@@ -157,7 +166,10 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
                 handle.write(b"ok")
             return {"ok": True, "dataDir": directory, "writable": True}
         if kind == "embedding":
-            section = payload.get("embedding") if isinstance(payload.get("embedding"), dict) else {}
+            section = payload.get("provider") if isinstance(payload.get("provider"), dict) else (
+                payload.get("embedding") if isinstance(payload.get("embedding"), dict) else {})
+            if isinstance(payload.get("provider"), dict):
+                section = providers_mod.embedding_config(payload["provider"], config)
             if embeddings.provider_of(section) == "local":
                 model = local_embed.get_model(str(section.get("model") or ""))
                 if model is None:
@@ -176,8 +188,11 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
                 return {"ok": False, "message": "嵌入服务返回里没有 data[0].embedding"}
             return {"ok": True, "model": model, "dimensions": len(vector)}
         if kind in ("llm", "agent"):
-            section = (payload.get(kind) if isinstance(payload.get(kind), dict)
-                       else payload.get("agent") if isinstance(payload.get("agent"), dict) else {})
+            if isinstance(payload.get("provider"), dict):
+                section = providers_mod.llm_config(payload["provider"])
+            else:
+                section = (payload.get(kind) if isinstance(payload.get(kind), dict)
+                           else payload.get("agent") if isinstance(payload.get("agent"), dict) else {})
             base = str(section.get("baseURL") or "").rstrip("/")
             model = str(section.get("model") or "")
             if not base or not model:
@@ -207,6 +222,20 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     config_path = str(config.get("config_path") or service_config_path(data_dir))
     file_cfg = read_service_config(data_dir, config_path)
     file_cfg["dataDir"] = data_dir
+    if isinstance(body.get("providers"), dict):
+        existing, _old_defaults = providers_mod.from_config(file_cfg)
+        normalized = {
+            "embedding": providers_mod.normalize_list("embedding",
+                                                     body["providers"].get("embedding"),
+                                                     existing.get("embedding")),
+            "llm": providers_mod.normalize_list("llm",
+                                                body["providers"].get("llm"),
+                                                existing.get("llm")),
+        }
+        defaults = providers_mod.validate_defaults(
+            body.get("providerDefaults") or file_cfg.get("providerDefaults") or {}, normalized)
+        file_cfg["providers"] = normalized
+        file_cfg["providerDefaults"] = defaults
     for key in ("embedding", "agent", "llm", "capture", "trash", "spaces", "auth", "defaults"):
         value = body.get(key)
         if isinstance(value, dict):

@@ -13,6 +13,8 @@ from typing import Any
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+import providers as providers_mod
+
 DEFAULT_PORT = 31799
 
 
@@ -64,13 +66,27 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
         "config_path": config_path,
     }
     settings = ServiceSettings.model_validate(raw)
+    data_abs = os.path.abspath(os.path.expanduser(settings.data_dir or raw["data_dir"]))
 
-    embedding = dict(file_cfg.get("embedding")) if isinstance(file_cfg.get("embedding"), dict) else {}
-    embedding.setdefault("provider", "local")
-    # 本地嵌入的模型目录固定在记忆库下，避免模型散落；远程模式不用它。
-    embedding.setdefault("modelDir", os.path.join(
-        os.path.abspath(os.path.expanduser(str(data_dir))), ".models"))
-    llm = file_cfg.get("llm") if isinstance(file_cfg.get("llm"), dict) else {}
+    try:
+        providers_cfg, provider_defaults = providers_mod.from_config(file_cfg)
+    except Exception:  # noqa: BLE001 - 配置损坏时退回空服务商，服务仍可启动并在后台修
+        providers_cfg = {"embedding": [], "llm": []}
+        provider_defaults = {"embedding": "", "llm": "", "agent": ""}
+    default_emb = next((item for item in providers_cfg["embedding"]
+                        if item.get("id") == provider_defaults.get("embedding")), None)
+    if default_emb is None:
+        default_emb = next((item for item in providers_cfg["embedding"]
+                            if item.get("enabled", True)), None)
+    default_llm = next((item for item in providers_cfg["llm"]
+                        if item.get("id") == provider_defaults.get("llm")), None)
+    if default_llm is None:
+        default_llm = next((item for item in providers_cfg["llm"]
+                            if item.get("enabled", True)), None)
+    embedding = providers_mod.embedding_config(default_emb, {})
+    # 本地嵌入的模型目录默认固定在记忆库下，避免模型散落；服务商可单独覆盖。
+    embedding["modelDir"] = embedding.get("modelDir") or os.path.join(data_abs, ".models")
+    llm = providers_mod.llm_config(default_llm)
     capture_cfg = file_cfg.get("capture") if isinstance(file_cfg.get("capture"), dict) else {}
     agent_cfg = file_cfg.get("agent") if isinstance(file_cfg.get("agent"), dict) else {}
     capture_cfg.setdefault("enabled", True)
@@ -96,11 +112,13 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "host": settings.host,
         "port": settings.port,
-        "data_dir": os.path.abspath(os.path.expanduser(settings.data_dir or raw["data_dir"])),
+        "data_dir": data_abs,
         "config_path": os.path.abspath(os.path.expanduser(str(config_path))),
         "embedding": embedding,
         "llm": llm,
         "agent": agent_cfg,
+        "providers": providers_cfg,
+        "providerDefaults": provider_defaults,
         "capture": capture_cfg,
         "trash": trash,
         "spaces": spaces_cfg,

@@ -46,6 +46,30 @@ const config = {
   embedding: { enabled: false, reason: '向量检索未开启', provider: 'local', baseURL: null, model: 'bge-m3' },
   llm: { baseURL: '', model: '' },
   capture: { enabled: true, autoDistill: false },
+  providers: {
+    embedding: [
+      {
+        id: 'emb_bge',
+        name: 'BGE small',
+        enabled: false,
+        type: 'local',
+        model: 'bge-small-zh-v1.5',
+        modelDir: '',
+        hasApiKey: false,
+      },
+      {
+        id: 'emb_m3',
+        name: 'BGE M3',
+        enabled: false,
+        type: 'local',
+        model: 'bge-m3',
+        modelDir: '',
+        hasApiKey: false,
+      },
+    ],
+    llm: [],
+  },
+  providerDefaults: { embedding: 'emb_bge', llm: '', agent: '' },
   restartRequired: false,
 }
 
@@ -168,7 +192,7 @@ describe('系统设置分页', () => {
     expect(el.textContent).toContain('启用服务器 agent')
   })
 
-  it('点击「语义检索」切页并展示三种嵌入源', async () => {
+  it('点击「语义检索」切页并展示服务商管理', async () => {
     const { el, router } = await boot('/admin/settings')
     const target = Array.from(el.querySelectorAll('.el-tabs__item')).find(
       (node) => node.textContent?.trim() === '语义检索',
@@ -178,59 +202,41 @@ describe('系统设置分页', () => {
     await flushPromises()
     expect(activeTab(el)).toBe('语义检索')
     expect(router.currentRoute.value.query.tab).toBe('retrieval')
-    expect(el.textContent).toContain('语义检索（嵌入源）')
-    const segmented = el.querySelectorAll('.el-segmented__item')
-    expect(Array.from(segmented).map((node) => node.textContent?.trim())).toEqual(['关闭', '本地', '远程'])
+    expect(el.textContent).toContain('向量服务商（可多个，可设默认）')
+    expect(el.textContent).toContain('添加向量服务商')
+    expect(el.textContent).toContain('BGE small')
   })
 
-  it('切到「本地」列出模型目录与下载状态', async () => {
+  it('语义检索页列出本地模型目录与下载状态', async () => {
     const { el } = await boot('/admin/settings?tab=retrieval')
-    const local = Array.from(el.querySelectorAll('.el-segmented__item')).find(
-      (node) => node.textContent?.trim() === '本地',
-    ) as HTMLElement | undefined
-    local?.click()
-    await flushPromises()
     expect(el.textContent).toContain('BGE small 中文')
     expect(el.textContent).toContain('BGE-M3 大杯')
     expect(el.textContent).toContain('已下载')
     expect(el.textContent).toContain('512 维')
-  })
-
-  it('未启用时不显示「使用中」，配置里的未下载模型只显示「下载」', async () => {
-    const { el } = await boot('/admin/settings?tab=retrieval')
-    const local = Array.from(el.querySelectorAll('.el-segmented__item')).find(
-      (node) => node.textContent?.trim() === '本地',
-    ) as HTMLElement | undefined
-    local?.click()
-    await flushPromises()
-    // 配置里 model=bge-m3 但没下载、也没启用 → 不能显示「使用中」
-    expect(el.textContent).not.toContain('使用中')
     const rows = Array.from(el.querySelectorAll('.model-row'))
     const bgeM3 = rows.find((row) => row.textContent?.includes('BGE-M3'))
     expect(bgeM3?.textContent).toContain('下载')
-    expect(bgeM3?.querySelector('.el-tag--warning')).toBeNull()
-    // 已下载的模型可选，未下载的不能选
     const small = rows.find((row) => row.textContent?.includes('BGE small 中文'))
-    expect(small?.textContent).toContain('选用')
+    expect(small?.textContent).toContain('删除')
   })
 
-  it('启用本地且模型一致时才显示「使用中」', async () => {
-    mocks.fetchConfigStatus.mockResolvedValue({
-      ...config,
-      embedding: { enabled: true, reason: '', provider: 'local', baseURL: null, model: 'bge-small-zh-v1.5' },
-    })
-    mocks.fetchEmbeddingStatus.mockResolvedValue({
-      ...embedding,
-      enabled: true,
-      ready: true,
-      reason: '',
-      model: 'bge-small-zh-v1.5',
-    })
+  it('默认服务商显示「默认」，可切换默认', async () => {
     const { el } = await boot('/admin/settings?tab=retrieval')
-    expect(el.textContent).toContain('使用中')
-    expect(el.textContent).toContain('56 维'.replace('56', '512'))
-    const inUse = el.querySelector('.el-tag--warning')
-    expect(inUse?.textContent?.trim()).toBe('使用中')
+    expect(el.textContent).toContain('默认')
+    const buttons = Array.from(el.querySelectorAll('button')).filter(
+      (node) => node.textContent?.trim() === '设为默认',
+    )
+    expect(buttons.length).toBeGreaterThan(0)
+    buttons[0]?.click()
+    await flushPromises()
+    expect(el.textContent).toContain('默认')
+  })
+
+  it('LLM 页签展示多服务商入口与 Agent 开关', async () => {
+    const { el } = await boot('/admin/settings?tab=llm')
+    expect(el.textContent).toContain('LLM 服务商（可多个，可设默认）')
+    expect(el.textContent).toContain('添加 LLM 服务商')
+    expect(el.textContent).toContain('启用服务器 agent')
   })
 
   it('服务页展示版本、配置路径与独立重启按钮', async () => {

@@ -16,6 +16,7 @@ import agent
 import capture
 import distill
 import memory_store
+import providers
 import registry
 import search_store
 from auth import require_client
@@ -29,6 +30,10 @@ router = APIRouter(prefix="/api/v1", tags=["client"])
 def _vectors_path(request: Request, space_id: str) -> str:
     data_root = request.app.state.config["data_dir"]
     return os.path.join(data_root, "state", "vectors", f"{space_id}.json")
+
+
+def _effective(request: Request, ctx: access.SpaceIdentity) -> dict[str, Any]:
+    return providers.config_for_space(ctx.space or {}, request.app.state.config)
 
 
 def _entry_payload(entry: dict[str, Any]) -> dict[str, Any]:
@@ -117,7 +122,7 @@ async def memory_search(request: Request, ctx=Depends(require_client)) -> Any:
     body = await json_body(request)
     libraries = access.libraries(ctx.space_dir, ctx)
     result = search_store.search(ctx.space_dir, body,
-                                 request.app.state.config.get("embedding") or {},
+                                 _effective(request, ctx).get("embedding") or {},
                                  libraries=libraries,
                                  vectors_path=_vectors_path(request, ctx.space_id))
     if result.get("ok"):
@@ -181,7 +186,7 @@ async def memory_share(request: Request, ctx=Depends(require_client)) -> Any:
 async def memory_query(request: Request, ctx=Depends(require_client)) -> Any:
     libraries = access.libraries(ctx.space_dir, ctx)
     result = agent.memory_query(ctx.space_dir, await json_body(request),
-                                request.app.state.config, libraries,
+                                _effective(request, ctx), libraries,
                                 _vectors_path(request, ctx.space_id))
     result["spaceId"] = ctx.space_id
     return result_response(result)
@@ -215,9 +220,9 @@ async def decision_answer(request: Request, ctx=Depends(require_client)) -> Any:
 async def capture_endpoint(request: Request, ctx=Depends(require_client)) -> Any:
     access.require_write(ctx)
     body = await json_body(request)
-    config = request.app.state.config
+    effective = _effective(request, ctx)
     result = capture.store_capture(ctx.space_dir, ctx.user_id, body,
-                                   config.get("capture") or {}, config.get("llm") or {},
+                                   effective.get("capture") or {}, effective.get("llm") or {},
                                    author_name=ctx.user_name)
     result["spaceId"] = ctx.space_id
     return result_response(result)
@@ -230,8 +235,8 @@ async def distill_endpoint(request: Request, ctx=Depends(require_client)) -> Any
     text = str(body.get("text") or "")
     if not text.strip():
         return result_response({"ok": False, "message": "text 不能为空。"})
-    config = request.app.state.config
-    llm_config = {**(config.get("llm") or {}), "space_dir": ctx.space_dir,
+    effective = _effective(request, ctx)
+    llm_config = {**(effective.get("llm") or {}), "space_dir": ctx.space_dir,
                   "author": ctx.user_id, "authorName": ctx.user_name,
                   "layer": access.write_layer(ctx, body.get("layer"))}
     result = distill.distill(text, llm_config, source=str(body.get("source") or "api"),

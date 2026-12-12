@@ -55,6 +55,8 @@ export interface ConfigStatus {
   }
   llm: { baseURL?: string | null; model?: string | null }
   capture: { enabled?: boolean; autoDistill?: boolean }
+  providers?: ProviderSet
+  providerDefaults?: ProviderDefaults
   restartRequired: boolean
 }
 
@@ -370,4 +372,40 @@ export interface AuditEvent {
 export interface AuditList {
   ok: boolean
   events: AuditEvent[]
+}
+
+export interface ModelProvider {
+  id: string
+  name: string
+  enabled: boolean
+  type?: 'local' | 'remote'
+  model: string
+  modelDir?: string
+  baseURL?: string
+  apiKeyEnv?: string
+  hasApiKey?: boolean
+  dim?: number
+  maxTokens?: number
+}
+
+export interface ProviderSet {
+  embedding: ModelProvider[]
+  llm: ModelProvider[]
+}
+
+export interface ProviderDefaults {
+  embedding: string
+  llm: string
+  agent?: string
+}
+
+export interface SpaceProviderState {
+  ok: boolean
+  available: ProviderSet
+  all: ProviderSet
+  active: { embedding: string; llm: string }
+  policy: { embedding?: string[]; llm?: string[] }
+  defaults: ProviderDefaults
+  canManagePolicy: boolean
+  canSelect: boolean
 }

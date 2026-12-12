@@ -83,7 +83,10 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET/POST | `/admin/api/config` | 系统配置读写（模型/服务/回收站/空间策略） |
+| GET/POST | `/admin/api/config` | 系统配置读写（多服务商/默认值/回收站/空间策略） |
+| GET | `/admin/api/spaces/{id}/providers` | 空间可用/生效服务商（成员可读） |
+| PUT | `/admin/api/spaces/{id}/providers/policy` | 系统管理员设置空间可用服务商 id 列表 |
+| PATCH | `/admin/api/spaces/{id}/providers/active` | 空间 owner/admin 选择生效服务商 |
 | POST | `/admin/api/config/probe` | `{kind:embedding\|llm\|agent\|storage}` |
 | GET | `/admin/api/embedding`、POST `…/download`、`…/remove` | 本地模型 |
 | POST | `/admin/api/restart` | 重启进程 |
@@ -106,6 +109,21 @@ POST /admin/api/spaces
                           "memoryAccess":"all","storageMode":"managed",
                           "storagePath":"spaces/sp_9c1e...","canWrite":true,"canManage":true}}
 ```
+
+### 多服务商
+
+系统配置 `providers.embedding[]` / `providers.llm[]`（可多个，`enabled` 控制是否可用）+ `providerDefaults`。
+API key/明文只写不读：返回 `hasApiKey`，编辑时留空表示保留原 key。
+
+```http
+PUT /admin/api/spaces/sp_9c1e.../providers/policy
+{"embedding":["emb_local"],"llm":["llm_deepseek"]}
+→ 200 {"ok":true,"available":{"embedding":[...],"llm":[...]},"active":{...}}
+```
+
+- 策略为空 = 允许全部已启用服务商；
+- 空间只能选择 `available` 里的 id，越界返回 403；
+- 生效顺序：空间 `settings.providers.<kind>.active` → 系统默认 → 可用列表第一个。
 
 ### 建 key
 
