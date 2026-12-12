@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import cron
 from errors import invalid_argument
 
 SPACE_SETTINGS_DEFAULTS: dict[str, Any] = {
@@ -110,6 +111,10 @@ def validate_space_settings(raw: dict[str, Any]) -> dict[str, Any]:
             elif isinstance(default, str):
                 if not isinstance(item, str):
                     raise invalid_argument(f"{group}.{key} 必须是字符串")
+                if group == "distill" and key == "schedule":
+                    problem = cron.validate(item)
+                    if problem:
+                        raise invalid_argument(problem)
             clean[key] = item
         result[group] = clean
     return result

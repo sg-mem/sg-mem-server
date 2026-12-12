@@ -47,6 +47,14 @@ class SpacesApiTests(unittest.TestCase):
                                json={"settings": {"retrieval": {"topK": 12}}})
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertEqual(ok.json()["space"]["settings"]["retrieval"]["topK"], 12)
+        bad_cron = self.client.patch(
+            f"/admin/api/spaces/{self.space_id}",
+            json={"settings": {"distill": {"schedule": "0 3 * *"}}})
+        self.assertEqual(bad_cron.status_code, 400, bad_cron.text)
+        good_cron = self.client.patch(
+            f"/admin/api/spaces/{self.space_id}",
+            json={"settings": {"distill": {"schedule": "0 3 * * *"}}})
+        self.assertEqual(good_cron.status_code, 200, good_cron.text)
 
     def test_members_lifecycle(self) -> None:
         member = create_user_with_member(self.config, "member", self.space_id,

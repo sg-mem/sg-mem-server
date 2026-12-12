@@ -64,6 +64,17 @@ const allowedEmbedding = ref<string[]>([])
 const allowedLlm = ref<string[]>([])
 const savingProviders = ref(false)
 
+const cronPresets = [
+  { label: '每天 03:00', value: '0 3 * * *' },
+  { label: '每周一 09:00', value: '0 9 * * 1' },
+  { label: '每月 1 日 04:00', value: '0 4 1 * *' },
+  { label: '每 6 小时', value: '0 */6 * * *' },
+  { label: '每 30 分钟', value: '*/30 * * * *' },
+]
+
+const cronError = computed(() => validateCron(settingsForm.schedule))
+const cronDescription = computed(() => describeCron(settingsForm.schedule))
+
 const deleteName = ref('')
 const deleting = ref(false)
 
@@ -112,7 +123,49 @@ async function load(): Promise<void> {
   }
 }
 
+function validateCron(expr: string): string {
+  const text = expr.trim()
+  if (!text) return ''
+  const fields = text.split(/\s+/)
+  if (fields.length !== 5) return '需要 5 段：分 时 日 月 周，例如 0 3 * * *'
+  const ranges = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
+  const names = ['分', '时', '日', '月', '周']
+  for (let i = 0; i < 5; i += 1) {
+    for (const part of fields[i].split(',')) {
+      const base = part.split('/')[0]
+      if (base === '*' || base === '?') continue
+      const bounds = base.includes('-') ? base.split('-').map(Number) : [Number(base), Number(base)]
+      if (bounds.some((value) => Number.isNaN(value))) return `${names[i]}字段取值非法：${part}`
+      const [low, high] = ranges[i]
+      if (bounds[0] < low || bounds[1] > high || bounds[0] > bounds[1]) {
+        return `${names[i]}字段范围应为 ${low}-${high}：${part}`
+      }
+    }
+  }
+  return ''
+}
+
+function describeCron(expr: string): string {
+  const text = expr.trim()
+  if (!text) return '留空 = 关闭定时蒸馏'
+  const known: Record<string, string> = {
+    '0 3 * * *': '每天 03:00',
+    '0 9 * * 1': '每周一 09:00',
+    '0 4 1 * *': '每月 1 日 04:00',
+    '0 */6 * * *': '每 6 小时整点',
+    '*/30 * * * *': '每 30 分钟',
+  }
+  if (known[text]) return known[text]
+  const fields = text.split(/\s+/)
+  if (fields.length !== 5) return '格式不正确'
+  return `分 ${fields[0]} · 时 ${fields[1]} · 日 ${fields[2]} · 月 ${fields[3]} · 周 ${fields[4]}`
+}
+
 async function saveSettings(): Promise<void> {
+  if (cronError.value) {
+    ElMessage.warning(cronError.value)
+    return
+  }
   savingSettings.value = true
   try {
     const result = await patchSpace(spaceId.value, {
@@ -425,6 +478,23 @@ onMounted(async () => {
           </el-form-item>
           <el-form-item label="蒸馏定时（cron，空=关闭）">
             <el-input v-model="settingsForm.schedule" placeholder="例如 0 3 * * *" />
+            <div class="cron-help">
+              <p>
+                5 段：<b>分 时 日 月 周</b>（周 0/7 = 周日）。支持 <code>*</code>、数字、
+                <code>a-b</code> 范围、<code>*/n</code> 步进、逗号列表；留空关闭。
+              </p>
+              <p class="cron-desc">当前：{{ cronDescription }}</p>
+              <p v-if="cronError" class="cron-error">{{ cronError }}</p>
+              <div class="cron-presets">
+                <el-button
+                  v-for="preset in cronPresets" :key="preset.value" size="small" plain
+                  @click="settingsForm.schedule = preset.value"
+                >
+                  {{ preset.label }}
+                </el-button>
+                <el-button size="small" text @click="settingsForm.schedule = ''">清空</el-button>
+              </div>
+            </div>
           </el-form-item>
           <el-button type="primary" :loading="savingSettings" @click="saveSettings">保存设置</el-button>
         </el-form>
@@ -615,6 +685,36 @@ onMounted(async () => {
 .source {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
+}
+.cron-help {
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid var(--sgm-line);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--sgm-muted);
+}
+.cron-help p {
+  margin: 0 0 4px;
+}
+.cron-help code {
+  background: #eef2f7;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+.cron-desc {
+  color: var(--sgm-text);
+}
+.cron-error {
+  color: #dc2626;
+}
+.cron-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 .model-grid {
   display: grid;

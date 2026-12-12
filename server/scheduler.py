@@ -15,6 +15,7 @@ import datetime
 import logging
 import threading
 
+import cron
 import db
 import distill
 import memory_store
@@ -28,54 +29,9 @@ log = logging.getLogger("sg-mem.scheduler")
 TICK_SECONDS = 60
 
 
-def _match_field(value: int, field: str, *, low: int, high: int) -> bool:
-    field = str(field or "*").strip()
-    if field in ("*", "?"):
-        return True
-    for part in field.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        if "/" in part:
-            base, step_text = part.split("/", 1)
-            try:
-                step = int(step_text)
-            except ValueError:
-                continue
-            if step <= 0:
-                continue
-            if base in ("*", ""):
-                start, end = low, high
-            elif "-" in base:
-                left, right = base.split("-", 1)
-                start, end = int(left), int(right)
-            else:
-                start = end = int(base)
-            if start <= value <= end and (value - start) % step == 0:
-                return True
-            continue
-        if "-" in part:
-            left, right = part.split("-", 1)
-            if int(left) <= value <= int(right):
-                return True
-            continue
-        if value == int(part):
-            return True
-    return False
-
-
-def cron_matches(expr: str, moment: datetime.datetime) -> bool:
-    fields = str(expr or "").split()
-    if len(fields) != 5:
-        return False
-    minute, hour, day, month, weekday = fields
-    # cron 周：0/7=周日；Python weekday(): 周一=0，这里转换。
-    cron_weekday = (moment.weekday() + 1) % 7
-    return (_match_field(moment.minute, minute, low=0, high=59)
-            and _match_field(moment.hour, hour, low=0, high=23)
-            and _match_field(moment.day, day, low=1, high=31)
-            and _match_field(moment.month, month, low=1, high=12)
-            and _match_field(cron_weekday, weekday, low=0, high=7))
+def cron_matches(expr: str, moment: datetime.datetime | None = None) -> bool:
+    """兼容旧调用；真正实现在 ``cron`` 模块。"""
+    return cron.matches(expr, moment)
 
 
 def _last_run(data_root: str, space_id: str) -> str | None:
