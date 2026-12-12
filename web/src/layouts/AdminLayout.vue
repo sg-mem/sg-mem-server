@@ -5,6 +5,7 @@ import {
   ChatDotRound,
   DataAnalysis,
   Delete,
+  Key,
   Menu as MenuIcon,
   Setting,
   Search,
@@ -116,12 +117,17 @@ async function handleUserCommand(command: string): Promise<void> {
             <span>{{ item.label }}</span>
           </el-menu-item>
         </template>
-      </el-menu>
 
-      <div class="sidebar-foot muted">
-        <router-link to="/spaces">空间列表</router-link>
-        <router-link to="/keys">我的密钥</router-link>
-      </div>
+        <div class="menu-group">空间与密钥</div>
+        <el-menu-item index="/spaces">
+          <el-icon><Van /></el-icon>
+          <span>空间列表</span>
+        </el-menu-item>
+        <el-menu-item index="/keys">
+          <el-icon><Key /></el-icon>
+          <span>我的密钥</span>
+        </el-menu-item>
+      </el-menu>
     </el-aside>
 
     <el-container>
@@ -217,24 +223,6 @@ async function handleUserCommand(command: string): Promise<void> {
 
 .menu :deep(.el-menu-item.is-active) {
   background: var(--sgm-accent-soft);
-  color: var(--sgm-accent);
-}
-
-.sidebar-foot {
-  display: flex;
-  gap: 18px;
-  font-size: 15px;
-  padding: 10px 12px 6px;
-  border-top: 1px solid var(--sgm-line);
-}
-
-.sidebar-foot a {
-  color: var(--sgm-text);
-  text-decoration: none;
-  font-weight: 500;
-}
-
-.sidebar-foot a:hover {
   color: var(--sgm-accent);
 }
 
