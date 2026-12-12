@@ -11,6 +11,7 @@ const session = useSessionStore()
 const spaceStore = useSpaceStore()
 
 const keys = ref<ApiKeyRecord[]>([])
+const showRevoked = ref(false)
 const loading = ref(false)
 const error = ref('')
 const dialogVisible = ref(false)
@@ -22,6 +23,9 @@ const token = ref('')
 const tokenTitle = ref('')
 
 const isAdmin = computed(() => session.user?.role === 'admin')
+const visibleKeys = computed(() =>
+  showRevoked.value ? keys.value : keys.value.filter((key) => key.status === 'active'),
+)
 const grants = computed(() =>
   Object.entries(form.permissions)
     .filter(([, permission]) => permission)
@@ -136,15 +140,18 @@ onMounted(async () => {
       <div>
         <h2>我的密钥</h2>
         <p class="muted">
-          key 是 client API / MCP 的唯一凭证；创建时必须选择空间授权，创建后不可改授权。
+          key 是 client API / MCP 的唯一凭证；撤销后立即失效且不可恢复。默认只显示有效 key。
         </p>
       </div>
-      <el-button type="primary" @click="openCreate">新建 key</el-button>
+      <div class="toolbar">
+        <el-checkbox v-model="showRevoked">显示已撤销</el-checkbox>
+        <el-button type="primary" @click="openCreate">新建 key</el-button>
+      </div>
     </div>
 
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
 
-    <el-table v-loading="loading" :data="keys" class="table">
+    <el-table v-loading="loading" :data="visibleKeys" class="table">
       <el-table-column prop="name" label="名称" min-width="140" />
       <el-table-column v-if="isAdmin" prop="ownerName" label="所属用户" width="120" />
       <el-table-column prop="hint" label="前缀" min-width="200" />
@@ -161,13 +168,21 @@ onMounted(async () => {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="90" />
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag v-if="row.status === 'active'" size="small" type="success">有效</el-tag>
+          <el-tag v-else-if="row.status === 'revoked'" size="small" type="danger">已撤销</el-tag>
+          <span v-else class="muted">{{ row.status }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="expiresAt" label="过期" min-width="160" />
+      <el-table-column prop="revokedAt" label="撤销时间" min-width="170" />
       <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
           <el-button text @click="doRename(row)">改名</el-button>
-          <el-button text type="primary" @click="doRotate(row)">轮换</el-button>
-          <el-button text type="danger" @click="doRevoke(row)">撤销</el-button>
+          <el-button v-if="row.status === 'active'" text type="primary" @click="doRotate(row)">轮换</el-button>
+          <el-button v-if="row.status === 'active'" text type="danger" @click="doRevoke(row)">撤销</el-button>
+          <span v-else class="muted">已撤销</span>
         </template>
       </el-table-column>
     </el-table>
@@ -230,6 +245,11 @@ onMounted(async () => {
 }
 .grant {
   margin: 2px 6px 2px 0;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 .token-box {
   margin-top: 14px;

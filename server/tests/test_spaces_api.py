@@ -163,6 +163,8 @@ class KeysApiTests(unittest.TestCase):
         self.assertEqual(locked.json()["error"], "key_grants_locked")
         revoked = self.client.post(f"/admin/api/keys/{created['key']['id']}/revoke").json()
         self.assertEqual(revoked["status"], "revoked")
+        # 撤销后旧 secret 必须立即失效
+        self.assertIsNone(registry.verify_key(self.config["data_dir"], rotated["token"]))
 
     def test_reader_cannot_create_write_key(self) -> None:
         member = create_user_with_member(self.config, "reader", self.space_id,

@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, type App as VueApp } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus, { ElMessageBox } from 'element-plus'
+import { flushPromises } from '@vue/test-utils'
+
+const mocks = vi.hoisted(() => ({
+  fetchKeys: vi.fn(),
+  revokeKey: vi.fn(),
+  createKey: vi.fn(),
+  renameKey: vi.fn(),
+  rotateKey: vi.fn(),
+  fetchSpaces: vi.fn(),
+  fetchSession: vi.fn(),
+  loginRequest: vi.fn(),
+  logoutRequest: vi.fn(),
+}))
+
+vi.mock('@/api', () => ({
+  fetchKeys: mocks.fetchKeys,
+  revokeKey: mocks.revokeKey,
+  createKey: mocks.createKey,
+  renameKey: mocks.renameKey,
+  rotateKey: mocks.rotateKey,
+  fetchSpaces: mocks.fetchSpaces,
+  fetchSession: mocks.fetchSession,
+  loginRequest: mocks.loginRequest,
+  logoutRequest: mocks.logoutRequest,
+}))
+
+import KeysView from '@/views/KeysView.vue'
+import { useSessionStore } from '@/stores/session'
+import { useSpaceStore } from '@/stores/space'
+
+const activeKey = {
+  id: 'key_1',
+  name: '生产 key',
+  ownerUserId: 'u1',
+  ownerName: 'demo',
+  hint: 'sgm_key_1_xxx',
+  status: 'active',
+  createdAt: '2026-12-12T10:00:00+08:00',
+  lastUsedAt: null,
+  expiresAt: null,
+  revokedAt: null,
+  grants: [{ spaceId: 'sp_1', spaceName: 'demo 的空间', permission: 'write' }],
+}
+
+const revokedKey = { ...activeKey, status: 'revoked', revokedAt: '2026-12-12T20:00:00+08:00' }
+
+describe('我的密钥：撤销', () => {
+  let app: VueApp | null = null
+  let el: HTMLElement | null = null
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.fetchSpaces.mockResolvedValue({ ok: true, view: 'mine', spaces: [] })
+    mocks.fetchKeys.mockResolvedValue({ ok: true, view: 'mine', keys: [activeKey] })
+    mocks.revokeKey.mockResolvedValue({ ok: true })
+  })
+
+  async function mountView(): Promise<HTMLElement> {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const session = useSessionStore()
+    session.user = { id: 'u1', name: 'demo', role: 'admin' }
+    const space = useSpaceStore()
+    space.loaded = true
+    space.spaces = []
+    el = document.createElement('div')
+    document.body.appendChild(el)
+    app = createApp({ render: () => h(KeysView) }).use(pinia).use(ElementPlus)
+    app.mount(el)
+    await flushPromises()
+    return el
+  }
+
+  it('撤销后列表立即隐藏旧 key，勾选「显示已撤销」可看到并标记已撤销', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    mocks.fetchKeys
+      .mockResolvedValueOnce({ ok: true, view: 'mine', keys: [activeKey] })
+      .mockResolvedValue({ ok: true, view: 'mine', keys: [revokedKey] })
+
+    const root = await mountView()
+    expect(root.textContent).toContain('生产 key')
+
+    const revoke = Array.from(root.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === '撤销',
+    ) as HTMLButtonElement | undefined
+    expect(revoke).toBeTruthy()
+    revoke?.click()
+    await flushPromises()
+    await nextTick()
+
+    expect(mocks.revokeKey).toHaveBeenCalledWith('key_1')
+    expect(root.textContent).not.toContain('生产 key')
+
+    const toggle = root.querySelector('.el-checkbox') as HTMLElement | null
+    toggle?.click()
+    await flushPromises()
+    expect(root.textContent).toContain('生产 key')
+    expect(root.textContent).toContain('已撤销')
+    confirm.mockRestore()
+  })
+
+  afterEach(() => {
+    app?.unmount()
+    el?.remove()
+    app = null
+    el = null
+  })
+})
