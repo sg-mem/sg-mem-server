@@ -86,16 +86,20 @@ def ready(config: dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
-def _evidence(data_dir: str, question: str, payload: dict[str, Any], config: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _evidence(space_dir: str, question: str, payload: dict[str, Any], config: dict[str, Any],
+              libraries: list[dict[str, Any]] | None = None,
+              vectors_path: str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """检索并把证据正文读出来（截断，避免超长 prompt）。"""
     agent = resolve_agent_config(config)
     limit = payload.get("limit")
     limit = min(12, max(1, int(limit))) if isinstance(limit, (int, float)) else int(agent.get("maxEvidence") or 6)
-    searched = search_store.search(data_dir, {"query": question, "limit": limit, **({"type": payload["type"]} if payload.get("type") else {})},
-                                   config.get("embedding") or {})
+    searched = search_store.search(
+        space_dir,
+        {"query": question, "limit": limit, **({"type": payload["type"]} if payload.get("type") else {})},
+        config.get("embedding") or {}, libraries=libraries, vectors_path=vectors_path)
     rows: list[dict[str, Any]] = []
     for result in searched.get("results") or []:
-        entry = memory_store.read_entry(data_dir, str(result.get("uri") or ""))
+        entry = memory_store.read_entry(space_dir, str(result.get("uri") or ""))
         if entry is None:
             continue
         body = str(entry.get("body") or "")
@@ -118,12 +122,14 @@ def _prompt(question: str, evidence: list[dict[str, Any]]) -> list[dict[str, str
     ]
 
 
-def memory_query(data_dir: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+def memory_query(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
+                 libraries: list[dict[str, Any]] | None = None,
+                 vectors_path: str | None = None) -> dict[str, Any]:
     """服务器端记忆召回：检索 +（可用时）LLM 综合回答。"""
     question = str(payload.get("question") or payload.get("query") or "").strip()
     if question == "":
         return {"ok": False, "message": "question 不能为空。"}
-    evidence, searched = _evidence(data_dir, question, payload, config)
+    evidence, searched = _evidence(space_dir, question, payload, config, libraries, vectors_path)
     enabled, reason = ready(config)
     base = {"ok": True, "question": question, "evidence": [{k: row[k] for k in ("uri", "type", "title", "score", "snippet")} for row in evidence]}
     if not enabled:
@@ -154,7 +160,9 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     return parsed
 
 
-def record_answer(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
+def record_answer(space_dir: str, payload: dict[str, Any], *,
+                  layer: str = "self", author: str,
+                  author_name: str | None = None) -> dict[str, Any]:
     """记录一条决策答案（不调用 LLM）；供 dsh_decision_answer / REST 使用。"""
     question = str(payload.get("question") or "").strip()
     if question == "":
@@ -182,7 +190,8 @@ def record_answer(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
         record["confidence"] = confidence
     if payload.get("callerCwd") is not None:
         record["callerCwd"] = str(payload["callerCwd"])
-    return memory_store.write_decision(data_dir, record)
+    return memory_store.write_decision(space_dir, record, layer=layer, author=author,
+                                       author_name=author_name)
 
 
 def _option_labels(options: Any) -> list[str]:
@@ -197,7 +206,10 @@ def _option_labels(options: Any) -> list[str]:
     return labels
 
 
-def decide(data_dir: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
+           libraries: list[dict[str, Any]] | None = None,
+           vectors_path: str | None = None, *, layer: str = "self",
+           author: str, author_name: str | None = None) -> dict[str, Any]:
     """服务器端决策：LLM 从选项里选一个，落库为决策记录。"""
     question = str(payload.get("question") or "").strip()
     if question == "":
@@ -206,7 +218,7 @@ def decide(data_dir: str, payload: dict[str, Any], config: dict[str, Any]) -> di
     enabled, reason = ready(config)
     if not enabled:
         return {"ok": False, "message": reason, "note": "可在服务配置里启用 agent 并配置 llm 服务商后再试。"}
-    evidence, searched = _evidence(data_dir, question, payload, config)
+    evidence, searched = _evidence(space_dir, question, payload, config, libraries, vectors_path)
     agent = resolve_agent_config(config)
     prompt = [
         {"role": "system", "content": DECISION_SYSTEM_PROMPT},
@@ -244,7 +256,8 @@ def decide(data_dir: str, payload: dict[str, Any], config: dict[str, Any]) -> di
         record["callerCwd"] = str(payload["callerCwd"])
     if confidence is not None:
         record["confidence"] = confidence
-    saved = memory_store.write_decision(data_dir, record)
+    saved = memory_store.write_decision(space_dir, record, layer=layer, author=author,
+                                        author_name=author_name)
     if not saved.get("ok"):
         return saved
     return {

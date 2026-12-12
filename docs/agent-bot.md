@@ -54,7 +54,7 @@
 
 ### 2.4 不给 agent 的工具
 
-- 用户管理（`/api/users`）：只给 admin 的人在管理台用；
+- 用户管理（`/admin/api/users`）：只给 admin 的人在管理台用；
 - 任意文件读写、shell、网络请求：agent 不碰；
 - 直接改 `MEMORY.md` / `.state`：生成物与状态只由 server 内部维护。
 
@@ -134,7 +134,7 @@
 
 ## 6. 与管理台 Agent Bot 页面的关系
 
-页面（`/admin` → Agent Bot）当前调用 `/api/memory/query`（单轮）。升级后：
+页面（`/admin` → Agent Bot）当前调用 `/api/v1/memory/query`（单轮）。升级后：
 
 - 输入框不变，下方多一个「工具步骤」折叠区；
 - 支持多轮：页面维护 `history` 与 `sessionId`，可「新对话」清空；
@@ -152,7 +152,7 @@
 ## 8. 实现顺序
 
 1. `server/agent_loop.py`：工具 schema、循环、steps/citations、降级（复用 `agent.py` 的检索与 `llm.chat`）；
-2. `/api/agent/chat` 路由 + `/api/memory/query` 改为调用 agent loop（保持旧返回字段兼容：`mode/answer/evidence`）；
+2. `/api/agent/chat` 路由 + `/api/v1/memory/query` 改为调用 agent loop（保持旧返回字段兼容：`mode/answer/evidence`）；
 3. 管理台 Agent Bot 加多轮与步骤展示；
 4. MCP `memory_query` 增加 `steps?` 返回（不破坏现有字段）；
 5. 测试：假 LLM 返回 `tool_calls` 的脚本化多步（读→读→答）、写开关、maxSteps 超限、LLM 失败降级；

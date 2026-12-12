@@ -1,0 +1,9 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+pydantic-settings>=2.7,<3
+httpx>=0.28,<1
+mcp>=1.27,<2
+# 本地嵌入（可选）：语义检索切到「本地」时才需要；缺失时后台会提示安装
+onnxruntime>=1.20,<2
+tokenizers>=0.21,<1
+numpy>=2.0,<3

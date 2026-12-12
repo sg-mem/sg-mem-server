@@ -1,36 +1,25 @@
 """记忆库存储：Markdown 条目 + 总览 + 决策记录。
 
-布局（与插件侧文档一致，对齐 OpenViking 的分类思路）::
+一个**空间**的目录分两层（详见 ``AiWork/记忆空间-单空间目录规划.md``）::
 
-    <data_dir>/
-      MEMORY.md                 总览（本模块按扫描结果重建）
-      AGENTS.md                 记忆员规范（首次启动写入，之后人可改）
-      memories/preferences/     偏好
-      memories/entities/        实体事实
-      memories/events/          事件与进展
-      memories/experiences/     经验教训
-      resources/                工作产出与资料
-      decisions/                决策记录（插件通过 /api/decisions 写）
-      .state/                   vectors.json / 旧 INDEX 归档 / service.json
+    <space>/
+      README.md  AGENTS.md  RESOURCE_POLICY.md  rules/
+      user/<user_id>/                  # self 层
+        MEMORY.md
+        memories/{preferences,entities,events,experiences}/
+        resources/{notes,inbox,...}/
+        decisions/
+        captures/
+        skills/
+      public/                          # space 层
+        MEMORY.md
+        memories/{preferences,entities,events,experiences}/
+        resources/{notes,inbox,...}/
+        decisions/
+        skills/
 
-一条记忆 = 一个带 front-matter 的 Markdown 文件::
-
-    ---
-    id: 2026-12-10-foo
-    type: preference
-    title: "标题"
-    tags: ["a", "b"]
-    created: 2026-12-10T21:00:00+08:00
-    updated: 2026-12-10T21:00:00+08:00
-    source: "..."
-    confidence: 0.9
-    ---
-
-    # 标题
-
-    正文……
-
-只有本进程写库：写操作串行（``_LOCK``），落盘走临时文件 + ``os.replace``。
+URI 一律相对空间根：``user/<uid>/memories/...``、``public/resources/notes/...``。
+一条记忆 = 一个带 front-matter 的 Markdown 文件；写入串行（``_LOCK``），落盘走临时文件 + ``os.replace``。
 """
 
 from __future__ import annotations
@@ -40,22 +29,38 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 from typing import Any
 
-# 记忆类型 → 目录（相对库根）。
+LAYER_SELF = "self"
+LAYER_SPACE = "space"
+
+# 记忆类型 → 馆内子目录（相对某个 library 根）。
 TYPE_DIRS = {
     "preference": "memories/preferences",
     "entity": "memories/entities",
     "event": "memories/events",
     "experience": "memories/experiences",
-    "note": "resources",
-    "resource": "resources",
+    "note": "resources/notes",
+    "resource": "resources/notes",
+    "wiki": "resources/wiki",
     "decision": "decisions",
 }
 
-WRITABLE_TYPES = ["preference", "entity", "event", "experience", "note", "resource"]
+SCAN_SUBDIRS = [
+    "memories/preferences",
+    "memories/entities",
+    "memories/events",
+    "memories/experiences",
+    "resources",
+    "decisions",
+]
+
+WRITABLE_TYPES = ["preference", "entity", "event", "experience", "note", "resource", "wiki"]
 MEMORY_TYPES = [*WRITABLE_TYPES, "decision"]
+# 未发布的蒸馏产物：默认不进 list/search/overview，只有 owner/admin 审批时可看。
+UNPUBLISHED_STATUS = ("draft", "pending", "rejected")
 
 MEMORY_MD_HEADER = """# 记忆库 MEMORY
 
@@ -64,34 +69,103 @@ MEMORY_MD_HEADER = """# 记忆库 MEMORY
 
 """
 
-AGENTS_MD = """# 记忆库 · 记忆员 / 决策员作业规范
+SPACE_AGENTS_MD = """# 空间作业规范
 
-你在**记忆库**会话里。这里的记忆既是资料也是证据：提问的 Agent 在另一条会话里等结论，
-你只能通过 `decision_answer` 把结论交回去；记忆由插件落盘，**不要自己写任何文件**。
+你在一个 sg-mem **记忆空间**里。空间内分两层：
 
-## 决策流程
+- `user/<user_id>/`：成员个人层（self），个人记忆/资料/决策/捕获；
+- `public/`：空间共享层，团队共享记忆、资料、决策与蒸馏产物。
 
-1. 先查记忆：读 `MEMORY.md`，再用 `memory_search` 按问题里的关键词搜相关条目
-   （偏好、实体事实、事件、经验、历史决策）。相关度高的条目优先读原文。
-2. 再看问题：`question`、`type`（text / single / multi）、`options`、`context`（已知信息）、
-   `constraints`（约束）。`option` 的 `label` 是唯一合法答案。
-3. 记忆与本次 `context` 冲突时，**以本次 context 为准**，并在 `rationale` 里说明冲突。
-4. 信息不够就明确说缺什么：`status = "need_info"`，把缺的项写进 `missing`。不要为交差猜。
-5. 分析完**必须**调用 `decision_answer`（status = "decided"），一次问题只有一次交付机会。
+规则：
 
-## 结论质量标准
+- 只写自己的 `user/<自己>/` 与 `public/`；不改他人个人层（owner/admin 代删除外）。
+- 公共区以蒸馏出的经验/文档为主，不是个人记忆的垃圾桶。
+- 经验与文档的结构见 `rules/experience.md`、`rules/wiki.md`。
+"""
 
-- `selected` 必须逐字等于 `options` 里的 `label`（single 恰好 1 个，multi ≥ 1 个）。
-- `rationale` 写清楚取舍：用了哪些记忆、哪些是推测、为什么放弃其它选项。
-- `rejected` 逐项给出被否选项的真实理由，不要写「不合适」这种空话。
-- `confidence` 取 0–1，表示结论经得起复核的程度。
-- 用户可能在侧边栏插话；插话给出明确决定时**以用户为准**，并在 `rationale` 里注明。
+SPACE_README_MD = """# 空间说明
 
-## 边界
+这里是 sg-mem 记忆空间的内容根。建议写清：
 
-- 不要调用 `decision_ask`（记忆库会话里它不可见，递归提问会被挡住）。
-- 不要自己创建 / 修改 `decisions/`、`memories/`、`MEMORY.md`：记忆与记录由插件按工具调用落盘。
-- 不要反问用户（记忆库会话的打开者可能不在）；缺料走 `need_info`。
+- 这个空间用来做什么、边界是什么；
+- 目录约定（个人层 `user/<uid>/`、共享层 `public/`）；
+- 与团队/项目相关的长期约定。
+
+成员与权限以运行数据库为准，不要写在本文件里；密钥、口令一律不要写入。
+"""
+
+RESOURCE_POLICY_MD = """# 资料归档规范（可选）
+
+- 个人资料放 `user/<uid>/resources/`；
+- 明确要共享的资料放 `public/resources/`；
+- 未分类先放 `resources/inbox/`，整理后再归档到 `notes/`、`docs/`、`repos/` 等；
+- 长文档/知识页放 `public/resources/wiki/`，短经验放 `public/memories/experiences/`。
+"""
+
+RULES_README_MD = """# 空间规则
+
+本目录是空间的规则与模板，由 owner/admin 维护；蒸馏与共享都以这里为准。
+
+- `experience.md`：短经验模板（Situation / Approach / Reflect）；
+- `wiki.md`：长文档模板；
+- `distill.md`：经验与文档的边界、来源要求、审批与自动发布。
+
+规则优先级：`rules/` > `RESOURCE_POLICY.md` > 服务内置默认。
+"""
+
+RULES_EXPERIENCE_MD = """# 经验条目模板（短经验）
+
+经验 = 1–3 屏能读完、可直接照做的结论。必须包含且只包含以下三段：
+
+## Situation
+
+触发条件：什么场景/什么信号下应该想起这条经验。
+
+## Approach
+
+做法：IF / THEN / ELSE 的短句，最多 8 条。
+
+## Reflect
+
+反思：禁止项、边界、踩过的坑。
+
+写作要求：短句、可执行；不要贴大段代码或聊天记录；超过 1–3 屏请改写为 wiki 文档。
+"""
+
+RULES_WIKI_MD = """# Wiki 文档模板（长文档）
+
+长文档用于需要完整背景、流程、示例的知识页。必须包含：
+
+## 目的
+
+这篇文档解决什么问题、给谁看。
+
+## 范围与前提
+
+适用/不适用范围、依赖、前置条件。
+
+## 正文
+
+按小节展开；可多级标题。
+
+## 来源
+
+列出蒸馏/写作依据的记忆 URI 或资料。
+
+## 变更记录
+
+- YYYY-MM-DD：变更内容与原因。
+"""
+
+RULES_DISTILL_MD = """# 蒸馏规则
+
+- 输入：全体成员的 `user/<uid>/` 记忆 + `public/` 现有内容。
+- 边界：短经验写 `public/memories/experiences/`，长文档写 `public/resources/wiki/`。
+- 必须带 `sources`（原记忆 URI）与 `derived: true`；缺来源拒绝写入。
+- 产物状态：draft → pending → published / rejected。
+- 审批：owner/admin；writer 可发起，但不能批准自己的产物。
+- 自动发布：`distill.autoPublishHours`（0=不自动）从 pending 起算；驳回优先，不自动发布。
+- 规则本身变更需 owner/admin，并记 `rulesVersion`（文件 sha256）。
 """
 
 STATE_GITIGNORE = "*\n!.gitignore\n"
@@ -101,20 +175,25 @@ _LOCK = threading.RLock()
 
 _FRONT_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$")
 
+# 复制/蒸馏产物允许写入 front-matter 的扩展字段。
+EXTRA_META_KEYS = (
+    "copiedFrom", "sharedBy", "sharedBy", "sharedAt", "originUpdated",
+    "derived", "sources", "distilledAt", "model", "confidence",
+    "reviewStatus", "reviewedBy", "reviewedAt", "autoPublished", "publishedAt",
+    "rulesVersion", "rejectedReason", "layer",
+)
+
 
 def iso_time(value: datetime.datetime | None = None) -> str:
-    """本地 ISO 时间串（带时区偏移）。"""
     now = value or datetime.datetime.now().astimezone()
     return now.isoformat(timespec="seconds")
 
 
 def short_date(iso: str) -> str:
-    """短日期 YYYY-MM-DD。"""
     return str(iso or "")[:10]
 
 
 def slug_id(title: str, now: datetime.datetime | None = None) -> str:
-    """生成记忆 id：YYYY-MM-DD-<ascii slug>，中文标题退化成 q+sha1 前 6 位。"""
     now = now or datetime.datetime.now().astimezone()
     date = now.strftime("%Y-%m-%d")
     ascii_words = re.sub(r"[^a-z0-9\s-]", " ", str(title or "").lower()).strip()
@@ -130,26 +209,181 @@ def safe_id(value: str) -> str | None:
     return text if re.fullmatch(r"[A-Za-z0-9._-]+", text) else None
 
 
-def resolve_uri(data_dir: str, uri: str) -> str | None:
-    """把 uri 解析成库内绝对路径；拒绝越界、绝对路径、非 .md。"""
+# ---------------------------------------------------------------------------
+# 目录
+# ---------------------------------------------------------------------------
+
+
+def member_dir(space_root: str, user_id: str) -> str:
+    return os.path.join(space_root, "user", str(user_id))
+
+
+def public_dir(space_root: str) -> str:
+    return os.path.join(space_root, "public")
+
+
+def library_dir(space_root: str, layer: str, user_id: str | None) -> tuple[str, str]:
+    """返回 ``(library_base, uri_prefix)``。"""
+    if layer == LAYER_SPACE:
+        return public_dir(space_root), "public"
+    if not user_id:
+        raise ValueError("self 层必须指定 user_id")
+    return member_dir(space_root, user_id), f"user/{user_id}"
+
+
+def _atomic_write(path: str, text: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def _ensure_library(base: str) -> list[str]:
+    created: list[str] = []
+    for sub in ["memories/preferences", "memories/entities", "memories/events",
+                "memories/experiences", "resources/notes", "resources/inbox",
+                "decisions"]:
+        path = os.path.join(base, *sub.split("/"))
+        if not os.path.isdir(path):
+            os.makedirs(path, exist_ok=True)
+            created.append(sub)
+    if not os.path.exists(os.path.join(base, "MEMORY.md")):
+        _render_library_overview(base)
+        created.append("MEMORY.md")
+    return created
+
+
+def ensure_member_layout(space_root: str, user_id: str) -> dict[str, Any]:
+    base = member_dir(space_root, user_id)
+    created = _ensure_library(base)
+    return {"library": base, "created": created}
+
+
+def ensure_space_layout(space_root: str) -> dict[str, Any]:
+    """建空间根文件、规则与 ``public/`` 库；不预建成员目录。"""
+    os.makedirs(space_root, exist_ok=True)
+    created: list[str] = []
+    files = {
+        "README.md": SPACE_README_MD,
+        "AGENTS.md": SPACE_AGENTS_MD,
+        "RESOURCE_POLICY.md": RESOURCE_POLICY_MD,
+        "rules/README.md": RULES_README_MD,
+        "rules/experience.md": RULES_EXPERIENCE_MD,
+        "rules/wiki.md": RULES_WIKI_MD,
+        "rules/distill.md": RULES_DISTILL_MD,
+    }
+    for name, content in files.items():
+        path = os.path.join(space_root, *name.split("/"))
+        if os.path.exists(path):
+            continue
+        _atomic_write(path, content)
+        created.append(name)
+    created.extend(_ensure_library(public_dir(space_root)))
+    return {"space_dir": space_root, "created": created}
+
+
+def rules_dir(space_root: str) -> str:
+    return os.path.join(space_root, "rules")
+
+
+def list_rules(space_root: str) -> list[dict[str, Any]]:
+    """列出空间规则文件（不含 README），带 sha256/大小/更新时间。"""
+    directory = rules_dir(space_root)
+    result: list[dict[str, Any]] = []
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return result
+    for name in names:
+        if not name.endswith(".md") or name == "README.md":
+            continue
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        result.append({
+            "name": name[:-3],
+            "file": name,
+            "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "updatedAt": datetime.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds"),
+        })
+    return result
+
+
+def read_rule(space_root: str, name: str) -> dict[str, Any] | None:
+    name = str(name or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return None
+    path = os.path.join(rules_dir(space_root), f"{name}.md")
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    raw = text.encode("utf-8")
+    return {"name": name, "content": text, "sha256": hashlib.sha256(raw).hexdigest(),
+            "updatedAt": datetime.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds")}
+
+
+def write_rule(space_root: str, name: str, content: str) -> dict[str, Any]:
+    name = str(name or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("规则名只能包含字母、数字、下划线、连字符")
+    if name == "README":
+        raise ValueError("README 不能通过规则接口覆盖")
+    path = os.path.join(rules_dir(space_root), f"{name}.md")
+    if not os.path.isfile(path):
+        raise ValueError(f"规则不存在：{name}")
+    text = str(content or "")
+    if not text.strip():
+        raise ValueError("规则内容不能为空")
+    with _LOCK:
+        _atomic_write(path, text)
+    raw = text.encode("utf-8")
+    return {"name": name, "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw), "updatedAt": iso_time()}
+
+
+# ---------------------------------------------------------------------------
+# URI
+# ---------------------------------------------------------------------------
+
+
+def parse_uri(space_root: str, uri: str) -> dict[str, Any] | None:
+    """把空间相对 uri 解析成 ``{path, layer, author, rel, prefix}``；非法返回 None。"""
     text = str(uri or "").strip().replace("\\", "/")
     if not text or text.startswith("/") or "\x00" in text:
         return None
-    cleaned = os.path.normpath(text)
-    if cleaned.startswith("..") or ".." in cleaned.split("/"):
+    parts = text.split("/")
+    if any(part in ("", ".", "..") for part in parts):
         return None
-    if not cleaned.endswith(".md"):
+    if not text.endswith(".md"):
         return None
-    root = os.path.normpath(data_dir)
-    full = os.path.normpath(os.path.join(root, cleaned))
-    if full != root and not full.startswith(root + os.sep):
+    if parts[0] == "user" and len(parts) >= 4:
+        layer, author = LAYER_SELF, parts[1]
+        rel_parts = parts[2:]
+        prefix = f"user/{author}"
+    elif parts[0] == "public" and len(parts) >= 3:
+        layer, author = LAYER_SPACE, None
+        rel_parts = parts[1:]
+        prefix = "public"
+    else:
         return None
-    return full
+    rel = "/".join(rel_parts)
+    if not any(rel == sub or rel.startswith(sub + "/") for sub in SCAN_SUBDIRS):
+        return None
+    root = os.path.normpath(space_root)
+    full = os.path.normpath(os.path.join(root, *parts))
+    if not full.startswith(root + os.sep):
+        return None
+    return {"path": full, "layer": layer, "author": author, "rel": rel, "prefix": prefix}
 
 
-def to_uri(data_dir: str, path: str) -> str | None:
+def to_uri(space_root: str, path: str) -> str | None:
     try:
-        rel = os.path.relpath(path, data_dir)
+        rel = os.path.relpath(path, space_root)
     except ValueError:
         return None
     if rel == "." or rel.startswith(".."):
@@ -157,35 +391,17 @@ def to_uri(data_dir: str, path: str) -> str | None:
     return rel.replace(os.sep, "/")
 
 
-def ensure_layout(data_dir: str) -> dict[str, Any]:
-    """只补缺：目录、AGENTS.md、.state/.gitignore；旧 INDEX.md 归档；总览缺失则重建。"""
-    for sub in [
-        "memories/preferences",
-        "memories/entities",
-        "memories/events",
-        "memories/experiences",
-        "resources",
-        "decisions",
-        ".state",
-    ]:
-        os.makedirs(os.path.join(data_dir, *sub.split("/")), exist_ok=True)
+def library_for_uri(space_root: str, uri: str) -> tuple[str, str, str | None]:
+    parsed = parse_uri(space_root, uri)
+    if parsed is None:
+        raise ValueError("uri 非法")
+    base = public_dir(space_root) if parsed["layer"] == LAYER_SPACE else member_dir(space_root, parsed["author"])
+    return base, parsed["rel"], parsed["author"]
 
-    created: list[str] = []
-    for name, content in (("AGENTS.md", AGENTS_MD), (".state/.gitignore", STATE_GITIGNORE)):
-        path = os.path.join(data_dir, *name.split("/"))
-        if os.path.exists(path):
-            continue
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        created.append(name)
 
-    index_file = os.path.join(data_dir, "INDEX.md")
-    if os.path.exists(index_file):
-        os.replace(index_file, os.path.join(data_dir, ".state", "legacy-INDEX.md"))
-
-    if not os.path.exists(os.path.join(data_dir, "MEMORY.md")):
-        render_overview(data_dir)
-    return {"data_dir": data_dir, "created": created}
+# ---------------------------------------------------------------------------
+# 读写
+# ---------------------------------------------------------------------------
 
 
 def _list_markdown(directory: str) -> list[str]:
@@ -205,24 +421,8 @@ def _list_markdown(directory: str) -> list[str]:
     return files
 
 
-def scan_entries(data_dir: str) -> list[dict[str, Any]]:
-    """扫描全库条目（记忆 + 资源 + 决策），按 updated 倒序。"""
-    entries: list[dict[str, Any]] = []
-    for sub in ["memories/preferences", "memories/entities", "memories/events",
-                "memories/experiences", "resources", "decisions"]:
-        directory = os.path.join(data_dir, *sub.split("/"))
-        for path in _list_markdown(directory):
-            uri = to_uri(data_dir, path)
-            if uri is None:
-                continue
-            entry = _read_entry_file(data_dir, path, uri)
-            if entry is not None:
-                entries.append(entry)
-    entries.sort(key=lambda item: item["updatedAt"], reverse=True)
-    return entries
-
-
-def _read_entry_file(data_dir: str, path: str, uri: str) -> dict[str, Any] | None:
+def _read_entry_file(path: str, uri: str, *, layer: str, author: str | None,
+                     author_name: str | None = None) -> dict[str, Any] | None:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             raw = handle.read()
@@ -256,6 +456,16 @@ def _read_entry_file(data_dir: str, path: str, uri: str) -> dict[str, Any] | Non
         "question": str(meta.get("question")) if meta.get("question") is not None else None,
         "answer": [str(item) for item in meta["answer"]] if isinstance(meta.get("answer"), list) else None,
         "selected": [str(item) for item in meta["selected"]] if isinstance(meta.get("selected"), list) else None,
+        "layer": str(meta.get("layer") or layer),
+        "author": str(meta.get("author") or author or ""),
+        "authorName": str(meta.get("authorName") or author_name or ""),
+        "copiedFrom": str(meta.get("copiedFrom")) if meta.get("copiedFrom") else None,
+        "derived": bool(meta.get("derived")) if meta.get("derived") is not None else False,
+        "sources": [str(item) for item in meta.get("sources") or []] if isinstance(meta.get("sources"), list) else [],
+        "reviewStatus": str(meta.get("reviewStatus")) if meta.get("reviewStatus") else None,
+        "rulesVersion": str(meta.get("rulesVersion")) if meta.get("rulesVersion") else None,
+        "distilledAt": str(meta.get("distilledAt")) if meta.get("distilledAt") else None,
+        "publishedAt": str(meta.get("publishedAt")) if meta.get("publishedAt") else None,
         "body": body,
         "size": info.st_size,
     }
@@ -264,11 +474,11 @@ def _read_entry_file(data_dir: str, path: str, uri: str) -> dict[str, Any] | Non
 def _normalize_type(entry_type: Any, uri: str) -> str | None:
     if isinstance(entry_type, str) and entry_type in MEMORY_TYPES:
         return entry_type
-    sub = "/".join(uri.split("/")[:-1])
+    rel = uri.split("/", 1)[1] if uri.startswith("public/") else "/".join(uri.split("/")[2:])
     for name, directory in TYPE_DIRS.items():
-        if directory == sub:
+        if rel.startswith(directory + "/") or rel == directory:
             return name
-    if uri.startswith("resources/"):
+    if rel.startswith("resources/"):
         return "note"
     return None
 
@@ -279,7 +489,6 @@ def _first_heading(body: str) -> str:
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """解析 front-matter（容忍人工手写的未加引号 YAML 标量）。"""
     source = str(text or "")
     if not source.startswith("---\n"):
         return {}, source
@@ -332,19 +541,56 @@ def render_frontmatter(meta: dict[str, Any], body: str) -> str:
     return head + ("\n" if body == "" else f"\n{body}")
 
 
-def _atomic_write(path: str, text: str) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+def scan_entries(space_root: str, libraries: list[dict[str, Any]],
+                 *, include_unpublished: bool = False) -> list[dict[str, Any]]:
+    """扫描给定 libraries 的条目；调用方通过 libraries 决定可见范围。"""
+    entries: list[dict[str, Any]] = []
+    for library in libraries:
+        base = library["base"]
+        prefix = library["prefix"]
+        layer = library.get("layer") or (LAYER_SPACE if prefix == "public" else LAYER_SELF)
+        author = library.get("author")
+        author_name = library.get("authorName")
+        for sub in SCAN_SUBDIRS:
+            directory = os.path.join(base, *sub.split("/"))
+            for path in _list_markdown(directory):
+                rel = os.path.relpath(path, base).replace(os.sep, "/")
+                uri = f"{prefix}/{rel}"
+                entry = _read_entry_file(path, uri, layer=layer, author=author,
+                                         author_name=author_name)
+                if entry is None:
+                    continue
+                if (not include_unpublished and entry["layer"] == LAYER_SPACE
+                        and entry.get("reviewStatus") in UNPUBLISHED_STATUS):
+                    continue
+                entries.append(entry)
+    entries.sort(key=lambda item: item["updatedAt"], reverse=True)
+    return entries
 
 
-def write_entry(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """新建或覆盖一条记忆。返回工具友好的 dict。"""
+def read_entry(space_root: str, uri: str) -> dict[str, Any] | None:
+    parsed = parse_uri(space_root, uri)
+    if parsed is None or not os.path.isfile(parsed["path"]):
+        return None
+    author_name = None
+    entry = _read_entry_file(parsed["path"], uri, layer=parsed["layer"],
+                             author=parsed["author"], author_name=author_name)
+    return entry
+
+
+def _extra_meta(payload: dict[str, Any]) -> dict[str, Any]:
+    extra: dict[str, Any] = {}
+    for key in EXTRA_META_KEYS:
+        if key in payload and payload[key] is not None:
+            extra[key] = payload[key]
+    return extra
+
+
+def write_entry(space_root: str, payload: dict[str, Any], *,
+                layer: str = LAYER_SELF, author: str, author_name: str | None = None) -> dict[str, Any]:
     entry_type = str(payload.get("type") or "note")
     if entry_type not in WRITABLE_TYPES:
-        return {"ok": False, "message": f"type 只接受 {' / '.join(WRITABLE_TYPES)}（decision 由插件写，不用 memory_write）。"}
+        return {"ok": False, "message": f"type 只接受 {' / '.join(WRITABLE_TYPES)}（decision 由 decision_answer 写）。"}
     title = str(payload.get("title") or "").strip()
     if title == "":
         return {"ok": False, "message": "title 不能为空。"}
@@ -362,53 +608,52 @@ def write_entry(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
     if entry_id is None:
         return {"ok": False, "message": "id 只能包含字母、数字、点、下划线、连字符。"}
 
+    base, prefix = library_dir(space_root, layer, author)
     sub = TYPE_DIRS[entry_type]
-    path = os.path.join(data_dir, *sub.split("/"), f"{entry_id}.md")
-    existing = read_entry(data_dir, to_uri(data_dir, path) or "") if os.path.exists(path) else None
+    path = os.path.join(base, *sub.split("/"), f"{entry_id}.md")
+    uri = f"{prefix}/{sub}/{entry_id}.md"
+    existing = read_entry(space_root, uri) if os.path.exists(path) else None
     if existing is not None and payload.get("overwrite") is not True:
         return {
             "ok": False,
-            "uri": to_uri(data_dir, path),
-            "message": f"同名记忆已存在（{to_uri(data_dir, path)}）；要更新就在参数里加 overwrite: true，或用 memory_edit 局部修改。",
+            "uri": uri,
+            "message": f"同名记忆已存在（{uri}）；要更新就在参数里加 overwrite: true，或用 memory_edit 局部修改。",
         }
 
     created = existing["created"] if existing is not None else iso_time(now)
     meta = {"id": entry_id, "type": entry_type, "title": title, "tags": tags,
-            "created": created, "updated": iso_time(now)}
+            "created": created, "updated": iso_time(now),
+            "layer": layer, "author": author}
+    if author_name:
+        meta["authorName"] = author_name
     if source is not None:
         meta["source"] = source
     if confidence is not None:
         meta["confidence"] = confidence
     if links:
         meta["links"] = links
+    meta.update(_extra_meta(payload))
     body = "" if content == "" else (content if content.startswith("#") else f"# {title}\n\n{content}")
     with _LOCK:
         _atomic_write(path, render_frontmatter(meta, body))
-        render_overview(data_dir)
+        _render_library_overview(base)
     return {
         "ok": True,
-        "uri": to_uri(data_dir, path),
+        "uri": uri,
         "path": path,
+        "layer": layer,
+        "author": author,
         "created": existing is None,
         "overwritten": existing is not None,
     }
 
 
-def read_entry(data_dir: str, uri: str) -> dict[str, Any] | None:
-    path = resolve_uri(data_dir, uri)
-    if path is None:
-        return None
-    if not os.path.exists(path):
-        return None
-    return _read_entry_file(data_dir, path, to_uri(data_dir, path) or "")
-
-
-def edit_entry(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """精确字符串替换。"""
+def edit_entry(space_root: str, payload: dict[str, Any]) -> dict[str, Any]:
     uri = str(payload.get("uri") or "")
-    path = resolve_uri(data_dir, uri)
-    if path is None:
-        return {"ok": False, "message": f"不是记忆库内合法的 .md 路径：{uri}"}
+    parsed = parse_uri(space_root, uri)
+    if parsed is None:
+        return {"ok": False, "message": f"不是空间内合法的 .md 路径：{uri}"}
+    path = parsed["path"]
     if not os.path.exists(path):
         return {"ok": False, "message": f"记忆不存在：{uri}"}
     old = payload.get("old")
@@ -424,50 +669,57 @@ def edit_entry(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "message": f"old 在 {uri} 里没有出现；请先 memory_read 看原文。"}
     if count > 1 and payload.get("replaceAll") is not True:
         return {"ok": False, "message": f"old 在 {uri} 里出现了 {count} 次；确认要全部替换就传 replaceAll: true。"}
-    if payload.get("replaceAll") is True:
-        next_text = raw.replace(old, new)
-    else:
-        next_text = raw.replace(old, new, 1)
+    next_text = raw.replace(old, new) if payload.get("replaceAll") is True else raw.replace(old, new, 1)
     next_text = _bump_updated(next_text, iso_time())
+    base, _, _ = library_for_uri(space_root, uri)
     with _LOCK:
         _atomic_write(path, next_text)
-        render_overview(data_dir)
+        _render_library_overview(base)
     return {"ok": True, "uri": uri, "replacements": count if payload.get("replaceAll") is True else 1}
 
 
-def forget_entry(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """删除一条记忆（需要 confirm: true）；决策记录不允许删。"""
+def forget_entry(space_root: str, payload: dict[str, Any]) -> dict[str, Any]:
     uri = str(payload.get("uri") or "")
-    path = resolve_uri(data_dir, uri)
-    if path is None:
-        return {"ok": False, "message": f"不是记忆库内合法的 .md 路径：{uri}"}
+    parsed = parse_uri(space_root, uri)
+    if parsed is None:
+        return {"ok": False, "message": f"不是空间内合法的 .md 路径：{uri}"}
+    path = parsed["path"]
     if not os.path.exists(path):
         return {"ok": False, "message": f"记忆不存在：{uri}"}
-    entry = _read_entry_file(data_dir, path, to_uri(data_dir, path) or "")
+    entry = _read_entry_file(path, uri, layer=parsed["layer"], author=parsed["author"])
     if entry is not None and entry["type"] == "decision":
         return {"ok": False, "message": "决策记录不通过 memory_forget 删除（它是审计证据）；确实要删请人手动处理。"}
+    base, _, _ = library_for_uri(space_root, uri)
     with _LOCK:
         os.remove(path)
-        render_overview(data_dir)
+        _render_library_overview(base)
     return {"ok": True, "uri": uri}
 
 
-def list_entries(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """列出条目（不含正文），带类型统计。"""
-    entries = scan_entries(data_dir)
+def list_entries(space_root: str, payload: dict[str, Any],
+                 libraries: list[dict[str, Any]]) -> dict[str, Any]:
+    all_entries = scan_entries(space_root, libraries)
     entry_type = payload.get("type")
+    entries = all_entries
     if isinstance(entry_type, str) and entry_type != "":
         entries = [entry for entry in entries if entry["type"] == entry_type]
+    layer = payload.get("layer")
+    if isinstance(layer, str) and layer in (LAYER_SELF, LAYER_SPACE):
+        entries = [entry for entry in entries if entry["layer"] == layer]
+    author = payload.get("author")
+    if isinstance(author, str) and author:
+        entries = [entry for entry in entries if entry["author"] == author]
     limit = payload.get("limit")
     limit = min(100, max(1, int(limit))) if isinstance(limit, (int, float)) else 20
     offset = payload.get("offset")
     offset = max(0, int(offset)) if isinstance(offset, (int, float)) else 0
     counts: dict[str, int] = {}
-    for entry in scan_entries(data_dir):
+    for entry in all_entries:
         counts[entry["type"]] = counts.get(entry["type"], 0) + 1
     items = [
         {"uri": entry["uri"], "type": entry["type"], "title": entry["title"],
-         "tags": entry["tags"], "created": entry["created"], "updated": entry["updated"]}
+         "tags": entry["tags"], "created": entry["created"], "updated": entry["updated"],
+         "layer": entry["layer"], "author": entry["author"], "authorName": entry["authorName"]}
         for entry in entries[offset:offset + limit]
     ]
     return {
@@ -480,9 +732,21 @@ def list_entries(data_dir: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def render_overview(data_dir: str) -> dict[str, Any]:
-    """按扫描结果重建 MEMORY.md（调用方已持有 _LOCK 的可重入）。"""
-    entries = scan_entries(data_dir)
+def render_overview(space_root: str, layer: str = LAYER_SELF, user_id: str | None = None) -> dict[str, Any]:
+    base, _ = library_dir(space_root, layer, user_id)
+    return _render_library_overview(base)
+
+
+def _render_library_overview(base: str) -> dict[str, Any]:
+    entries: list[dict[str, Any]] = []
+    for sub in SCAN_SUBDIRS:
+        directory = os.path.join(base, *sub.split("/"))
+        for path in _list_markdown(directory):
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            entry = _read_entry_file(path, rel, layer=LAYER_SELF, author=None)
+            if entry is not None and entry.get("reviewStatus") not in UNPUBLISHED_STATUS:
+                entries.append(entry)
+    entries.sort(key=lambda item: item["updatedAt"], reverse=True)
     memories = [entry for entry in entries if entry["type"] != "decision"]
     decisions = [entry for entry in entries if entry["type"] == "decision"]
     counts: dict[str, int] = {}
@@ -511,10 +775,34 @@ def render_overview(data_dir: str) -> dict[str, Any]:
     else:
         lines.extend(["", "（还没有记忆条目）"])
     lines.append("")
-
-    path = os.path.join(data_dir, "MEMORY.md")
+    path = os.path.join(base, "MEMORY.md")
     _atomic_write(path, "\n".join(lines))
     return {"ok": True, "path": path, "entries": len(memories), "decisions": len(decisions)}
+
+
+def overview_text(entries: list[dict[str, Any]]) -> str:
+    """按可见条目合成总览文本（不写盘，避免返回他人文件）。"""
+    memories = [entry for entry in entries if entry["type"] != "decision"]
+    decisions = [entry for entry in entries if entry["type"] == "decision"]
+    lines = ["# 可见记忆总览", ""]
+    lines.append(f"- 可见条目：{len(memories)} 条记忆 / {len(decisions)} 条决策")
+    lines.append("- 分层：`self` = 个人层，`space` = 空间共享层")
+    lines.extend(["", "## 决策", ""])
+    if decisions:
+        for decision in decisions[:50]:
+            lines.append(render_decision_line(decision))
+    else:
+        lines.append("（还没有决策记录）")
+    lines.extend(["", "## 记忆", ""])
+    if memories:
+        for entry in memories[:100]:
+            layer = "共享" if entry["layer"] == LAYER_SPACE else "个人"
+            tags = "" if not entry["tags"] else f" · #{' #'.join(entry['tags'])}"
+            lines.append(f"- {short_date(entry['created'])} · [{entry['title']}]({entry['uri']}) · {entry['type']} · {layer}{tags}")
+    else:
+        lines.append("（还没有记忆条目）")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def render_memory_line(entry: dict[str, Any]) -> str:
@@ -541,8 +829,9 @@ def _bump_updated(raw: str, updated: str) -> str:
     return head + f"\nupdated: {json.dumps(updated, ensure_ascii=False)}" + raw[end:]
 
 
-def write_decision(data_dir: str, record: dict[str, Any]) -> dict[str, Any]:
-    """写一条决策记录（插件通过 /api/decisions 调用）。"""
+def write_decision(space_root: str, record: dict[str, Any], *,
+                   layer: str = LAYER_SELF, author: str,
+                   author_name: str | None = None) -> dict[str, Any]:
     question = str(record.get("question") or "").strip()
     if question == "":
         return {"ok": False, "message": "question 不能为空。"}
@@ -575,7 +864,11 @@ def write_decision(data_dir: str, record: dict[str, Any]) -> dict[str, Any]:
         "selected": selected,
         "answer": answer,
         "status": status,
+        "layer": layer,
+        "author": author,
     }
+    if author_name:
+        meta["authorName"] = author_name
     if source is not None:
         meta["source"] = source
     if confidence is not None:
@@ -583,8 +876,7 @@ def write_decision(data_dir: str, record: dict[str, Any]) -> dict[str, Any]:
     if record.get("callerCwd") is not None:
         meta["callerCwd"] = str(record["callerCwd"])
 
-    body_lines = [f"# {question}", ""]
-    body_lines.extend(["## 结论", ""])
+    body_lines = [f"# {question}", "", "## 结论", ""]
     if selected:
         body_lines.extend([f"- {label}" for label in selected])
     elif answer:
@@ -605,8 +897,182 @@ def write_decision(data_dir: str, record: dict[str, Any]) -> dict[str, Any]:
         body_lines.extend([f"- {item}" for item in missing])
         body_lines.append("")
 
-    path = os.path.join(data_dir, "decisions", f"{decision_id}.md")
+    base, prefix = library_dir(space_root, layer, author)
+    path = os.path.join(base, "decisions", f"{decision_id}.md")
+    uri = f"{prefix}/decisions/{decision_id}.md"
     with _LOCK:
         _atomic_write(path, render_frontmatter(meta, "\n".join(body_lines)))
-        render_overview(data_dir)
-    return {"ok": True, "id": decision_id, "uri": to_uri(data_dir, path), "path": path}
+        _render_library_overview(base)
+    return {"ok": True, "id": decision_id, "uri": uri, "path": path}
+
+
+# ---------------------------------------------------------------------------
+# 共享（复制到 public）
+# ---------------------------------------------------------------------------
+
+
+def share_entry(space_root: str, uri: str, *, shared_by: str,
+                shared_by_name: str | None = None) -> dict[str, Any]:
+    """把 self 层条目**复制**到 public/；原条目不变。"""
+    parsed = parse_uri(space_root, uri)
+    if parsed is None or parsed["layer"] != LAYER_SELF:
+        return {"ok": False, "message": "只能共享自己的个人层（self）记忆"}
+    entry = read_entry(space_root, uri)
+    if entry is None:
+        return {"ok": False, "message": f"记忆不存在：{uri}"}
+    if entry["type"] == "decision":
+        return {"ok": False, "message": "决策记录暂不支持共享"}
+
+    sub = TYPE_DIRS.get(entry["type"], "resources/notes")
+    public = public_dir(space_root)
+    base_id = f"{entry['id']}-shared"
+    candidate = base_id
+    index = 1
+    while os.path.exists(os.path.join(public, *sub.split("/"), f"{candidate}.md")):
+        index += 1
+        candidate = f"{base_id}-{index}"
+    now = iso_time()
+    with open(parsed["path"], "r", encoding="utf-8") as handle:
+        meta, body = parse_frontmatter(handle.read())
+    meta.update({
+        "id": candidate,
+        "type": entry["type"],
+        "title": entry["title"],
+        "updated": now,
+        "layer": LAYER_SPACE,
+        "author": entry["author"],
+        "copiedFrom": uri,
+        "sharedBy": shared_by,
+        "sharedAt": now,
+        "originUpdated": entry["updated"],
+    })
+    if entry["authorName"]:
+        meta["authorName"] = entry["authorName"]
+    if shared_by_name:
+        meta["sharedByName"] = shared_by_name
+    path = os.path.join(public, *sub.split("/"), f"{candidate}.md")
+    target_uri = f"public/{sub}/{candidate}.md"
+    with _LOCK:
+        _atomic_write(path, render_frontmatter(meta, body))
+        _render_library_overview(public)
+    return {"ok": True, "uri": target_uri, "source": uri, "id": candidate}
+
+
+def space_stats(space_root: str, libraries: list[dict[str, Any]]) -> dict[str, Any]:
+    entries = scan_entries(space_root, libraries)
+    total_bytes = 0
+    for entry in entries:
+        total_bytes += int(entry.get("size") or 0)
+    per_type: dict[str, int] = {}
+    for entry in entries:
+        per_type[entry["type"]] = per_type.get(entry["type"], 0) + 1
+    latest = entries[0]["updated"] if entries else None
+    return {"entries": len(entries), "bytes": total_bytes, "perType": per_type,
+            "lastUpdated": latest}
+
+
+def walk_tree(space_root: str, libraries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """可见文件树：只返回可见 library 下的 md 文件（供后台浏览）。"""
+    rows: list[dict[str, Any]] = []
+    for library in libraries:
+        base = library["base"]
+        for sub in SCAN_SUBDIRS:
+            directory = os.path.join(base, *sub.split("/"))
+            for path in _list_markdown(directory):
+                rel = os.path.relpath(path, base).replace(os.sep, "/")
+                rows.append({
+                    "uri": f"{library['prefix']}/{rel}",
+                    "layer": library.get("layer"),
+                    "author": library.get("author"),
+                    "authorName": library.get("authorName"),
+                    "size": os.path.getsize(path),
+                    "updatedAt": datetime.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds"),
+                })
+    rows.sort(key=lambda item: item["updatedAt"], reverse=True)
+    return rows
+
+
+def remove_tree(path: str) -> None:
+    if os.path.isdir(path):
+        shutil.rmtree(path, ignore_errors=False)
+
+
+# ---------------------------------------------------------------------------
+# 蒸馏产物审批
+# ---------------------------------------------------------------------------
+
+
+def public_entries(space_root: str, *, include_unpublished: bool = False) -> list[dict[str, Any]]:
+    libraries = [{"prefix": "public", "base": public_dir(space_root),
+                  "layer": LAYER_SPACE, "author": None}]
+    return scan_entries(space_root, libraries, include_unpublished=include_unpublished)
+
+
+def list_unpublished(space_root: str, status: str | None = None) -> list[dict[str, Any]]:
+    entries = public_entries(space_root, include_unpublished=True)
+    items = [entry for entry in entries
+             if entry.get("reviewStatus") in UNPUBLISHED_STATUS]
+    if status:
+        items = [entry for entry in items if entry.get("reviewStatus") == status]
+    return items
+
+
+def set_review_status(space_root: str, uri: str, status: str, *,
+                      actor: str, actor_name: str | None = None,
+                      reason: str | None = None,
+                      auto: bool = False) -> dict[str, Any]:
+    """把 public 层蒸馏产物从 draft/pending 改为 published/rejected。"""
+    if status not in ("draft", "pending", "published", "rejected"):
+        raise ValueError("reviewStatus 非法")
+    parsed = parse_uri(space_root, uri)
+    if parsed is None or parsed["layer"] != LAYER_SPACE:
+        raise ValueError("只能审批 public/ 层的蒸馏产物")
+    path = parsed["path"]
+    if not os.path.isfile(path):
+        raise ValueError(f"产物不存在：{uri}")
+    with open(path, "r", encoding="utf-8") as handle:
+        raw = handle.read()
+    meta, body = parse_frontmatter(raw)
+    current = str(meta.get("reviewStatus") or "draft")
+    if status == "published" and current == "rejected":
+        raise ValueError("已驳回的产物不能直接发布；请重新蒸馏")
+    now = iso_time()
+    meta["reviewStatus"] = status
+    meta["reviewedBy"] = actor
+    if actor_name:
+        meta["reviewedByName"] = actor_name
+    meta["reviewedAt"] = now
+    if status == "published":
+        meta["publishedAt"] = now
+        if auto:
+            meta["autoPublished"] = True
+    if status == "rejected":
+        meta["rejectedReason"] = str(reason or "")
+    with _LOCK:
+        _atomic_write(path, render_frontmatter(meta, body))
+        _render_library_overview(public_dir(space_root))
+    return {"ok": True, "uri": uri, "reviewStatus": status, "reviewedAt": now}
+
+
+def auto_publish_due(space_root: str, hours: int) -> list[str]:
+    """pending 超过 autoPublishHours 自动发布；0=不自动，rejected 不参与。"""
+    if not hours or hours <= 0:
+        return []
+    import datetime as _dt
+    cutoff = _dt.datetime.now().astimezone() - _dt.timedelta(hours=hours)
+    published: list[str] = []
+    for entry in list_unpublished(space_root, "pending"):
+        stamp = entry.get("distilledAt") or entry.get("updated")
+        try:
+            moment = _dt.datetime.fromisoformat(str(stamp))
+        except ValueError:
+            continue
+        if moment > cutoff:
+            continue
+        try:
+            set_review_status(space_root, entry["uri"], "published",
+                              actor="system:auto-publish", auto=True)
+            published.append(entry["uri"])
+        except ValueError:
+            continue
+    return published

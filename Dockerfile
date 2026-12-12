@@ -1,9 +1,22 @@
+# 管理台前端构建（仅构建期需要 Node；运行期只有 Python）
+FROM node:22-alpine AS web
+
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 WORKDIR /app
 
-# 仅标准库依赖，无需 pip install
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
 COPY server/ ./server/
+# 前端产物随镜像提供：/admin 由 FastAPI 同源托管
+COPY --from=web /web/dist ./server/static/admin/
 COPY README.md ./
 
 ENV PYTHONUNBUFFERED=1

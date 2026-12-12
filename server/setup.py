@@ -1,30 +1,29 @@
-"""网页安装向导：状态 / 检测 / 应用 / 自检。
+"""配置读写：状态 / 检测 / 应用 / 自检。
 
-设计见 ``docs/web-install.md``。约束：
-
-- 只在**回环地址**可用；安装期用一次性 ``setupToken``（服务启动时生成，页面同源下发）。
-- 写完配置置 ``setup.completedAt``；当前进程不热载配置，返回 ``restartRequired: true``。
-- 不覆盖未在向导里出现的字段（``adminToken``、``token``、未知键都保留）。
+- 配置只在后台登录后通过 admin API 读写；
+- 写到 ``service.json``（保留未知字段），保存后热载；只有 host/port/data_dir 变化需重启；
+- 初始化管理员 = 建用户 + 初始空间，一条注册表事务。
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
-import secrets
-import datetime
 import tempfile
 import urllib.error
 import urllib.request
 from typing import Any
 
 import agent
+import db
 import embeddings
-import memory_store
-import users
+import local_embed
+import registry
+import storage
 
 VERSION = 1
-DEFAULT_EMBEDDING = {"enabled": False, "provider": "local", "baseURL": "http://127.0.0.1:11434/v1", "model": "bge-m3"}
+DEFAULT_EMBEDDING = {"enabled": False, "provider": "local", "model": "bge-small-zh-v1.5"}
 DEFAULT_AGENT = {"enabled": False, "baseURL": "", "apiKeyEnv": "", "model": ""}
 
 
@@ -32,30 +31,15 @@ def iso_now() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def new_setup_token() -> str:
-    return "setup_" + secrets.token_hex(16)
-
-
 def default_config_path() -> str:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "sg-mem", "service.json")
+    base = os.environ.get("SG_MEM_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".sg-mem")
+    return os.path.join(base, "service.json")
 
 
 def service_config_path(data_dir: str, config_path: str | None = None) -> str:
     if config_path:
         return os.path.abspath(os.path.expanduser(config_path))
-    # 兼容旧版：配置曾放在 <data_dir>/.state/service.json
-    legacy = os.path.join(data_dir, ".state", "service.json")
-    if os.path.isfile(legacy):
-        return legacy
-    preferred = default_config_path()
-    parent = os.path.dirname(preferred)
-    if os.path.isdir(parent) and os.access(parent, os.W_OK | os.X_OK):
-        return preferred
-    # XDG 目录不可写（受限环境/测试）时回退旧位置
-    if os.access(os.path.dirname(os.path.dirname(legacy)) or data_dir, os.W_OK | os.X_OK) or os.path.isdir(data_dir):
-        return legacy
-    return preferred
+    return default_config_path()
 
 
 def read_service_config(data_dir: str, config_path: str | None = None) -> dict[str, Any]:
@@ -75,34 +59,84 @@ def completed(config: dict[str, Any]) -> bool:
     return isinstance(setup, dict) and bool(setup.get("completedAt"))
 
 
+def reload_config(config: dict[str, Any]) -> dict[str, Any]:
+    """把 service.json 的热字段合并回当前 config（不重启）。"""
+    file_cfg = read_service_config(config["data_dir"], config.get("config_path"))
+    result = dict(config)
+    for key in ("llm", "embedding", "agent", "capture", "defaults"):
+        value = file_cfg.get(key)
+        if isinstance(value, dict):
+            result[key] = {**(result.get(key) or {}), **value}
+    if "embedding" not in file_cfg:
+        result["embedding"] = {**(result.get("embedding") or {})}
+    if isinstance(file_cfg.get("trash"), dict):
+        result["trash"] = {**(result.get("trash") or {}), **file_cfg["trash"]}
+    if isinstance(file_cfg.get("spaces"), dict):
+        result["spaces"] = {**(result.get("spaces") or {}), **file_cfg["spaces"]}
+    if isinstance(file_cfg.get("auth"), dict):
+        result["auth"] = {**(result.get("auth") or {}), **file_cfg["auth"]}
+    if file_cfg.get("dataDir"):
+        result["dataDir"] = file_cfg["dataDir"]
+    return result
+
+
+def bootstrap_admin(config: dict[str, Any], name: str, password: str) -> dict[str, Any]:
+    data_root = config["data_dir"]
+    db.init_db(data_root)
+    password = str(password or "")
+    if len(password) < 6:
+        return {"ok": False, "message": "管理员密码至少 6 位"}
+    result = registry.create_user(data_root, name or "admin", "admin", password=password)
+    space = result.get("space")
+    if space:
+        space_dir = storage.ensure_space_dir(space, data_root, registry.all_spaces(data_root))
+        storage.ensure_member_dir(space_dir, result["user"]["id"])
+    return {"ok": True, "message": "管理员已创建，请使用该密码登录",
+            "user": result["user"], "space": space}
+
+
 def status(config: dict[str, Any]) -> dict[str, Any]:
     data_dir = config["data_dir"]
     file_cfg = read_service_config(data_dir, config.get("config_path"))
     agent_enabled, agent_reason = agent.ready(config)
-    embedding_enabled, embedding_reason = embeddings.embedding_ready(config.get("embedding") or {})
+    emb_cfg = config.get("embedding") if isinstance(config.get("embedding"), dict) else {}
+    embedding_enabled, embedding_reason = embeddings.embedding_ready(emb_cfg, data_dir)
     try:
-        user_count = len(users.list_users(data_dir)) if config.get("multiUser") else 0
+        user_count = len(registry.list_users(data_dir))
+        space_count = len(registry.list_spaces(data_dir, user_id=None, view="all"))
     except Exception:  # noqa: BLE001 - 状态不抛
         user_count = 0
-    emb = config.get("embedding") if isinstance(config.get("embedding"), dict) else {}
+        space_count = 0
     llm_cfg = config.get("llm") if isinstance(config.get("llm"), dict) else {}
     return {
         "ok": True,
         "completed": completed(file_cfg),
         "dataDir": data_dir,
-        "multiUser": bool(config.get("multiUser")),
         "usersExist": user_count,
-        "agent": {"enabled": agent_enabled, "reason": agent_reason, "model": agent.resolve_agent_config(config).get("model")},
-        "embedding": {"enabled": embedding_enabled, "reason": embedding_reason, "baseURL": emb.get("baseURL"), "model": emb.get("model")},
+        "spaceCount": space_count,
+        "agent": {"enabled": agent_enabled, "reason": agent_reason,
+                  "model": agent.resolve_agent_config(config).get("model")},
+        "embedding": {
+            "enabled": embedding_enabled,
+            "reason": embedding_reason,
+            "provider": embeddings.provider_of(emb_cfg),
+            "model": emb_cfg.get("model"),
+            "baseURL": emb_cfg.get("baseURL"),
+            "modelDir": local_embed.model_root(emb_cfg, data_dir),
+        },
         "llm": {"baseURL": llm_cfg.get("baseURL"), "model": llm_cfg.get("model")},
         "capture": config.get("capture") or {},
+        "trash": config.get("trash") or {},
+        "spaces": config.get("spaces") or {},
         "restartRequired": False,
     }
 
 
-def _probe_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float = 10.0) -> dict[str, Any]:
+def _probe_json(url: str, payload: dict[str, Any], headers: dict[str, str],
+                timeout: float = 10.0) -> dict[str, Any]:
     request = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                                     headers={"content-type": "application/json", **headers}, method="POST")
+                                     headers={"content-type": "application/json", **headers},
+                                     method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -124,17 +158,26 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
             return {"ok": True, "dataDir": directory, "writable": True}
         if kind == "embedding":
             section = payload.get("embedding") if isinstance(payload.get("embedding"), dict) else {}
-            base = str(section.get("baseURL") or DEFAULT_EMBEDDING["baseURL"]).rstrip("/")
+            if embeddings.provider_of(section) == "local":
+                model = local_embed.get_model(str(section.get("model") or ""))
+                if model is None:
+                    return {"ok": False, "message": "未知本地模型：" + str(section.get("model") or "未选择")}
+                result = local_embed.smoke_test(section, payload.get("dataDir") or config["data_dir"])
+                result["model"] = model["name"]
+                return result
+            base = str(section.get("baseURL") or DEFAULT_EMBEDDING.get("baseURL") or "").rstrip("/")
             model = str(section.get("model") or DEFAULT_EMBEDDING["model"])
             api_key = str(section.get("apiKey") or "").strip()
             headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-            result = _probe_json(f"{base}/embeddings", {"model": model, "input": ["sg-mem setup check"]}, headers)
+            result = _probe_json(f"{base}/embeddings",
+                                 {"model": model, "input": ["sg-mem setup check"]}, headers)
             vector = (result.get("data") or [{}])[0].get("embedding") if isinstance(result, dict) else None
             if not isinstance(vector, list) or not vector:
                 return {"ok": False, "message": "嵌入服务返回里没有 data[0].embedding"}
             return {"ok": True, "model": model, "dimensions": len(vector)}
         if kind in ("llm", "agent"):
-            section = payload.get(kind) if isinstance(payload.get(kind), dict) else payload.get("agent") if isinstance(payload.get("agent"), dict) else {}
+            section = (payload.get(kind) if isinstance(payload.get(kind), dict)
+                       else payload.get("agent") if isinstance(payload.get("agent"), dict) else {})
             base = str(section.get("baseURL") or "").rstrip("/")
             model = str(section.get("model") or "")
             if not base or not model:
@@ -144,7 +187,10 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
                 env_name = str(section.get("apiKeyEnv") or "").strip()
                 api_key = os.environ.get(env_name, "") if env_name else ""
             headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-            result = _probe_json(f"{base}/chat/completions", {"model": model, "messages": [{"role": "user", "content": "只回复 OK"}], "max_tokens": 8}, headers)
+            result = _probe_json(f"{base}/chat/completions",
+                                 {"model": model,
+                                  "messages": [{"role": "user", "content": "只回复 OK"}],
+                                  "max_tokens": 8}, headers)
             choices = result.get("choices") if isinstance(result, dict) else None
             if not isinstance(choices, list) or not choices:
                 return {"ok": False, "message": "LLM 返回没有 choices（检查地址/模型/密钥）"}
@@ -157,16 +203,11 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
 def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     """合并写入 service.json（保留未知字段与令牌），并标记完成。"""
     data_dir = os.path.abspath(os.path.expanduser(str(body.get("dataDir") or config["data_dir"])))
-    multi_user = body.get("multiUser")
-    if multi_user is not None and not isinstance(multi_user, bool):
-        return {"ok": False, "message": "multiUser 必须是布尔值"}
     os.makedirs(data_dir, exist_ok=True)
     config_path = str(config.get("config_path") or service_config_path(data_dir))
-    # 读取现有配置（保留未知字段/令牌）
     file_cfg = read_service_config(data_dir, config_path)
     file_cfg["dataDir"] = data_dir
-    file_cfg["multiUser"] = bool(multi_user if multi_user is not None else file_cfg.get("multiUser", False))
-    for key in ("embedding", "agent", "llm", "capture"):
+    for key in ("embedding", "agent", "llm", "capture", "trash", "spaces", "auth", "defaults"):
         value = body.get(key)
         if isinstance(value, dict):
             merged = {**(file_cfg.get(key) if isinstance(file_cfg.get(key), dict) else {}), **value}
@@ -176,21 +217,24 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
 
     admin_password = str(body.get("adminPassword") or "")
     admin_name = str(body.get("adminName") or "admin").strip() or "admin"
-    if file_cfg.get("multiUser"):
-        if admin_password:
-            admin_result = users.upsert_admin(data_dir, admin_name, admin_password)
-            if not admin_result.get("ok"):
-                return {"ok": False, "message": admin_result.get("message") or "管理员初始化失败"}
+    try:
+        has_admin = any(user.get("role") == "admin" and user.get("status") == "active"
+                        for user in registry.list_users(data_dir))
+    except Exception:
+        has_admin = False
+    if admin_password:
+        if has_admin:
+            existing = registry.get_user_by_name(data_dir, admin_name)
+            if existing is None or existing.get("role") != "admin":
+                return {"ok": False, "message": f"管理员账号不存在：{admin_name}"}
+            registry.change_password(data_dir, existing["id"], admin_password)
         else:
-            try:
-                reg = users.load_registry(data_dir)
-                admins = [u for u in reg.get("users", []) if u.get("role") == "admin" and not u.get("disabled")]
-            except Exception:
-                admins = []
-            if not admins:
-                return {"ok": False, "message": "多用户模式首次初始化请设置管理员密码（至少 6 位）。"}
+            created = bootstrap_admin({**config, "data_dir": data_dir}, admin_name, admin_password)
+            if not created.get("ok"):
+                return created
+    elif not has_admin:
+        return {"ok": False, "message": "首次初始化请设置管理员密码（至少 6 位）。"}
 
-    # 写入目标：优先配置路径（与记忆库目录分离）；不可写则回退旧位置
     path = os.path.abspath(os.path.expanduser(config_path))
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -200,28 +244,44 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         config_path = path
     temporary = path + ".tmp"
     with open(temporary, "w", encoding="utf-8") as handle:
-        history = json.dumps(file_cfg, ensure_ascii=False, indent=2) + "\n"
-        handle.write(history)
+        handle.write(json.dumps(file_cfg, ensure_ascii=False, indent=2) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, path)
-    return {"ok": True, "dataDir": data_dir, "restartRequired": True, "configPath": path,
-            "next": "配置已保存。点“重启服务”立即生效（或手动重启 sg-mem 服务）。"}
+    restart_required = data_dir != config["data_dir"]
+    return {"ok": True, "dataDir": data_dir, "restartRequired": restart_required,
+            "configPath": path,
+            "next": ("数据目录变化：需要重启并迁移数据。" if restart_required else
+                     "配置已保存并热生效；监听地址/端口变化需要重启。")}
 
 
-def selfcheck(data_dir: str, config: dict[str, Any]) -> dict[str, Any]:
-    """自查：库可写、写读删闭环、agent/embedding 状态。"""
+def selfcheck(config: dict[str, Any]) -> dict[str, Any]:
+    """自查：DB、空间目录读写闭环、agent/embedding 状态。"""
+    import memory_store
     checks: list[dict[str, Any]] = []
+    data_root = config["data_dir"]
     try:
-        memory_store.ensure_layout(data_dir)
-        written = memory_store.write_entry(data_dir, {"type": "note", "id": "_setup-check", "title": "安装自检", "content": "可删除"})
-        got = memory_store.read_entry(data_dir, written["uri"])
-        removed = memory_store.forget_entry(data_dir, {"uri": written["uri"], "confirm": True})
-        checks.append({"name": "读写删除", "ok": bool(written.get("ok") and got and removed.get("ok"))})
+        registry.stats(data_root)
+        checks.append({"name": "运行数据库", "ok": True})
+    except Exception as exc:  # noqa: BLE001
+        checks.append({"name": "运行数据库", "ok": False, "message": str(exc)})
+    try:
+        spaces = registry.list_spaces(data_root, user_id=None, view="all")
+        if spaces:
+            space_dir = storage.resolve_space_dir(spaces[0], data_root)
+            written = memory_store.write_entry(space_dir, {"type": "note", "id": "_setup-check",
+                                                           "title": "安装自检", "content": "可删除"},
+                                               layer="self", author=spaces[0]["ownerUserId"])
+            got = memory_store.read_entry(space_dir, written.get("uri") or "")
+            removed = memory_store.forget_entry(space_dir, {"uri": written.get("uri"), "confirm": True})
+            checks.append({"name": "读写删除", "ok": bool(written.get("ok") and got and removed.get("ok"))})
+        else:
+            checks.append({"name": "读写删除", "ok": True, "message": "还没有空间，跳过"})
     except Exception as exc:  # noqa: BLE001
         checks.append({"name": "读写删除", "ok": False, "message": str(exc)})
     agent_enabled, agent_reason = agent.ready(config)
     checks.append({"name": "agent", "ok": agent_enabled, "message": agent_reason})
     embedding_enabled, embedding_reason = embeddings.embedding_ready(config.get("embedding") or {})
     checks.append({"name": "embedding", "ok": embedding_enabled, "message": embedding_reason})
-    return {"ok": all(item["ok"] for item in checks), "checks": checks}
+    core = [item for item in checks if item["name"] in ("运行数据库", "读写删除")]
+    return {"ok": all(item["ok"] for item in core), "checks": checks}

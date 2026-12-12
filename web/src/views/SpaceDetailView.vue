@@ -1,0 +1,473 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+
+import {
+  addMember,
+  approveDistillDraft,
+  deleteSpace,
+  fetchDistillDrafts,
+  rejectDistillDraft,
+  runDistill,
+  fetchRule,
+  fetchRules,
+  fetchSpace,
+  listMembers,
+  patchMember,
+  patchSpace,
+  removeMember,
+  saveRule,
+} from '@/api'
+import type { DistillDraft, MemberRecord, RuleFile, SpaceDetail } from '@/api/types'
+import { useSpaceStore } from '@/stores/space'
+
+const route = useRoute()
+const router = useRouter()
+const spaceStore = useSpaceStore()
+const spaceId = computed(() => String(route.params.id || ''))
+
+const space = ref<SpaceDetail | null>(null)
+const members = ref<MemberRecord[]>([])
+const rules = ref<RuleFile[]>([])
+const drafts = ref<DistillDraft[]>([])
+const autoPublishHours = ref(0)
+const distillRunning = ref(false)
+const loading = ref(false)
+const error = ref('')
+const tab = ref('overview')
+
+const settingsForm = reactive({
+  topK: 8,
+  captureEnabled: true,
+  autoPublishHours: 0,
+  schedule: '',
+})
+const savingSettings = ref(false)
+
+const memberDialog = ref(false)
+const memberForm = reactive({ name: '', role: 'writer', memoryAccess: 'self' })
+const memberSaving = ref(false)
+
+const ruleDialog = ref(false)
+const ruleName = ref('')
+const ruleContent = ref('')
+const ruleSaving = ref(false)
+
+const deleteName = ref('')
+const deleting = ref(false)
+
+const canManage = computed(() => Boolean(space.value?.canManage))
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [detail, memberRows, ruleRows] = await Promise.all([
+      fetchSpace(spaceId.value),
+      listMembers(spaceId.value),
+      fetchRules(spaceId.value),
+    ])
+    space.value = detail.space
+    members.value = memberRows.members
+    rules.value = ruleRows.rules
+    if (detail.space.canManage) {
+      try {
+        const draftResult = await fetchDistillDrafts(spaceId.value)
+        drafts.value = draftResult.drafts
+        autoPublishHours.value = draftResult.autoPublishHours
+      } catch {
+        drafts.value = []
+      }
+    }
+    const settings = (detail.space.settings ?? {}) as {
+      retrieval?: { topK?: number }
+      capture?: { enabled?: boolean }
+      distill?: { autoPublishHours?: number; schedule?: string }
+    }
+    settingsForm.topK = Number(settings.retrieval?.topK ?? 8)
+    settingsForm.captureEnabled = settings.capture?.enabled !== false
+    settingsForm.autoPublishHours = Number(settings.distill?.autoPublishHours ?? 0)
+    settingsForm.schedule = String(settings.distill?.schedule ?? '')
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function saveSettings(): Promise<void> {
+  savingSettings.value = true
+  try {
+    const result = await patchSpace(spaceId.value, {
+      settings: {
+        retrieval: { topK: settingsForm.topK },
+        capture: { enabled: settingsForm.captureEnabled },
+        distill: {
+          autoPublishHours: settingsForm.autoPublishHours,
+          schedule: settingsForm.schedule,
+        },
+      },
+    })
+    space.value = result.space
+    ElMessage.success('空间设置已保存并生效')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    savingSettings.value = false
+  }
+}
+
+async function submitMember(): Promise<void> {
+  if (!memberForm.name.trim()) {
+    ElMessage.warning('请输入已有用户的账号名')
+    return
+  }
+  memberSaving.value = true
+  try {
+    await addMember(spaceId.value, { name: memberForm.name.trim(), role: memberForm.role, memoryAccess: memberForm.memoryAccess })
+    ElMessage.success('成员已加入')
+    memberDialog.value = false
+    memberForm.name = ''
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '添加失败')
+  } finally {
+    memberSaving.value = false
+  }
+}
+
+async function updateMember(member: MemberRecord, field: 'role' | 'memoryAccess'): Promise<void> {
+  try {
+    await patchMember(spaceId.value, member.userId, { [field]: member[field] })
+    ElMessage.success('成员权限已更新')
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '更新失败')
+  }
+}
+
+async function dropMember(member: MemberRecord): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`移除成员「${member.name}」？其在该空间的所有 key 授权会被撤销。`, '移除成员', { type: 'warning' })
+    await removeMember(spaceId.value, member.userId)
+    ElMessage.success('成员已移除')
+    await load()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+async function triggerDistill(): Promise<void> {
+  distillRunning.value = true
+  try {
+    const result = await runDistill(spaceId.value)
+    if (result.ok) {
+      ElMessage.success(`蒸馏完成：${result.drafts.length} 条待审批`)
+    } else {
+      ElMessage.warning(result.note || '没有产出草稿（检查 LLM 配置或空间内容）')
+    }
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '蒸馏失败')
+  } finally {
+    distillRunning.value = false
+  }
+}
+
+async function approveDraft(draft: DistillDraft): Promise<void> {
+  try {
+    await approveDistillDraft(spaceId.value, draft.uri)
+    ElMessage.success('已发布到公共区')
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '审批失败')
+  }
+}
+
+async function rejectDraft(draft: DistillDraft): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt('驳回原因（必填）', '驳回草稿', {
+      inputValidator: (value: string) => Boolean(value.trim()) || '必须填写原因',
+    })
+    await rejectDistillDraft(spaceId.value, draft.uri, value.trim())
+    ElMessage.success('已驳回')
+    await load()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+async function editRule(rule: RuleFile): Promise<void> {
+  ruleName.value = rule.name
+  try {
+    const detail = await fetchRule(spaceId.value, rule.name)
+    ruleContent.value = detail.rule.content
+    ruleDialog.value = true
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取规则失败')
+  }
+}
+
+async function submitRule(): Promise<void> {
+  ruleSaving.value = true
+  try {
+    await saveRule(spaceId.value, ruleName.value, ruleContent.value)
+    ruleDialog.value = false
+    ElMessage.success('规则已保存')
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    ruleSaving.value = false
+  }
+}
+
+async function removeSpace(): Promise<void> {
+  if (!space.value) return
+  if (deleteName.value !== space.value.name) {
+    ElMessage.warning('请输入完整空间名以确认')
+    return
+  }
+  deleting.value = true
+  try {
+    await deleteSpace(spaceId.value, deleteName.value)
+    ElMessage.success('空间已移入回收站')
+    await spaceStore.refresh()
+    await router.replace({ name: 'spaces' })
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '删除失败')
+  } finally {
+    deleting.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div v-loading="loading" class="page">
+    <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+
+    <div v-if="space" class="page-head">
+      <div>
+        <h2>{{ space.name }}</h2>
+        <p class="muted">
+          我的角色：{{ space.role }} · 记忆范围：{{ space.memoryAccess }} ·
+          存储：{{ space.storagePath }}
+        </p>
+      </div>
+      <div>
+        <el-button @click="spaceStore.select(space.id); ElMessage.success('已设为当前空间')">
+          设为当前
+        </el-button>
+      </div>
+    </div>
+
+    <el-tabs v-if="space" v-model="tab">
+      <el-tab-pane label="概览" name="overview">
+        <el-descriptions :column="3" border>
+          <el-descriptions-item label="条目">{{ space.stats?.entries ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item label="成员">{{ space.stats?.members ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item label="文件">{{ space.stats?.files ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item label="字节">{{ space.stats?.bytes ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item label="捕获行数">{{ space.stats?.captures?.lines ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item label="最近写入">{{ space.stats?.lastUpdated ?? '-' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert
+          class="hint"
+          type="info"
+          :closable="false"
+          title="空间内部按 user/<成员>/（个人层）与 public/（共享层）组织；个人层默认只对本人可见。"
+        />
+      </el-tab-pane>
+
+      <el-tab-pane label="成员" name="members">
+        <div class="toolbar-row">
+          <el-button v-if="canManage" type="primary" @click="memberDialog = true">添加成员</el-button>
+        </div>
+        <el-table :data="members">
+          <el-table-column prop="name" label="成员" min-width="140" />
+          <el-table-column label="角色" width="150">
+            <template #default="{ row }">
+              <el-select
+                v-if="canManage && row.role !== 'owner'"
+                v-model="row.role"
+                size="small"
+                @change="updateMember(row, 'role')"
+              >
+                <el-option label="admin" value="admin" />
+                <el-option label="writer" value="writer" />
+                <el-option label="reader" value="reader" />
+              </el-select>
+              <span v-else>{{ row.role }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="记忆范围" width="150">
+            <template #default="{ row }">
+              <el-select
+                v-if="canManage && !['owner', 'admin'].includes(row.role)"
+                v-model="row.memoryAccess"
+                size="small"
+                @change="updateMember(row, 'memoryAccess')"
+              >
+                <el-option label="self（自己 + 公共）" value="self" />
+                <el-option label="all（+ 他人个人层只读）" value="all" />
+              </el-select>
+              <span v-else>{{ row.memoryAccess }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110">
+            <template #default="{ row }">
+              <el-button
+                v-if="canManage && row.role !== 'owner'"
+                text
+                type="danger"
+                @click="dropMember(row)"
+              >
+                移除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="设置" name="settings" :disabled="!canManage">
+        <el-form label-position="top" style="max-width: 520px">
+          <el-form-item label="检索条数 topK">
+            <el-input-number v-model="settingsForm.topK" :min="1" :max="50" />
+          </el-form-item>
+          <el-form-item label="对话捕获">
+            <el-switch v-model="settingsForm.captureEnabled" />
+          </el-form-item>
+          <el-form-item label="蒸馏自动发布（小时，0=不自动）">
+            <el-input-number v-model="settingsForm.autoPublishHours" :min="0" :max="720" />
+          </el-form-item>
+          <el-form-item label="蒸馏定时（cron，空=关闭）">
+            <el-input v-model="settingsForm.schedule" placeholder="例如 0 3 * * *" />
+          </el-form-item>
+          <el-button type="primary" :loading="savingSettings" @click="saveSettings">保存设置</el-button>
+        </el-form>
+      </el-tab-pane>
+
+      <el-tab-pane label="蒸馏审批" name="distill" :disabled="!canManage">
+        <div class="toolbar-row">
+          <el-button type="primary" :loading="distillRunning" @click="triggerDistill">
+            立即蒸馏
+          </el-button>
+          <span class="muted">
+            自动发布：{{ autoPublishHours > 0 ? `${autoPublishHours} 小时后自动发布` : '关闭' }}
+          </span>
+        </div>
+        <el-alert
+          type="info"
+          :closable="false"
+          title="草稿来自全体成员记忆，按空间规则生成；未审批不会进入公共检索。"
+        />
+        <el-table :data="drafts" class="table">
+          <el-table-column prop="title" label="标题" min-width="200" />
+          <el-table-column prop="type" label="类型" width="110" />
+          <el-table-column prop="reviewStatus" label="状态" width="100" />
+          <el-table-column label="来源" min-width="240">
+            <template #default="{ row }">
+              <div v-for="source in row.sources" :key="source" class="source">{{ source }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="160">
+            <template #default="{ row }">
+              <el-button text type="primary" @click="approveDraft(row)">发布</el-button>
+              <el-button text type="danger" @click="rejectDraft(row)">驳回</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="空间规则" name="rules">
+        <el-table :data="rules">
+          <el-table-column prop="name" label="规则" width="160" />
+          <el-table-column prop="bytes" label="字节" width="100" />
+          <el-table-column prop="sha256" label="版本（sha256）" min-width="220" />
+          <el-table-column prop="updatedAt" label="更新时间" min-width="180" />
+          <el-table-column label="操作" width="100">
+            <template #default="{ row }">
+              <el-button v-if="canManage" text type="primary" @click="editRule(row)">编辑</el-button>
+              <span v-else class="muted">只读</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="危险区" name="danger" :disabled="space.role !== 'owner'">
+        <el-alert type="warning" :closable="false" title="删除空间会移入回收站，保留期内可恢复。" />
+        <el-form label-position="top" style="max-width: 420px; margin-top: 16px">
+          <el-form-item :label="`输入空间名「${space.name}」确认`">
+            <el-input v-model="deleteName" />
+          </el-form-item>
+          <el-button type="danger" :loading="deleting" @click="removeSpace">移入回收站</el-button>
+        </el-form>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="memberDialog" title="添加成员" width="440px">
+      <el-form label-position="top">
+        <el-form-item label="账号名（已存在用户）">
+          <el-input v-model="memberForm.name" />
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-select v-model="memberForm.role">
+            <el-option label="writer（读写）" value="writer" />
+            <el-option label="reader（只读）" value="reader" />
+            <el-option label="admin（管理 + 读写）" value="admin" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="记忆范围">
+          <el-select v-model="memberForm.memoryAccess" :disabled="['owner', 'admin'].includes(memberForm.role)">
+            <el-option label="self（自己 + 公共）" value="self" />
+            <el-option label="all（+ 他人个人层只读）" value="all" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="memberDialog = false">取消</el-button>
+        <el-button type="primary" :loading="memberSaving" @click="submitMember">添加</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="ruleDialog" :title="`编辑规则 · ${ruleName}`" width="760px">
+      <el-input v-model="ruleContent" type="textarea" :rows="22" />
+      <template #footer>
+        <el-button @click="ruleDialog = false">取消</el-button>
+        <el-button type="primary" :loading="ruleSaving" @click="submitRule">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.page-head h2 {
+  margin: 0 0 6px;
+}
+.hint {
+  margin-top: 16px;
+}
+.toolbar-row {
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.table {
+  margin-top: 12px;
+}
+.source {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+</style>

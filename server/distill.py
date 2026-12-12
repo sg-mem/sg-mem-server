@@ -91,13 +91,19 @@ def distill(text: str, config: dict, source: str | None = None, max_entries: int
             continue
         drafted.append(entry)
 
+    space_dir = str(config.get("space_dir") or "")
+    author = str(config.get("author") or "")
+    layer = str(config.get("layer") or "self")
+    if not space_dir or not author:
+        return {"ok": False, "drafted": drafted, "written": [], "dropped": dropped,
+                "note": "缺少空间或作者上下文"}
     written = []
     for entry in drafted:
-        result = memory_store.write_entry(config["data_dir"], {
+        result = memory_store.write_entry(space_dir, {
             **entry,
             "source": source or "distill",
             "overwrite": False,
-        })
+        }, layer=layer, author=author, author_name=config.get("authorName"))
         if result.get("ok"):
             written.append({"uri": result.get("uri"), "title": entry["title"], "type": entry["type"]})
         else:
@@ -109,3 +115,157 @@ def distill(text: str, config: dict, source: str | None = None, max_entries: int
         "dropped": dropped,
         "note": None if drafted else "模型没有抽到值得记的内容",
     }
+
+
+# ---------------------------------------------------------------------------
+# 空间蒸馏：全体 self + public → public 经验/wiki 草稿（待审批）
+# ---------------------------------------------------------------------------
+
+import hashlib
+import os
+import secrets
+
+SPACE_SYSTEM_PROMPT = """你是记忆空间的蒸馏员。把全体成员的个人记忆与公共记忆，提炼成可复用的经验或文档。
+
+输出一个 JSON 数组，不要输出其它文字。每条：
+
+{"kind": "experience|wiki", "title": "一句话标题", "content": "Markdown 正文",
+ "tags": ["标签"], "sources": ["user/<uid>/memories/... 或 public/..."]}
+
+规则：
+- experience：短经验，必须含且只含 `## Situation`、`## Approach`、`## Reflect` 三段，1–3 屏，Approach ≤8 条；
+- wiki：长文档，必须含 `## 目的`、`## 范围与前提`、`## 正文`、`## 来源`、`## 变更记录`；
+- 每条必须有 sources，且只能引用输入里出现过的 URI；
+- 不要复制个人偏好/画像；不要编造事实；没有可提炼的就输出 []。
+"""
+
+RULES_REQUIRED = {
+    "experience": ["## Situation", "## Approach", "## Reflect"],
+    "wiki": ["## 目的", "## 范围与前提", "## 正文", "## 来源", "## 变更记录"],
+}
+
+MAX_SPACE_INPUT = 12000
+
+
+def _rules_version(space_dir: str) -> str:
+    digest = hashlib.sha256()
+    for name in ("experience", "wiki", "distill"):
+        path = os.path.join(space_dir, "rules", f"{name}.md")
+        try:
+            with open(path, "rb") as handle:
+                digest.update(handle.read())
+        except OSError:
+            continue
+    return digest.hexdigest()
+
+
+def validate_kind_content(kind: str, content: str) -> tuple[bool, str]:
+    required = RULES_REQUIRED.get(kind)
+    if required is None:
+        return False, f"未知产物类型：{kind}"
+    normalized = "\n".join(line.strip().lower() for line in str(content or "").splitlines())
+    missing = [section for section in required if section.lower() not in normalized]
+    if missing:
+        return False, f"缺少规则要求的章节：{', '.join(missing)}"
+    return True, ""
+
+
+def gather_space_input(space_dir: str) -> tuple[str, dict[str, dict]]:
+    """收集全体成员 self + public（已发布）条目，返回文本与 uri→entry 映射。"""
+    from memory_store import member_dir, public_dir, scan_entries
+    libraries = [{"prefix": "public", "base": public_dir(space_dir),
+                  "layer": "space", "author": None}]
+    user_root = os.path.join(space_dir, "user")
+    try:
+        for user_id in sorted(os.listdir(user_root)):
+            if os.path.isdir(os.path.join(user_root, user_id)):
+                libraries.append({"prefix": f"user/{user_id}",
+                                  "base": member_dir(space_dir, user_id),
+                                  "layer": "self", "author": user_id})
+    except FileNotFoundError:
+        pass
+    entries = scan_entries(space_dir, libraries)
+    by_uri = {entry["uri"]: entry for entry in entries}
+    chunks: list[str] = []
+    total = 0
+    for entry in entries:
+        piece = f"[{entry['uri']}] {entry['title']}\n{str(entry.get('body') or '')[:600]}\n"
+        if total + len(piece) > MAX_SPACE_INPUT:
+            break
+        chunks.append(piece)
+        total += len(piece)
+    return "\n".join(chunks), by_uri
+
+
+def distill_space(space_dir: str, config: dict, *, actor: str,
+                  actor_name: str | None = None, max_entries: int = 6) -> dict:
+    """手动/定时蒸馏：产出 public 草稿（reviewStatus=pending），不直接发布。"""
+    ready, reason = llm.llm_ready(config)
+    if not ready:
+        return {"ok": False, "drafts": [], "dropped": [], "note": reason}
+    source_text, by_uri = gather_space_input(space_dir)
+    if not source_text.strip():
+        return {"ok": False, "drafts": [], "dropped": [], "note": "空间里还没有可蒸馏的记忆"}
+    output = llm.chat(config, [
+        {"role": "system", "content": SPACE_SYSTEM_PROMPT},
+        {"role": "user", "content": f"输入记忆：\n\n{source_text}"},
+    ])
+    try:
+        items = llm.extract_json_array(output)
+    except RuntimeError as error:
+        return {"ok": False, "drafts": [], "dropped": [], "note": str(error)}
+
+    rules_version = _rules_version(space_dir)
+    drafts: list[dict] = []
+    dropped: list[dict] = []
+    for item in items[:max_entries]:
+        if not isinstance(item, dict):
+            dropped.append({"reason": "不是对象", "raw": str(item)[:120]})
+            continue
+        kind = str(item.get("kind") or "").strip()
+        title = str(item.get("title") or "").strip()
+        content = str(item.get("content") or "").strip()
+        sources = [str(uri) for uri in item.get("sources") or [] if str(uri).strip()]
+        if not title or not content:
+            dropped.append({"title": title, "reason": "title/content 为空"})
+            continue
+        valid, problem = validate_kind_content(kind, content)
+        if not valid:
+            dropped.append({"title": title, "reason": problem})
+            continue
+        if not sources:
+            dropped.append({"title": title, "reason": "缺少 sources"})
+            continue
+        unknown = [uri for uri in sources if uri not in by_uri]
+        if unknown:
+            dropped.append({"title": title, "reason": f"sources 不在输入范围：{unknown[:3]}"})
+            continue
+        tags = [str(tag) for tag in item.get("tags") or []][:6]
+        confidence = item.get("confidence")
+        confidence = float(confidence) if isinstance(confidence, (int, float)) and 0 <= confidence <= 1 else 0.6
+        entry_id = f"{memory_store.slug_id(title)}-d{secrets.token_hex(3)}"
+        payload = {
+            "type": "wiki" if kind == "wiki" else "experience",
+            "id": entry_id,
+            "title": title,
+            "content": content,
+            "tags": tags,
+            "confidence": confidence,
+            "derived": True,
+            "sources": sources,
+            "distilledAt": memory_store.iso_time(),
+            "model": str(config.get("model") or ""),
+            "reviewStatus": "pending",
+            "rulesVersion": rules_version,
+            "overwrite": False,
+        }
+        saved = memory_store.write_entry(space_dir, payload, layer="space",
+                                         author=actor, author_name=actor_name)
+        if not saved.get("ok"):
+            dropped.append({"title": title, "reason": saved.get("message")})
+            continue
+        drafts.append({"uri": saved["uri"], "title": title, "kind": kind,
+                       "sources": sources, "rulesVersion": rules_version})
+    return {"ok": bool(drafts) or not items, "drafts": drafts, "dropped": dropped,
+            "rulesVersion": rules_version,
+            "note": None if drafts else "没有产出可发布的草稿"}

@@ -1,18 +1,18 @@
-"""MCP-HTTP：把 6+2 个工具通过 JSON-RPC 2.0 暴露给任意 MCP 客户端。
+"""MCP-HTTP：官方 SDK FastMCP 的 Streamable HTTP 入口。
 
 与独立 CLI 的 stdio MCP 区分：这里跑在服务端进程里，客户端用 HTTP POST /mcp。
-实现的是 MCP 的最小可用子集（无 SSE、无会话状态）：
+协议由官方 SDK 提供，工具定义在 ``mcp_sdk.py``（8 个 client 工具）。
 
-  initialize / notifications/initialized / ping / tools/list / tools/call
-
-鉴权沿用服务端：请求必须带用户令牌（多用户模式）；工具操作作用在该用户的记忆库。
+鉴权沿用服务端：请求必须带用户 API token；工具操作作用在该用户的记忆库。
 """
 
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
+import access
 import agent
 import memory_store
 import search_store
@@ -58,6 +58,7 @@ TOOLS: list[dict[str, Any]] = [
                 "id": {"type": "string"},
                 "confidence": {"type": "number"},
                 "overwrite": {"type": "boolean"},
+                "layer": {"type": "string", "enum": ["self", "space"], "description": "默认 self"},
             },
             "required": ["type", "title", "content"],
         },
@@ -90,20 +91,6 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "decision_ask",
-        "description": "服务器端决策（dsh 特色）：agent 根据记忆从选项里选一个，落库为决策记录（需要服务端启用 agent）。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "question": {"type": "string"},
-                "options": {"type": "array", "items": {"type": "string"}},
-                "context": {"type": "string"},
-                "limit": {"type": "number"},
-            },
-            "required": ["question", "options"],
-        },
-    },
-    {
         "name": "decision_answer",
         "description": "记录一条决策答案（不调用 LLM）：把问题、选项、选择/回答、理由落库为决策记录。",
         "inputSchema": {
@@ -116,6 +103,7 @@ TOOLS: list[dict[str, Any]] = [
                 "rationale": {"type": "string"},
                 "confidence": {"type": "number"},
                 "id": {"type": "string"},
+                "layer": {"type": "string", "enum": ["self", "space"], "description": "默认 self"},
             },
             "required": ["question"],
         },
@@ -128,41 +116,70 @@ def tool_result(payload: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": payload.get("ok") is False}
 
 
-def call_tool(data_dir: str, name: str, args: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+WRITE_TOOLS = {"memory_write", "memory_edit", "memory_forget", "decision_answer"}
+
+
+def _vectors_path(config: dict[str, Any], space_id: str) -> str:
+    return os.path.join(str(config.get("data_dir") or ""), "state", "vectors", f"{space_id}.json")
+
+
+def call_tool(ctx: access.SpaceIdentity, name: str, args: dict[str, Any],
+              config: dict[str, Any]) -> dict[str, Any]:
     """执行一个工具；未知工具抛 ValueError。"""
+    if name in WRITE_TOOLS and not ctx.can_write:
+        return {"ok": False, "error": "forbidden", "message": "当前 key 只读，不能执行写操作"}
+    libraries = access.libraries(ctx.space_dir, ctx)
     if name == "memory_search":
-        return search_store.search(data_dir, args, config.get("embedding") or {})
+        return search_store.search(ctx.space_dir, args, config.get("embedding") or {},
+                                   libraries=libraries,
+                                   vectors_path=_vectors_path(config, ctx.space_id))
     if name == "memory_read":
-        entry = memory_store.read_entry(data_dir, str(args.get("uri") or ""))
-        if entry is None:
-            return {"ok": False, "message": f"记忆不存在或路径不合法：{args.get('uri')}"}
+        try:
+            entry = access.get_visible_entry(ctx.space_dir, ctx, str(args.get("uri") or ""), "read")
+        except Exception:
+            return {"ok": False, "message": f"记忆不存在或不可见：{args.get('uri')}"}
         return {
             "ok": True,
             "uri": entry["uri"], "type": entry["type"], "title": entry["title"],
             "tags": entry["tags"], "created": entry["created"], "updated": entry["updated"],
             "source": entry["source"], "confidence": entry["confidence"], "links": entry["links"],
-            "content": entry["body"],
+            "content": entry["body"], "layer": entry.get("layer"),
+            "author": entry.get("author"), "authorName": entry.get("authorName"),
         }
     if name == "memory_list":
-        return memory_store.list_entries(data_dir, args)
+        return memory_store.list_entries(ctx.space_dir, args, libraries)
     if name == "memory_write":
-        return memory_store.write_entry(data_dir, args)
+        layer = access.write_layer(ctx, args.get("layer"))
+        return memory_store.write_entry(ctx.space_dir, args, layer=layer,
+                                        author=ctx.user_id, author_name=ctx.user_name)
     if name == "memory_edit":
-        return memory_store.edit_entry(data_dir, args)
+        try:
+            access.get_visible_entry(ctx.space_dir, ctx, str(args.get("uri") or ""), "edit")
+        except Exception as error:
+            return {"ok": False, "message": str(error)}
+        return memory_store.edit_entry(ctx.space_dir, args)
     if name == "memory_forget":
         if args.get("confirm") is not True:
             return {"ok": False, "message": "删除必须显式传 confirm: true。"}
-        return memory_store.forget_entry(data_dir, args)
+        try:
+            entry = access.get_visible_entry(ctx.space_dir, ctx, str(args.get("uri") or ""), "delete")
+        except Exception as error:
+            return {"ok": False, "message": str(error)}
+        if entry["layer"] == memory_store.LAYER_SELF and entry["author"] != ctx.user_id:
+            return {"ok": False, "message": "key 不能代删他人个人层记忆"}
+        return memory_store.forget_entry(ctx.space_dir, args)
     if name == "memory_query":
-        return agent.memory_query(data_dir, args, config)
-    if name == "decision_ask":
-        return agent.decide(data_dir, args, config)
+        return agent.memory_query(ctx.space_dir, args, config, libraries,
+                                  _vectors_path(config, ctx.space_id))
     if name == "decision_answer":
-        return agent.record_answer(data_dir, args)
+        layer = access.write_layer(ctx, args.get("layer"))
+        return agent.record_answer(ctx.space_dir, args, layer=layer, author=ctx.user_id,
+                                   author_name=ctx.user_name)
     raise ValueError(f"未知工具：{name}")
 
 
-def handle(data_dir: str, message: dict[str, Any], config: dict[str, Any]) -> tuple[dict[str, Any] | None, int]:
+def handle(ctx: access.SpaceIdentity, message: dict[str, Any],
+           config: dict[str, Any]) -> tuple[dict[str, Any] | None, int]:
     """处理一条 JSON-RPC 消息，返回 ``(响应或 None, HTTP 状态码)``。"""
     method = message.get("method")
     msg_id = message.get("id")
@@ -185,7 +202,7 @@ def handle(data_dir: str, message: dict[str, Any], config: dict[str, Any]) -> tu
             name = str(params.get("name") or "")
             args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
             try:
-                payload = call_tool(data_dir, name, args, config)
+                payload = call_tool(ctx, name, args, config)
                 result = tool_result(payload)
             except ValueError as exc:
                 return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": str(exc)}}, 200

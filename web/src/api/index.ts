@@ -1,0 +1,351 @@
+/** 管理台 API：只做 HTTP 与类型，不做业务判断（错误由 client.ts 统一收敛）。 */
+
+import { http } from './client'
+import type {
+  AdminUser,
+  BasicResult,
+  BootstrapStatus,
+  ConfigStatus,
+  CreatedUser,
+  DecisionResult,
+  EmbeddingStatus,
+  HealthInfo,
+  LoginResult,
+  MemoryEntry,
+  ProbeResult,
+  QueryResult,
+  SaveConfigResult,
+  SearchResult,
+  SessionInfo,
+  UserList,
+  ApiKeyRecord,
+  CreatedKey,
+  CurrentSpaceInfo,
+  DistillDraftList,
+  KeyList,
+  MeInfo,
+  MemberRecord,
+  RuleDetail,
+  RuleFile,
+  SpaceDetail,
+  SpaceList,
+  TrashList,
+} from './types'
+
+// ---- 会话 ----
+
+export async function fetchSession(): Promise<SessionInfo> {
+  const { data } = await http.get<SessionInfo>('/auth/session')
+  return data
+}
+
+export async function loginRequest(name: string, password: string): Promise<LoginResult> {
+  const { data } = await http.post<LoginResult>('/auth/login', { name, password })
+  return data
+}
+
+export async function logoutRequest(): Promise<BasicResult> {
+  const { data } = await http.post<BasicResult>('/auth/logout')
+  return data
+}
+
+export async function fetchBootstrapStatus(): Promise<BootstrapStatus> {
+  const { data } = await http.get<BootstrapStatus>('/bootstrap/status')
+  return data
+}
+
+export async function initAdminRequest(name: string, password: string): Promise<BasicResult> {
+  const { data } = await http.post<BasicResult>('/bootstrap/init-admin', { name, password })
+  return data
+}
+
+// ---- 概览 / 配置 ----
+
+export async function fetchHealth(): Promise<HealthInfo> {
+  const { data } = await http.get<HealthInfo>('/health')
+  return data
+}
+
+export async function fetchConfigStatus(): Promise<ConfigStatus> {
+  const { data } = await http.get<ConfigStatus>('/config')
+  return data
+}
+
+export async function saveConfig(body: Record<string, unknown>): Promise<SaveConfigResult> {
+  const { data } = await http.post<SaveConfigResult>('/config', body)
+  return data
+}
+
+export async function fetchEmbeddingStatus(): Promise<EmbeddingStatus> {
+  const { data } = await http.get<EmbeddingStatus>('/embedding')
+  return data
+}
+
+export async function downloadEmbeddingModel(id: string): Promise<BasicResult> {
+  const { data } = await http.post<BasicResult>('/embedding/download', { id })
+  return data
+}
+
+export async function removeEmbeddingModel(id: string): Promise<BasicResult> {
+  const { data } = await http.post<BasicResult>('/embedding/remove', { id })
+  return data
+}
+
+export async function probeConfig(
+  kind: 'embedding' | 'llm' | 'agent' | 'storage',
+  body: Record<string, unknown> = {},
+): Promise<ProbeResult> {
+  const { data } = await http.post<ProbeResult>('/config/probe', { kind, ...body })
+  return data
+}
+
+export async function requestRestart(): Promise<BasicResult> {
+  const { data } = await http.post<BasicResult>('/restart')
+  return data
+}
+
+// ---- 记忆（admin 域，作用于服务自身记忆库） ----
+
+export interface SearchPayload {
+  query: string
+  type?: string
+  limit?: number
+}
+
+export async function searchMemory(payload: SearchPayload): Promise<SearchResult> {
+  const { data } = await http.post<SearchResult>('/memory/search', payload)
+  return data
+}
+
+export async function readMemory(uri: string): Promise<MemoryEntry> {
+  const { data } = await http.post<MemoryEntry>('/memory/read', { uri })
+  return data
+}
+
+export async function queryMemory(question: string, limit = 8): Promise<QueryResult> {
+  const { data } = await http.post<QueryResult>('/memory/query', { question, limit })
+  return data
+}
+
+// ---- 决策 ----
+
+export interface DecisionPayload {
+  question: string
+  options: string[]
+  context?: string
+  limit?: number
+}
+
+export async function solveDecision(payload: DecisionPayload): Promise<DecisionResult> {
+  const { data } = await http.post<DecisionResult>('/decision/solve', payload)
+  return data
+}
+
+// ---- 用户（系统管理员） ----
+
+export async function listUsers(): Promise<UserList> {
+  const { data } = await http.get<UserList>('/users')
+  return data
+}
+
+export async function createUser(payload: {
+  name: string
+  role: string
+  password?: string
+}): Promise<CreatedUser> {
+  const { data } = await http.post<CreatedUser>('/users', payload)
+  return data
+}
+
+export async function patchUser(
+  id: string,
+  payload: { status?: string; role?: string },
+): Promise<{ ok: boolean; user: AdminUser }> {
+  const { data } = await http.patch(`/users/${id}`, payload)
+  return data
+}
+
+export async function changeUserPassword(id: string, password: string): Promise<BasicResult> {
+  const { data } = await http.post<BasicResult>(`/users/${id}/password`, { password })
+  return data
+}
+
+export async function deleteUser(id: string): Promise<BasicResult> {
+  const { data } = await http.delete<BasicResult>(`/users/${id}`)
+  return data
+}
+
+// ---- 空间 ----
+
+export async function fetchSpaces(view: 'mine' | 'all' = 'mine'): Promise<SpaceList> {
+  const { data } = await http.get<SpaceList>('/spaces', { params: { view } })
+  return data
+}
+
+export async function createSpace(name: string): Promise<{ ok: boolean; space: SpaceDetail }> {
+  const { data } = await http.post('/spaces', { name })
+  return data
+}
+
+export async function fetchSpace(id: string): Promise<{ ok: boolean; space: SpaceDetail }> {
+  const { data } = await http.get(`/spaces/${id}`)
+  return data
+}
+
+export async function patchSpace(
+  id: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; space: SpaceDetail }> {
+  const { data } = await http.patch(`/spaces/${id}`, payload)
+  return data
+}
+
+export async function deleteSpace(id: string, confirm: string): Promise<BasicResult> {
+  const { data } = await http.delete(`/spaces/${id}`, { data: { confirm } })
+  return data
+}
+
+export async function listMembers(id: string): Promise<{ ok: boolean; members: MemberRecord[] }> {
+  const { data } = await http.get(`/spaces/${id}/members`)
+  return data
+}
+
+export async function addMember(
+  id: string,
+  payload: { name?: string; userId?: string; role: string; memoryAccess: string },
+): Promise<{ ok: boolean; member: MemberRecord }> {
+  const { data } = await http.post(`/spaces/${id}/members`, payload)
+  return data
+}
+
+export async function patchMember(
+  spaceId: string,
+  userId: string,
+  payload: { role?: string; memoryAccess?: string },
+): Promise<{ ok: boolean; member: MemberRecord }> {
+  const { data } = await http.patch(`/spaces/${spaceId}/members/${userId}`, payload)
+  return data
+}
+
+export async function removeMember(spaceId: string, userId: string): Promise<BasicResult> {
+  const { data } = await http.delete(`/spaces/${spaceId}/members/${userId}`)
+  return data
+}
+
+export async function fetchSpaceStats(id: string): Promise<{ ok: boolean; stats: SpaceDetail['stats'] }> {
+  const { data } = await http.get(`/spaces/${id}/stats`)
+  return data
+}
+
+export async function fetchRules(id: string): Promise<{ ok: boolean; rules: RuleFile[]; canEdit: boolean }> {
+  const { data } = await http.get(`/spaces/${id}/rules`)
+  return data
+}
+
+export async function fetchRule(id: string, name: string): Promise<{ ok: boolean; rule: RuleDetail }> {
+  const { data } = await http.get(`/spaces/${id}/rules/${name}`)
+  return data
+}
+
+export async function saveRule(
+  id: string,
+  name: string,
+  content: string,
+): Promise<{ ok: boolean; rule: RuleDetail }> {
+  const { data } = await http.put(`/spaces/${id}/rules/${name}`, { content })
+  return data
+}
+
+// ---- 密钥 ----
+
+export async function fetchKeys(view: 'mine' | 'all' = 'mine'): Promise<KeyList> {
+  const { data } = await http.get<KeyList>('/keys', { params: { view } })
+  return data
+}
+
+export async function createKey(payload: {
+  name: string
+  grants: { spaceId: string; permission: 'read' | 'write' }[]
+  expiresAt?: string
+}): Promise<CreatedKey> {
+  const { data } = await http.post('/keys', payload)
+  return data
+}
+
+export async function renameKey(id: string, name: string): Promise<{ ok: boolean; key: ApiKeyRecord }> {
+  const { data } = await http.patch(`/keys/${id}`, { name })
+  return data
+}
+
+export async function rotateKey(id: string): Promise<{ ok: boolean; token: string; key: ApiKeyRecord }> {
+  const { data } = await http.post(`/keys/${id}/rotate`)
+  return data
+}
+
+export async function revokeKey(id: string): Promise<BasicResult> {
+  const { data } = await http.post(`/keys/${id}/revoke`)
+  return data
+}
+
+// ---- 账号 / 当前空间 / 回收站 ----
+
+export async function fetchMe(): Promise<MeInfo> {
+  const { data } = await http.get<MeInfo>('/me')
+  return data
+}
+
+export async function changeMyPassword(
+  oldPassword: string,
+  password: string,
+): Promise<BasicResult> {
+  const { data } = await http.post('/me/password', { oldPassword, password })
+  return data
+}
+
+export async function fetchCurrentSpace(): Promise<CurrentSpaceInfo> {
+  const { data } = await http.get<CurrentSpaceInfo>('/current-space')
+  return data
+}
+
+export async function fetchTrash(): Promise<TrashList> {
+  const { data } = await http.get<TrashList>('/trash')
+  return data
+}
+
+export async function restoreTrash(id: string): Promise<BasicResult> {
+  const { data } = await http.post(`/trash/${id}/restore`)
+  return data
+}
+
+export async function purgeTrash(id: string): Promise<BasicResult> {
+  const { data } = await http.post(`/trash/${id}/purge`, { confirm: true })
+  return data
+}
+
+// ---- 蒸馏 / 审批 ----
+
+export async function runDistill(
+  spaceId: string,
+): Promise<{ ok: boolean; drafts: unknown[]; dropped: unknown[]; note?: string; rulesVersion?: string }> {
+  const { data } = await http.post(`/spaces/${spaceId}/distill`, {})
+  return data
+}
+
+export async function fetchDistillDrafts(spaceId: string): Promise<DistillDraftList> {
+  const { data } = await http.get<DistillDraftList>(`/spaces/${spaceId}/distill/drafts`)
+  return data
+}
+
+export async function approveDistillDraft(spaceId: string, uri: string): Promise<BasicResult> {
+  const { data } = await http.post(`/spaces/${spaceId}/distill/drafts/approve`, { uri })
+  return data
+}
+
+export async function rejectDistillDraft(
+  spaceId: string,
+  uri: string,
+  reason: string,
+): Promise<BasicResult> {
+  const { data } = await http.post(`/spaces/${spaceId}/distill/drafts/reject`, { uri, reason })
+  return data
+}

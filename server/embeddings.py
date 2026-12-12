@@ -1,7 +1,10 @@
-"""OpenAI 兼容的 embedding 调用 + 向量工具。
+"""嵌入层：内置本地模型（ONNX）与 OpenAI 兼容远程服务两种来源 + 向量工具。
 
-配置来自服务配置文件（见 ``service.py`` 的 ``embedding`` 段）或环境变量：
-``baseURL``、``model``、``apiKeyEnv``（从进程环境变量取 key）、``apiKey``（直接给）。
+配置来自服务配置文件的 ``embedding`` 段：
+
+- ``provider``：``local``（``server/local_embed.py`` 的白名单 ONNX 模型）或 ``remote``；
+- ``local``：``model`` = 目录 id，``modelDir`` 缺省 ``<data>/.models``；
+- ``remote``：``baseURL``、``model``、``apiKeyEnv``（从进程环境变量取 key）、``apiKey``。
 
 任何失败都抛出异常，由 search 层降级处理；本模块不吞错。
 """
@@ -15,16 +18,45 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+import local_embed
 
-def embedding_ready(config: dict[str, Any]) -> tuple[bool, str]:
-    """向量层是否可用（未开启/配置不全都算不可用）。"""
+
+def provider_of(config: dict[str, Any]) -> str:
+    value = str(config.get("provider") or "local").strip().lower()
+    return "remote" if value == "remote" else "local"
+
+
+def embedding_ready(config: dict[str, Any], data_dir: str | None = None) -> tuple[bool, str]:
+    """向量层是否可用（未开启 / 模型未下载 / 配置不全都算不可用）。"""
     if not config.get("enabled"):
         return False, "向量检索未开启"
+    if provider_of(config) == "local":
+        available, reason = local_embed.dependencies_available()
+        if not available:
+            return False, reason
+        model = local_embed.get_model(str(config.get("model") or ""))
+        if model is None:
+            return False, f"未知本地模型：{config.get('model') or '未选择'}"
+        root = local_embed.model_root(config, data_dir)
+        if not root:
+            return False, "未配置本地模型目录"
+        missing = local_embed.missing_files(model, root)
+        if missing:
+            return False, f"本地模型「{model['name']}」未下载完整（缺 {len(missing)} 个文件）"
+        return True, ""
     if not str(config.get("baseURL") or "").strip():
         return False, "向量检索缺少 baseURL"
     if not str(config.get("model") or "").strip():
         return False, "向量检索缺少 model"
     return True, ""
+
+
+def embed_texts(config: dict[str, Any], texts: list[str],
+                data_dir: str | None = None) -> list[list[float]]:
+    """按 provider 分派：本地 ONNX 推理或远程 HTTP 调用。"""
+    if provider_of(config) == "local":
+        return local_embed.embed_texts(config, texts, data_dir)
+    return remote_embed_texts(config, texts)
 
 
 def resolve_api_key(config: dict[str, Any]) -> str | None:
@@ -40,7 +72,8 @@ def resolve_api_key(config: dict[str, Any]) -> str | None:
     return None
 
 
-def embed_texts(config: dict[str, Any], texts: list[str], timeout: float = 20.0) -> list[list[float]]:
+def remote_embed_texts(config: dict[str, Any], texts: list[str],
+                       timeout: float = 20.0) -> list[list[float]]:
     """调一次 ``POST {baseURL}/embeddings``，返回与 texts 等长的向量。"""
     if not texts:
         return []

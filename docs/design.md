@@ -45,10 +45,13 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 - **存储**：Markdown 条目 + `MEMORY.md` 总览；单进程单写入者，写操作串行、原子替换。
 - **检索**：关键词（中文二元组 + 英文单词）打分；可选向量层融合（OpenAI 兼容
   `/v1/embeddings`，默认关）。
-- **决策记录**：`/api/decisions` 写 `decisions/<id>.md` 并重建总览，作为审计证据。
-- **蒸馏**：`/api/distill` 把一段原文（对话、笔记、网页）用 LLM 抽成 1..N 条记忆。
+- **决策记录**：`/api/v1/decisions` 写 `decisions/<id>.md` 并重建总览，作为审计证据。
+- **蒸馏**：`/api/v1/distill` 把一段原文（对话、笔记、网页）用 LLM 抽成 1..N 条记忆。
 - **MCP-HTTP**：`POST /mcp` 暴露 `memory_*` 工具给非 DSH 的 agent。
-- **管理 GUI**：`GET /admin` 一页（令牌登录、概览、检索、Agent Bot、服务器决策、用户列表）。
+- **管理 GUI**：`GET /admin` 是 Vue SPA（源码 `web/`，由本进程同源托管；管理员密码登录、
+  概览含完善信息清单、检索、Agent Bot、服务器决策、用户、设置，页面为真路由可刷新/深链）。
+  配置统一在后台完成，`/setup` 已废弃（302 跳 `/admin`）。
+  方案与实施记录见 [`frontend.md`](frontend.md)。
 - **鉴权**：可选 `token`；只监听回环地址。
 
 ### 2.2 DSH 客户端（仓库 `dsh-sg-mem-client`）
@@ -64,7 +67,10 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 - **不落盘任何记忆**：除「服务不可达时的决策记录兜底写盘」这一条降级路径（见 §10）。
 
 > 客户端工具、可见性、会话生命周期、代理层、设置页与探针的完整说明见
-> [`docs/client.md`](client.md)。本节只保留架构层面的约定。
+> [`../../dsh-sg-mem-client/docs/client.md`](../../dsh-sg-mem-client/docs/client.md)；
+> 客户端与服务之间的字段级契约（请求/响应/错误码/降级）见 [`client-api.md`](client-api.md)；
+> 管理台契约见 [`admin-api.md`](admin-api.md)。
+> 本节只保留架构层面的约定。
 
 ### 2.3 其他 agent（MCP）
 
@@ -72,34 +78,42 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 工具名与入参和 REST 一一对应（§7）。DSH 自己**不**走 MCP，走 REST + 会话工具，
 因为它需要「会话里可见性」「待答登记」「TTL 复用」这些 dsh 专有能力。
 
-## 2.5 多用户（v0.3）
+## 2.5 空间模型（用户 / 空间 / 成员 / key）
 
-- 账号模型参考 OpenViking（account/user/API key）：`<data>/users.json` 存
-  `id/name/role/tokenHash/createdAt`，令牌只存 SHA-256，创建/轮换时一次性返回明文。
-- 隔离：`<data>/users/<id>/` 是完整的个人记忆库（MEMORY.md/memories/decisions/captures）。
-- 认证：`Authorization: Bearer <用户令牌>`；`multiUser=true` 时缺令牌一律 401。
-  静态 `adminToken` 只用于 `/api/users`；admin 角色的用户令牌也可管理用户。
-- 首次启动自动建 admin（令牌只打印一次）；删除最后一个 admin 被拒。
-- 单用户模式（默认）不启用以上任何限制，保持 v0.2 行为。
+- 运行数据在 `<data>/runtime.db`（sqlite）：`users / spaces / space_members / api_keys /
+  api_key_grants / audit_events`；记忆正文仍是 Markdown。
+- **用户**是全局身份；**空间**是记忆容器（目录 + 设置 + 成员 + key 授权范围）。一个用户可属于
+  多个空间；每个空间恰好一个 owner。建号自动创建初始空间，但没有「默认空间」字段。
+- **成员** = 用户 × 空间：`role`（owner/admin/writer/reader）+ `memory_access`（`self`/`all`）。
+  新成员默认 `self`；owner/admin 强制 `all`。
+- **记忆两层**：`self` = `user/<uid>/`，`space` = `public/`。
+  `self` 读自己的 self + public；`all` 额外读其他成员 self（只读）；写只写自己的 self + public；
+  owner/admin 可代删他人 self（写审计），但不代写/代改；决策记录不可删。
+- **API key**：属于用户，创建时必须授权 ≥1 个空间（read/write）；创建后 grants/过期时间不可改，
+  只能轮换/撤销/新建。key 继承 owner 的 `memory_access`，不单独配层。
+- 空间选择：请求头 `X-SG-MEM-Space` → URL `?space=` → 单关联 key 自动推导；多关联缺空间 400。
+- 认证：client 只认 key；后台只认账号密码 session（任意 active 用户可登录，系统接口再校验
+  `role=admin`）。两域凭证互不通用。
+- 旧数据必须先跑 `server/tools/migrate_legacy.py`（users.json + users/<id>/ → runtime.db +
+  spaces/<sid>/），服务启动时发现未迁移会拒绝启动。
 
 ## 3. 存储布局
 
 ```
-<data_dir>/
-  MEMORY.md                 总览（服务每次变更后重建；人读）
-  AGENTS.md                 记忆员/决策员作业规范（首次启动写入）
-  memories/
-    preferences/            偏好（如：回复用中文、不喜欢重复造轮子）
-    entities/               实体事实（人 / 项目 / 工具 / 机制）
-    events/                 事件与进展（带日期）
-    experiences/            经验教训
-  resources/                工作产出、资料、笔记
-  decisions/                决策记录（插件经 REST 写；审计证据，不可删）
-  .state/
-    vectors.json            向量缓存（只在本机、可删、可重建）
-    service.json            服务配置（可选；见 §8）
-    legacy-INDEX.md         旧决策库 INDEX.md 的归档
+<data_root>/
+  runtime.db                 注册表/空间/成员/key/审计
+  spaces/<space_id>/
+    README.md AGENTS.md RESOURCE_POLICY.md rules/
+    user/<uid>/              self 层：MEMORY.md memories/ resources/ decisions/ captures/ skills/
+    public/                  space 层：MEMORY.md memories/ resources/ decisions/ skills/
+  trash/spaces/<id>-<ts>/    回收站
+  state/vectors/<space_id>.json
+  state/rule_history/<space_id>/
 ```
+
+空间内每一层都是一个「库」：`MEMORY.md` + `memories/{preferences,entities,events,experiences}/`
++ `resources/{notes,inbox,...}/` + `decisions/`；`captures/` 只在个人层。
+旧的单库目录（`<data>/MEMORY.md`、`<data>/users/<id>/`）由迁移工具并入所属空间。
 
 类型 → 目录映射固定（`memory_store.TYPE_DIRS`）：
 
@@ -111,7 +125,7 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 | experience | memories/experiences | 客户端 / MCP |
 | note | resources | 客户端 / MCP |
 | resource | resources | 客户端 / MCP |
-| decision | decisions | 仅插件（`/api/decisions`） |
+| decision | decisions | 仅插件（`/api/v1/decisions`） |
 
 ### 3.1 一条记忆
 
@@ -183,53 +197,65 @@ source: "session:<决策会话 id>"
 
 ## 5. REST API（插件与 MCP 共用同一套实现）
 
-所有 `POST /api/*` 请求体是 JSON 对象；响应统一 `{ok:true,...}` / `{ok:false,message|error}`。
-若服务配置了 `token`，`/api/*` 要求 `Authorization: Bearer <token>`；`/health` 放行。
+所有 `POST /api/v1/*` 请求体是 JSON 对象；响应统一 `{ok:true,...}` / `{ok:false,message|error}`。
+所有 client 请求都要求 `Authorization: Bearer <API key>`；空间由请求头/URL 选择（鉴权见 §2.5）。
+`/health` 放行。**字段级契约、状态码、错误与降级以 [`client-api.md`](client-api.md) 为准**，
+下表只列端点与主要出入参。
 
 | 方法 | 路径 | 入参 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/health` | — | `{ok, version, dataDir, counts, embedding:{enabled,ready,reason}}` |
-| POST | `/api/memory/write` | `type,title,content,tags?,links?,confidence?,id?,overwrite?` | `{ok,uri,path,created,overwritten}` |
-| POST | `/api/memory/read` | `uri` | `{ok,uri,type,title,tags,created,updated,source,confidence,links,content}` |
-| POST | `/api/memory/edit` | `uri,old,new,replaceAll?` | `{ok,uri,replacements}` |
-| POST | `/api/memory/search` | `query,type?,tags?,limit?` | `{ok,results[],mode:'keyword'|'hybrid',note?,total}` |
-| POST | `/api/memory/list` | `type?,limit?,offset?` | `{ok,total,offset,entries[],counts,overview}` |
-| POST | `/api/memory/forget` | `uri,confirm:true` | `{ok,uri}`（决策记录拒绝删除） |
-| POST | `/api/memory/overview` | — | `{ok,path,entries,decisions}`（重建 MEMORY.md） |
-| POST | `/api/decisions` | 决策记录（见 §3.2） | `{ok,id,uri,path}` |
-| POST | `/api/distill` | `text,source?,max?` | `{ok,drafted[],written[],mode,note?}` |
+| GET | `/health` | — | `{ok,version}`（公开轻量） |
+| POST | `/api/v1/memory/write` | `type,title,content,tags?,links?,source?,confidence?,id?,overwrite?` | `{ok,uri,path,created,overwritten}` |
+| POST | `/api/v1/memory/read` | `uri` | `{ok,uri,type,title,tags,created,updated,source,confidence,links,content}` |
+| POST | `/api/v1/memory/edit` | `uri,old,new,replaceAll?` | `{ok,uri,replacements}` |
+| POST | `/api/v1/memory/search` | `query,type?,tags?,limit?` | `{ok,results[],mode:'keyword'\|'hybrid',note?,total}` |
+| POST | `/api/v1/memory/list` | `type?,layer?,author?,limit?,offset?` | `{ok,spaceId,total,offset,entries[],counts}` |
+| POST | `/api/v1/memory/share` | `uri` | 复制到 `public/`，返回副本 `uri` |
+| GET | `/api/v1/spaces`、`/api/v1/space` | — | key 可访问的空间 / 当前空间 |
+| POST | `/api/v1/memory/forget` | `uri,confirm:true` | `{ok,uri}`（决策记录拒绝删除） |
+| POST | `/api/v1/memory/overview` | — | `{ok,content,spaceId}`（按可见范围合成总览） |
+| POST | `/api/v1/memory/query` | `question,limit?,type?` | `{ok,mode,answer,evidence[],note?,model?,searchMode}` |
+| POST | `/api/v1/decision/answer` | `question,options?,selected?,answer?,rationale?,status?,confidence?,id?` | `{ok,id,uri,path}` |
+| POST | `/admin/api/decision/solve` | `question,options,context?,limit?,timeout?` | `{ok,id,uri,selected,answer,rationale,confidence,evidence[],model}`（仅 admin，服务端 agent 决策） |
+| POST | `/api/v1/decisions` | 决策记录（见 §3.2） | `{ok,id,uri,path}` |
+| POST | `/api/v1/capture` | `sessionId,messages[],turn?,cwd?,title?,source?` | `{ok,stored,path,redacted[],note?,distilled?}` |
+| POST | `/api/v1/distill` | `text,source?,max?` | `{ok,drafted[],written[],dropped[],note?}` |
+| GET/POST/PATCH/DELETE | `/admin/api/users…` | 用户管理 | 见 `admin-api.md`（仅系统管理员） |
+| GET/POST/PATCH/DELETE | `/admin/api/spaces…` | 空间/成员/迁移 | 见 `admin-api.md` |
+| GET/POST/PATCH | `/admin/api/keys…` | key 创建/改名/轮换/撤销 | 见 `admin-api.md` |
+| GET/POST | `/admin/api/bootstrap/status`、`/admin/api/bootstrap/init-admin` | 初始化判定 / `{name?,password}` | `{hasAdmin,…}` / `{ok,message}` |
+| POST | `/admin/api/config`、`/admin/api/restart` | 配置体 / — | `{ok,…,restartRequired}`（仅 admin） |
 | POST | `/mcp` | JSON-RPC 2.0 | MCP 响应（§7） |
-| GET | `/admin` | — | 管理 GUI（HTML） |
+| GET | `/admin`、`/` | — | 管理 GUI / 项目首页（HTML） |
 
 ### 5.1 检索结果条目
 
 ```json
 {"ok":true,"mode":"keyword","total":3,"results":[{
-  "uri":"memories/preferences/x.md","type":"preference","title":"…","tags":["…"],
+  "uri":"user/u-123/memories/preferences/x.md","type":"preference","title":"…","tags":["…"],
   "score":0.87,"keywordScore":0.9,"vectorScore":0.78,"updated":"…","snippet":"…"}]}
 ```
 
 ## 6. DSH 客户端工具（概览）
 
-客户端只注册两类工具，细节（入参/输出/错误映射/可见性/探针）见
-[`docs/client.md`](client.md) §1–§7：
+客户端只注册两类工具，字段级契约见 [`client-api.md`](client-api.md)，可见性与探针见
+[`../../dsh-sg-mem-client/docs/client.md`](../../dsh-sg-mem-client/docs/client.md) §2、§10：
 
 - **常规记忆工具**（全部会话可见）：`memory_write / read / edit / search / list / forget`，
   一一映射后端 REST，不在插件里改语义；返回前 `compactJson` 去掉 `undefined`。
 - **dsh 特色工具**：`decision_ask`（除记忆库目录外可见，递归护栏）/
   `decision_answer`（仅记忆库目录内可见）。它们开一条普通 dsh 会话（cwd=记忆库），
-  会话先查记忆再分析，结论经插件校验后 POST `/api/decisions` 落盘。
+  会话先查记忆再分析，结论经插件校验后 POST `/api/v1/decisions` 落盘。
 
-配置字段（全部 `.volatile()`）与设置页字段见 `docs/client.md` §8–§9；
+配置字段（全部 `.volatile()`）与设置页字段见 `../../dsh-sg-mem-client/docs/client.md` §8–§9；
 `libraryPath` 为兼容旧配置保留，`memoryPath` 为空时才回落到它。
 
 ## 7. MCP-HTTP（给其他 agent，已实现）
 
-- 端点：`POST /mcp`，JSON-RPC 2.0，`content-type: application/json`。
-- 支持：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`；
-  每次响应返回 `Mcp-Session-Id`（无状态实现，id 仅用于追踪）。
-- 工具：`memory_write / read / edit / search / list / forget`，入参与 REST 完全一致；
-  不暴露 `decision_ask`（决策需要 dsh 会话能力）。
+- 端点：`POST /mcp`，官方 SDK FastMCP 的 Streamable HTTP，需 `Accept: application/json, text/event-stream`
+  与 client 凭证；无会话状态，不返回 `Mcp-Session-Id`（每个请求独立，通知返回 202）。
+- 工具（8 个）：`memory_write / read / edit / search / list / forget / query` 与 `decision_answer`，
+  入参语义同 REST。**不含服务端决策工具**（`decision_ask` 已删除，服务端决策在 admin 域）。
 - 示例（tools/call）：
 
 ```json
@@ -241,6 +267,7 @@ source: "session:<决策会话 id>"
 
 ```json
 {"mcpServers":{"dsh-memory":{"type":"http","url":"http://127.0.0.1:31799/mcp"}}}
+```
 
 ### 7.6 服务器 agent
 
@@ -252,12 +279,11 @@ source: "session:<决策会话 id>"
 
 - `memory_query`：检索证据 → LLM 综合回答；未启用/失败时 `mode:"retrieval"` + `note`，不报 500。
 - `decision_solve`：检索证据 → LLM 在候选项里选一个 → 写 `decisions/<id>.md`；agent 不可用时明确报错。
-- `/health` 带 `agent: {enabled, model, reason}`；`/api/agent/chat`（多步工具循环）见 `docs/agent-bot.md` 规划，尚未实现。
-```
+- 完整状态在 `/admin/api/health`；`/api/agent/chat`（多步工具循环）见 `docs/agent-bot.md` 规划，尚未实现。
 
 ## 7.5 对话自动捕获
 
-DSH 客户端在 `turn/end` 把本轮 user/assistant 文本上报 `POST /api/capture`；服务端脱敏后落
+DSH 客户端在 `turn/end` 把本轮 user/assistant 文本上报 `POST /api/v1/capture`；服务端脱敏后落
 `captures/YYYY-MM-DD.jsonl`，可选 LLM 蒸馏成记忆条目。详见 [`capture.md`](capture.md)。
 
 ## 8. 启动与配置
@@ -265,7 +291,7 @@ DSH 客户端在 `turn/end` 把本轮 user/assistant 文本上报 `POST /api/cap
 ```bash
 # 前台启（手动启动是默认形态；systemd 示例见 README）
 python3 server/memory_server.py \
-  --data-dir /data/ai/dsh/decision_library \
+  --data-dir /home/dongasai/sg-mem \
   --port 31799
 ```
 
@@ -276,7 +302,6 @@ python3 server/memory_server.py \
 | `dataDir` | `DSH_MEMORY_DATA` | 记忆库目录 |
 | `host` | `DSH_MEMORY_HOST` | 默认 `127.0.0.1` |
 | `port` | `DSH_MEMORY_PORT` | 默认 31799 |
-| `token` | `DSH_MEMORY_TOKEN` | 可选鉴权 |
 | `embedding.enabled/baseURL/model/apiKeyEnv/apiKey` | — | 向量层；`apiKeyEnv` 从服务进程环境变量取 |
 | `llm.enabled/baseURL/model/apiKeyEnv` | — | 蒸馏用的 chat completions 路由 |
 
@@ -291,7 +316,7 @@ python3 server/memory_server.py \
 超时返回 `pending` 且不取消会话；迟到的回答仍落盘（`delivered:false`）。新建/恢复会话
 必须显式带 `agentOptions.provider/model`（v0.1 真机故障回归）。
 
-完整的会话生命周期、待答配对、兜底写盘与探针见 [`docs/client.md`](client.md) §3–§6、§10。
+完整的会话生命周期、待答配对、兜底写盘与探针见 [`../../dsh-sg-mem-client/docs/client.md`](../../dsh-sg-mem-client/docs/client.md) §3–§6、§10。
 
 ## 10. 降级与错误
 
@@ -305,7 +330,7 @@ python3 server/memory_server.py \
 
 ## 11. 迁移（旧决策库 → 记忆库）
 
-- 默认继续用 `/data/ai/dsh/decision_library`（可迁移已有决策）。
+- 默认用 `/home/dongasai/sg-mem`（本机既定记忆数据目录；`--data-dir` 可覆盖）。
 - 首次启动服务：建全目录、写 `AGENTS.md`、归档 `INDEX.md` 到 `.state/legacy-INDEX.md`、
   重建 `MEMORY.md`（决策行来自既有 `decisions/*.md` 扫描）。
 - 旧记录 front-matter 里的 `options: ["[object Object]"]`（v0.1 渲染缺陷）不再复现；
@@ -316,14 +341,14 @@ python3 server/memory_server.py \
 
 - **后端**：`cd server && python3 -m unittest discover -s tests -v`
   （存储 / 编辑 / 删除 / 检索 / 向量降级 / 决策记录 / HTTP 鉴权）。
-- **DSH 客户端**：探针与真机清单见 [`docs/client.md`](client.md) §10
+- **DSH 客户端**：探针与真机清单见 [`../../dsh-sg-mem-client/docs/client.md`](../../dsh-sg-mem-client/docs/client.md) §10
   （`probe-core` / `probe-apply` / `probe-client` / `probe-session` / `probe-proxy`）。
-- 端到端：`curl /health` → MCP `tools/list` 能看到 6 个工具 → DSH 侧 `memory_*` 闭环 →
-  `decision_ask` 返回 `decided + recordPath` → 记忆库里只有 `decision_answer`。
+- 端到端：`curl /health` → MCP `tools/list` 能看到 8 个工具（无服务端决策工具）→ DSH 侧 `memory_*` 闭环 →
+  `dsh_decision_ask` 返回 `decided + recordPath` → 记忆库里只有 `decision_answer`。
 
 ## 13. 非目标
 
-- 不做多用户 / 权限体系（复用 dsh 登录；服务只监听回环）。
+- 不做额外租户开关或免鉴权模式；原生多租户是唯一运行形态。
 - 不做云同步（OpenViking 云另有其道）。
 - 不把记忆塞进 dsh 进程常驻（服务独立）。
 - 不引入第三方 Python 依赖；不引入新的 npm 依赖。

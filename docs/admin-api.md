@@ -1,0 +1,155 @@
+# sg-mem 管理台 API（admin）
+
+> 面向管理台页面与运维脚本。契约版本 `0.6.0`。
+> client API 见 [client-api.md](client-api.md)；数据布局见 [server.md](server.md)；
+> 空间模型见 [design.md](design.md)。
+
+## 0. 鉴权
+
+- 除 `bootstrap/status`、`auth/session`、`auth/login` 外，全部需要登录 session。
+- 登录：`POST /admin/api/auth/login`，**任意 active 用户**（不再只限管理员）。
+  返回 `{ok,user,token,expiresAt}`，并设置 `sg_mem_admin` Cookie
+  （HttpOnly / SameSite=Strict，默认 8h；重启失效）。
+- 也接受 `Authorization: Bearer <session token>`（运维脚本）。
+- 系统接口（用户、配置、回收站、审计、运维）要求 `users.role=admin`，否则 403。
+- 空间接口按成员关系判断；系统管理员直接放行。
+- client key 不能调用后台 API；session 不能调用 client API。
+
+## 1. 端点速查
+
+### 初始化 / 会话
+
+| 方法 | 路径 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/admin/api/bootstrap/status` | 公开 | `{hasAdmin,setupCompleted}` |
+| POST | `/admin/api/bootstrap/init-admin` | 回环 | 首次建管理员 + 初始空间 |
+| POST | `/admin/api/auth/login` | 公开 | 任意 active 用户 |
+| POST | `/admin/api/auth/logout` | 本人 | 注销 |
+| GET | `/admin/api/auth/session` | 公开 | `{hasAdmin,setupCompleted,user|null,expiresAt}` |
+| GET | `/admin/api/me` | 本人 | 资料、是否系统管理员、我的空间、key 数 |
+| POST | `/admin/api/me/password` | 本人 | `{oldPassword?,password}`；不影响 key |
+
+### 空间 / 成员
+
+| 方法 | 路径 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/admin/api/spaces?view=mine\|all&status=&q=` | 本人 | 普通用户强制 mine；管理员可 all |
+| POST | `/admin/api/spaces` | 本人 | `{name}`；管理员可带 `ownerUserId` |
+| GET | `/admin/api/spaces/{id}` | 成员 | 详情 + 设置 + 统计 + 成员数 |
+| PATCH | `/admin/api/spaces/{id}` | owner/admin | `{name?,settings?,status?}`；存储字段拒绝 |
+| DELETE | `/admin/api/spaces/{id}` | owner/系统管理员 | `{confirm:空间名\|"DELETE"}` → 回收站 |
+| GET | `/admin/api/spaces/{id}/members` | 成员 | 成员列表 |
+| POST | `/admin/api/spaces/{id}/members` | owner/admin | `{userId\|name, role, memoryAccess}` |
+| PATCH | `/admin/api/spaces/{id}/members/{userId}` | owner/admin | `{role?,memoryAccess?}`；owner 不可直改 |
+| DELETE | `/admin/api/spaces/{id}/members/{userId}` | owner/admin | 撤销该用户 key 在本空间的 grant |
+| POST | `/admin/api/spaces/{id}/transfer` | owner/系统管理员 | `{userId}` |
+| GET | `/admin/api/spaces/{id}/stats` | 成员 | 条目/字节/文件/成员/捕获 |
+| POST | `/admin/api/spaces/{id}/storage/validate` | 系统管理员 | `{path}` 预检 |
+| POST | `/admin/api/spaces/{id}/storage/migrate` | 系统管理员 | `{path}` 复制→切指针→旧目录归档 |
+| GET | `/admin/api/trash` | 系统管理员 | 回收站列表 + 配置 |
+| POST | `/admin/api/trash/{id}/restore` | 系统管理员 | 恢复目录与状态 |
+| POST | `/admin/api/trash/{id}/purge` | 系统管理员 | `{confirm:true}` 物理删除 |
+
+### 空间规则
+
+| 方法 | 路径 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/admin/api/spaces/{id}/rules` | 成员 | `experience/wiki/distill` + sha256 |
+| GET | `/admin/api/spaces/{id}/rules/{name}` | 成员 | 正文 |
+| PUT | `/admin/api/spaces/{id}/rules/{name}` | owner/admin | `{content}`；旧版本存 `state/rule_history/` |
+| GET | `/admin/api/spaces/{id}/rules/{name}/history` | owner/admin | 历史版本列表 |
+
+### 密钥
+
+| 方法 | 路径 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/admin/api/keys?view=mine\|all&spaceId=&status=` | 本人 | 普通用户只看自己的 |
+| POST | `/admin/api/keys` | 本人 | `{name,grants:[{spaceId,permission}],expiresAt?}`；**至少 1 个 grant** |
+| PATCH | `/admin/api/keys/{id}` | 本人 | 只允许 `name`；改 grants/expires → 409 `key_grants_locked` |
+| POST | `/admin/api/keys/{id}/rotate` | 本人 | 换 secret，保留 grants/expiry |
+| POST | `/admin/api/keys/{id}/revoke` | 本人 | 撤销 |
+
+### 用户（系统管理员）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/admin/api/users` | 列表（含 spaceCount/keyCount/status） |
+| POST | `/admin/api/users` | `{name,role,password?}` → 密码 + 初始空间 |
+| PATCH | `/admin/api/users/{id}` | `{status?:active\|disabled, role?}` |
+| POST | `/admin/api/users/{id}/password` | `{password}` |
+| DELETE | `/admin/api/users/{id}` | 仍是空间 owner 时 409 |
+
+### 系统 / 记忆 / 运维
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/admin/api/config` | 系统配置读写（模型/服务/回收站/空间策略） |
+| POST | `/admin/api/config/probe` | `{kind:embedding\|llm\|agent\|storage}` |
+| GET | `/admin/api/embedding`、POST `…/download`、`…/remove` | 本地模型 |
+| POST | `/admin/api/restart` | 重启进程 |
+| GET | `/admin/api/current-space` | 当前空间（按头/参数或唯一空间） |
+| POST | `/admin/api/memory/search\|list\|read\|edit\|forget\|share\|overview\|tree\|query` | 当前空间记忆 |
+| POST | `/admin/api/decision/solve` | 服务端 agent 决策 |
+| GET | `/admin/api/health`、`/admin/api/stats`、`/admin/api/audit` | 运行数据 |
+
+> 记忆类接口的「当前空间」：请求头 `X-SG-MEM-Space` 或 `?space=`；都没有时，如果用户只属于
+> 1 个空间就自动用它，属于多个返回 400 `space_required`（前端空间选择器负责带）。
+
+## 2. 关键示例
+
+### 建空间
+
+```http
+POST /admin/api/spaces
+{"name":"红警复刻"}
+→ 200 {"ok":true,"space":{"id":"sp_9c1e...","name":"红警复刻","role":"owner",
+                          "memoryAccess":"all","storageMode":"managed",
+                          "storagePath":"spaces/sp_9c1e...","canWrite":true,"canManage":true}}
+```
+
+### 建 key
+
+```http
+POST /admin/api/keys
+{"name":"DSH-Windows",
+ "grants":[{"spaceId":"sp_9c1e...","permission":"write"},
+           {"spaceId":"sp_team01","permission":"read"}]}
+→ 200 {"ok":true,"token":"sgm_key_ab12..._...","key":{"id":"key_...","hint":"sgm_key_ab12..."}}
+```
+
+- 不传 grants → 400 `grants_required`。
+- permission=write 但你在该空间是 reader → 403。
+- 创建后改 grants → 409 `key_grants_locked`。
+
+### 删除空间（进回收站）
+
+```http
+DELETE /admin/api/spaces/sp_9c1e...
+{"confirm":"红警复刻"}
+→ {"ok":true,"id":"sp_9c1e...","trashedTo":"trash/spaces/sp_9c1e...-20261212173000"}
+```
+
+恢复不恢复 key 授权（按「授权不可后配置」规则，需重新建 key）。
+
+### 规则
+
+```http
+PUT /admin/api/spaces/sp_9c1e.../rules/experience
+{"content":"# 经验条目模板…"}
+→ {"ok":true,"rule":{"name":"experience","sha256":"...","bytes":1234}}
+```
+
+## 3. 错误码
+
+| HTTP | error | 场景 |
+| --- | --- | --- |
+| 401 | `unauthorized` | 未登录 / session 过期 |
+| 403 | `forbidden` | 非系统管理员调系统接口；非 owner/admin 管理空间 |
+| 404 | `space_not_found` | 不是成员 / 空间已删 |
+| 400 | `space_required` | 属于多个空间但未指定当前空间 |
+| 400 | `grants_required` | 建 key 未关联空间 |
+| 409 | `key_grants_locked` | 尝试改 key 授权/过期 |
+| 409 | `space_limit_reached` | 超过 `spaces.maxPerUser`（0=不限） |
+| 400 | `invalid_storage_path` | 路径绝对/越界/保留/嵌套 |
+| 409 | `trash_disabled` | 回收站关闭时删除空间 |
+| 400 | `invalid_memory_access` | owner/admin 试图设 self |

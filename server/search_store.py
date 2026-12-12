@@ -84,8 +84,10 @@ def snippet_of(entry: dict[str, Any], tokens: list[str], phrase: str) -> str:
     return f"{prefix}{piece}{suffix}"
 
 
-def search(data_dir: str, payload: dict[str, Any], embedding_config: dict[str, Any]) -> dict[str, Any]:
-    """检索记忆库，返回 ``{ok, results, mode, note?, total}``。"""
+def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, Any],
+           libraries: list[dict[str, Any]] | None = None,
+           vectors_path: str | None = None) -> dict[str, Any]:
+    """检索空间内可见条目，返回 ``{ok, results, mode, note?, total}``。"""
     query = str(payload.get("query") or "").strip()
     if query == "":
         return {"ok": False, "message": "query 不能为空。"}
@@ -93,7 +95,7 @@ def search(data_dir: str, payload: dict[str, Any], embedding_config: dict[str, A
 
     from memory_store import scan_entries
 
-    entries = scan_entries(data_dir)
+    entries = scan_entries(space_dir, libraries or [])
     entry_type = payload.get("type")
     if isinstance(entry_type, str) and entry_type:
         entries = [entry for entry in entries if entry["type"] == entry_type]
@@ -109,14 +111,16 @@ def search(data_dir: str, payload: dict[str, Any], embedding_config: dict[str, A
     mode = "keyword"
     note = None
 
-    ready, reason = embeddings.embedding_ready(embedding_config)
+    ready, reason = embeddings.embedding_ready(embedding_config, space_dir)
     if ready:
         try:
-            vectors_path = os.path.join(data_dir, ".state", "vectors.json")
+            vectors_path = vectors_path or os.path.join(space_dir, ".state", "vectors.json")
+            # 缓存键带来源前缀：本地模型 id 与远程模型名可能同名，不能混用向量。
+            model_key = f"{embeddings.provider_of(embedding_config)}:{embedding_config.get('model')}"
             store = embeddings.load_vectors(vectors_path)
-            if store["model"] and store["model"] != embedding_config["model"]:
+            if store["model"] and store["model"] != model_key:
                 store = {"version": 1, "model": "", "entries": {}}
-            store["model"] = str(embedding_config["model"])
+            store["model"] = model_key
             missing = []
             for item in scored:
                 entry = item["entry"]
@@ -132,6 +136,7 @@ def search(data_dir: str, payload: dict[str, Any], embedding_config: dict[str, A
                     embedding_config,
                     [f"{item['entry']['title']}\n{' '.join(item['entry']['tags'])}\n{str(item['entry'].get('body') or '')[:4000]}"
                      for item, _ in batch],
+                    space_dir,
                 )
                 for (item, digest), vector in zip(batch, computed):
                     item["vector"] = vector
@@ -140,7 +145,7 @@ def search(data_dir: str, payload: dict[str, Any], embedding_config: dict[str, A
             store["entries"] = {uri: record for uri, record in store["entries"].items() if uri in live}
             embeddings.save_vectors(vectors_path, store)
 
-            query_vector = embeddings.embed_texts(embedding_config, [query])[0]
+            query_vector = embeddings.embed_texts(embedding_config, [query], space_dir)[0]
             mode = "hybrid"
             for item in scored:
                 vector = item.get("vector")
@@ -170,6 +175,9 @@ def search(data_dir: str, payload: dict[str, Any], embedding_config: dict[str, A
             "score": round(combined(item), 3),
             "keywordScore": round(0.0 if max_keyword == 0 else item["keyword"] / max_keyword, 3),
             "updated": entry["updated"],
+            "layer": entry.get("layer"),
+            "author": entry.get("author"),
+            "authorName": entry.get("authorName"),
             "snippet": snippet_of(entry, tokens, phrase),
         }
         if "vector_score" in item:

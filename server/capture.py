@@ -30,16 +30,18 @@ def iso_now() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def captures_dir(data_dir: str) -> str:
-    return os.path.join(data_dir, "captures")
+def captures_dir(space_dir: str, user_id: str) -> str:
+    return os.path.join(space_dir, "user", str(user_id), "captures")
 
 
-def capture_path(data_dir: str, day: str | None = None) -> str:
+def capture_path(space_dir: str, user_id: str, day: str | None = None) -> str:
     day = day or datetime.datetime.now().astimezone().strftime("%Y-%m-%d")
-    return os.path.join(captures_dir(data_dir), f"{day}.jsonl")
+    return os.path.join(captures_dir(space_dir, user_id), f"{day}.jsonl")
 
 
-def store_capture(data_dir: str, payload: dict, capture_config: dict | None = None, llm_config: dict | None = None) -> dict:
+def store_capture(space_dir: str, user_id: str, payload: dict,
+                  capture_config: dict | None = None, llm_config: dict | None = None,
+                  *, author_name: str | None = None) -> dict:
     """校验 + 脱敏 + 追加落盘；返回 ``{ok, stored, path, redacted, note?}``。"""
     capture_config = capture_config or {}
     if capture_config.get("enabled") is False:
@@ -66,8 +68,11 @@ def store_capture(data_dir: str, payload: dict, capture_config: dict | None = No
         "messages": messages,
         "redacted": kinds,
     }
-    path = capture_path(data_dir)
-    os.makedirs(captures_dir(data_dir), exist_ok=True)
+    record["author"] = str(user_id)
+    if author_name:
+        record["authorName"] = str(author_name)
+    path = capture_path(space_dir, user_id)
+    os.makedirs(captures_dir(space_dir, user_id), exist_ok=True)
     with _LOCK:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -80,7 +85,10 @@ def store_capture(data_dir: str, payload: dict, capture_config: dict | None = No
     if capture_config.get("autoDistill") is True:
         transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
         try:
-            distilled = distill.distill(transcript, {**(llm_config or {}), "data_dir": data_dir}, source=f"capture:{session_id}")
+            distilled = distill.distill(transcript, {**(llm_config or {}), "space_dir": space_dir,
+                                                     "author": user_id, "authorName": author_name,
+                                                     "layer": "self"},
+                                        source=f"capture:{session_id}")
             result["distilled"] = distilled.get("written") or []
             if distilled.get("note"):
                 note = "；".join(filter(None, [note, distilled["note"]]))
@@ -91,22 +99,31 @@ def store_capture(data_dir: str, payload: dict, capture_config: dict | None = No
     return result
 
 
-def count_captures(data_dir: str) -> dict:
-    """统计捕获行数/文件数（health 与 GUI 用）。"""
+def count_captures(space_dir: str, user_ids: list[str] | None = None) -> dict:
+    """统计可见成员捕获行数/文件数（health 与 GUI 用）。"""
+    if user_ids is None:
+        user_ids = []
+        directory = os.path.join(space_dir, "user")
+        try:
+            user_ids = sorted(name for name in os.listdir(directory)
+                              if os.path.isdir(os.path.join(directory, name)))
+        except FileNotFoundError:
+            return {"lines": 0, "files": 0}
     total = 0
     files = 0
-    directory = captures_dir(data_dir)
-    try:
-        names = sorted(os.listdir(directory))
-    except FileNotFoundError:
-        return {"lines": 0, "files": 0}
-    for name in names:
-        if not name.endswith(".jsonl"):
-            continue
-        files += 1
+    for user_id in user_ids:
+        directory = captures_dir(space_dir, user_id)
         try:
-            with open(os.path.join(directory, name), "r", encoding="utf-8") as handle:
-                total += sum(1 for _ in handle)
-        except OSError:
+            names = sorted(os.listdir(directory))
+        except FileNotFoundError:
             continue
+        for name in names:
+            if not name.endswith(".jsonl"):
+                continue
+            files += 1
+            try:
+                with open(os.path.join(directory, name), "r", encoding="utf-8") as handle:
+                    total += sum(1 for _ in handle)
+            except OSError:
+                continue
     return {"lines": total, "files": files}

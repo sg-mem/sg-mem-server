@@ -32,11 +32,44 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt
+
       - name: Run unit tests
         run: python3 -m unittest discover -s server/tests -v
 
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: web
+
+      - name: Lint
+        run: npm run lint
+        working-directory: web
+
+      - name: Unit tests
+        run: npm run test
+        working-directory: web
+
+      - name: Build
+        run: npm run build
+        working-directory: web
+
   docker:
-    needs: test
+    needs: [test, web]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -110,3 +143,6 @@ jobs:
           fi
           cat /tmp/health.json
           python3 -c "import json; d=json.load(open('/tmp/health.json')); assert d.get('ok') is True, d; print('smoke ok')"
+          # 镜像必须带上管理台 SPA 产物：/admin 返回构建后的 index.html
+          curl -fsS http://127.0.0.1:31799/admin | grep -q 'sg-mem 管理台'
+          echo "web studio smoke ok"

@@ -1,0 +1,355 @@
+/** 管理台接口类型（与 docs/admin-api.md 对齐；首版手写，暂不引入代码生成）。 */
+
+export interface AdminUser {
+  id: string
+  name: string
+  role: string
+  createdAt?: string
+  disabled?: boolean
+}
+
+export interface SessionInfo {
+  ok: boolean
+  hasAdmin: boolean
+  setupCompleted: boolean
+  user: AdminUser | null
+  expiresAt: number | null
+}
+
+export interface LoginResult {
+  ok: boolean
+  user?: AdminUser
+  token?: string
+  message?: string
+}
+
+export interface BootstrapStatus {
+  ok: boolean
+  hasAdmin: boolean
+  setupCompleted: boolean
+}
+
+export interface HealthInfo {
+  ok: boolean
+  version: string
+  dataDir: string
+  configPath?: string | null
+  counts: Record<string, number>
+  capture: { lines: number; files: number }
+  error: string | null
+}
+
+export interface ConfigStatus {
+  ok: boolean
+  completed: boolean
+  dataDir: string
+  usersExist: number
+  agent: { enabled: boolean; reason: string; model?: string | null }
+  embedding: {
+    enabled: boolean
+    reason: string
+    provider?: 'local' | 'remote'
+    baseURL?: string | null
+    model?: string | null
+    modelDir?: string | null
+  }
+  llm: { baseURL?: string | null; model?: string | null }
+  capture: { enabled?: boolean; autoDistill?: boolean }
+  restartRequired: boolean
+}
+
+export interface SaveConfigResult {
+  ok: boolean
+  dataDir?: string
+  restartRequired?: boolean
+  configPath?: string
+  next?: string
+  message?: string
+}
+
+export interface MemoryHit {
+  uri: string
+  type: string
+  title: string
+  tags: string[]
+  score: number
+  snippet: string
+  updated?: string
+  keywordScore?: number
+  vectorScore?: number
+}
+
+export interface SearchResult {
+  ok: boolean
+  mode: string
+  total: number
+  results: MemoryHit[]
+  note?: string
+}
+
+export interface MemoryEntry {
+  ok: boolean
+  uri: string
+  type: string
+  title: string
+  tags: string[]
+  created: string
+  updated: string
+  source?: string | null
+  confidence?: number | null
+  links: string[]
+  content: string
+}
+
+export interface QueryEvidence {
+  uri: string
+  type: string
+  title: string
+  score: number
+  snippet: string
+}
+
+export interface QueryResult {
+  ok: boolean
+  question: string
+  evidence: QueryEvidence[]
+  mode: 'retrieval' | 'agent' | string
+  answer?: string | null
+  note?: string
+  model?: string
+  searchMode?: string
+  message?: string
+}
+
+export interface DecisionResult {
+  ok: boolean
+  id?: string
+  uri?: string
+  selected?: string | null
+  answer?: string
+  rationale?: string
+  confidence?: number | null
+  evidence?: QueryEvidence[]
+  model?: string
+  message?: string
+}
+
+export interface UserRecord {
+  id: string
+  name: string
+  role: string
+  createdAt?: string
+  disabled?: boolean
+}
+
+export interface UserList {
+  ok: boolean
+  users: UserRecord[]
+}
+
+export interface CreatedUser {
+  ok: boolean
+  user?: UserRecord
+  password?: string
+  space?: SpaceSummary
+  message?: string
+}
+
+export interface BasicResult {
+  ok: boolean
+  message?: string
+}
+
+/** 本地嵌入模型目录项（与后端 local_embed.CATALOG 对齐）。 */
+export interface EmbeddingModel {
+  id: string
+  name: string
+  dims: number
+  contextTokens: number
+  pooling: 'cls' | 'mean'
+  tags: string[]
+  description: string
+  bytes: number
+  installed: boolean
+  active: boolean
+  download?: { state: 'idle' | 'downloading' | 'done' | 'error'; done: number; total: number; message?: string }
+}
+
+export interface EmbeddingStatus {
+  ok: boolean
+  enabled: boolean
+  provider: 'local' | 'remote'
+  model: string
+  dims?: number | null
+  ready: boolean
+  reason: string
+  modelDir: string
+  mirror: string
+  models: EmbeddingModel[]
+}
+
+export interface ProbeResult {
+  ok: boolean
+  message?: string
+  model?: string
+  dimensions?: number
+  ms?: number
+  dataDir?: string
+  writable?: boolean
+}
+
+// ---- 空间 / 成员 / 密钥 ----
+
+export interface SpaceSummary {
+  id: string
+  name: string
+  ownerUserId: string
+  ownerName?: string
+  status: string
+  storageMode: string
+  storagePath: string
+  role?: string | null
+  memoryAccess?: string | null
+  createdAt?: string
+  updatedAt?: string
+  trashedAt?: string | null
+  trashedFrom?: string | null
+  trashedTo?: string | null
+  settings?: Record<string, unknown>
+}
+
+export interface SpaceStats {
+  entries: number
+  bytes: number
+  files: number
+  members: number
+  perType?: Record<string, number>
+  lastUpdated?: string | null
+  captures?: { lines: number; files: number }
+}
+
+export interface SpaceDetail extends SpaceSummary {
+  canWrite: boolean
+  canManage: boolean
+  spaceDir: string
+  stats?: SpaceStats
+  members?: number
+}
+
+export interface SpaceList {
+  ok: boolean
+  view: string
+  spaces: SpaceSummary[]
+}
+
+export interface MemberRecord {
+  userId: string
+  spaceId: string
+  name: string
+  role: string
+  memoryAccess: string
+  joinedAt?: string
+  invitedBy?: string | null
+  userRole?: string
+  disabled?: boolean
+}
+
+export interface KeyGrant {
+  spaceId: string
+  spaceName?: string | null
+  permission: 'read' | 'write'
+  role?: string | null
+  effectiveMemoryAccess?: string | null
+  spaceStatus?: string | null
+}
+
+export interface ApiKeyRecord {
+  id: string
+  name: string
+  ownerUserId: string
+  ownerName?: string | null
+  hint: string
+  status: string
+  createdAt: string
+  lastUsedAt?: string | null
+  expiresAt?: string | null
+  revokedAt?: string | null
+  grants: KeyGrant[]
+}
+
+export interface KeyList {
+  ok: boolean
+  view: string
+  keys: ApiKeyRecord[]
+}
+
+export interface CreatedKey {
+  ok: boolean
+  token: string
+  key: ApiKeyRecord
+}
+
+export interface RuleFile {
+  name: string
+  file: string
+  bytes: number
+  sha256: string
+  updatedAt: string
+}
+
+export interface RuleDetail {
+  name: string
+  content: string
+  sha256: string
+  updatedAt: string
+  canEdit?: boolean
+}
+
+export interface CurrentSpaceInfo {
+  ok: boolean
+  space: {
+    userId: string
+    name: string
+    spaceId: string
+    spaceName?: string | null
+    role: string
+    memoryAccess: string
+    canWrite: boolean
+    isSystemAdmin: boolean
+  }
+  spaceId: string
+  spaceDir: string
+}
+
+export interface TrashList {
+  ok: boolean
+  spaces: SpaceSummary[]
+  trash: { enabled: boolean; path: string; retentionDays: number; autoPurge: boolean }
+}
+
+export interface MeInfo {
+  ok: boolean
+  user: AdminUser
+  isSystemAdmin: boolean
+  spaces: SpaceSummary[]
+  keyCount: number
+}
+
+export interface DistillDraft {
+  uri: string
+  title: string
+  type: string
+  reviewStatus: string
+  sources: string[]
+  distilledAt?: string | null
+  rulesVersion?: string | null
+  author?: string | null
+  authorName?: string | null
+}
+
+export interface DistillDraftList {
+  ok: boolean
+  drafts: DistillDraft[]
+  autoPublished: string[]
+  autoPublishHours: number
+}

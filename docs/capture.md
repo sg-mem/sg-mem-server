@@ -5,8 +5,8 @@
 ## 架构
 
 ```
-DSH session/event ──► 客户端 lib/capture.js ──POST /api/capture──► sg-mem server
-                         （turn/end 聚合）                    ├─ captures/YYYY-MM-DD.jsonl（脱敏原文）
+DSH session/event ──► 客户端 lib/capture.js ──POST /api/v1/capture──► sg-mem server
+                         （turn/end 聚合）                    ├─ user/<uid>/captures/YYYY-MM-DD.jsonl（脱敏原文）
                                                              └─ 可选 LLM 蒸馏 → memories/*.md
 ```
 
@@ -14,7 +14,7 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/capture─�
 - **谁落盘**：服务端（唯一写入者）。插件只发 HTTP，不写记忆库。
 - **谁脱敏**：服务端 `redact.py`（SK/AWS/Bearer/GitHub/私钥/密码等 → `[REDACTED:*]`）。
 - **蒸馏**：默认关。`llm.enabled=true` 且 `capture.autoDistill=true` 才在捕获后自动跑；
-  手动走 `/api/distill`。失败只加 `note`，不影响捕获。
+  手动走 `/api/v1/distill`。失败只加 `note`，不影响捕获。
 
 ## 事件与消息提取
 
@@ -27,7 +27,7 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/capture─�
 
 消息正文 = `content` 里所有 `type:"text"` block 的拼接；单条最长 4000 字符（可配）。
 
-## 上报契约（`POST /api/capture`）
+## 上报契约（`POST /api/v1/capture`）
 
 ```json
 {
@@ -45,7 +45,7 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/capture─�
 ## 存储
 
 ```
-<data>/captures/YYYY-MM-DD.jsonl     # 每天一个文件，一行为一轮
+<data_root>/spaces/<space_id>/user/<uid>/captures/YYYY-MM-DD.jsonl  # 每天一个文件，一行为一轮
 ```
 
 ```json
@@ -54,7 +54,7 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/capture─�
 ```
 
 - 捕获文件不参与 `memory_search`（原文是证据层，不是提炼后的记忆）；
-  需要时人工/脚本读 JSONL，或调 `/api/distill` 提炼成条目。
+  需要时人工/脚本读 JSONL，或调 `/api/v1/distill` 提炼成条目。
 - `.state/vectors.json` 不索引 captures，避免把原始对话当记忆污染检索。
 
 ## 客户端纪律
@@ -82,4 +82,4 @@ node probe/probe-capture.mjs                             # 事件聚合/跳过/�
 
 真机：重启宿主 → 在任意会话里聊两轮 →
 `curl -s 127.0.0.1:31799/health | jq .capture` 应看到 `lines` 增长，
-`ls <data>/captures/` 出现当天 jsonl。
+`ls <data_root>/spaces/<space_id>/user/<uid>/captures/` 出现当天 jsonl。

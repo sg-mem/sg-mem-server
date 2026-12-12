@@ -1,4 +1,4 @@
-"""安装向导：状态、检测、应用、自检、路由与令牌。"""
+"""配置读写：状态、检测、应用、自检、admin 路由与登录。"""
 
 from __future__ import annotations
 
@@ -8,14 +8,16 @@ import sys
 import tempfile
 import threading
 import unittest
-import urllib.error
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import memory_server  # noqa: E402
+import registry  # noqa: E402
 import setup  # noqa: E402
+from app import create_app  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from support import bootstrap, make_config  # noqa: E402
 
 
 class Stub(BaseHTTPRequestHandler):
@@ -49,21 +51,30 @@ def start_stub(kind: str) -> tuple[ThreadingHTTPServer, str]:
 class SetupFunctionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir = os.path.join(self.tmp.name, "data")
-        self.config = {"data_dir": self.dir, "multiUser": False, "embedding": {}, "llm": {}, "agent": {}, "capture": {"enabled": True}}
+        self.config = make_config(self.tmp.name)
+        self.dir = self.config["data_dir"]
+        self._old_config_home = os.environ.get("SG_MEM_CONFIG_DIR")
+        os.environ["SG_MEM_CONFIG_DIR"] = os.path.join(self.tmp.name, "config")
 
     def tearDown(self) -> None:
+        if self._old_config_home is None:
+            os.environ.pop("SG_MEM_CONFIG_DIR", None)
+        else:
+            os.environ["SG_MEM_CONFIG_DIR"] = self._old_config_home
         self.tmp.cleanup()
 
     def test_storage_probe(self) -> None:
-        result = setup.probe("storage", {"dataDir": os.path.join(self.tmp.name, "newdir")}, self.config)
+        result = setup.probe("storage", {"dataDir": os.path.join(self.tmp.name, "newdir")},
+                             self.config)
         self.assertTrue(result["ok"], result)
         self.assertTrue(os.path.isdir(result["dataDir"]))
 
     def test_embedding_and_llm_probe(self) -> None:
         server, base = start_stub("embedding")
         try:
-            result = setup.probe("embedding", {"embedding": {"baseURL": base, "model": "bge-m3"}}, self.config)
+            result = setup.probe("embedding",
+                                 {"embedding": {"provider": "remote", "baseURL": base,
+                                                "model": "bge-m3"}}, self.config)
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["dimensions"], 3)
         finally:
@@ -80,89 +91,77 @@ class SetupFunctionTests(unittest.TestCase):
         path = setup.service_config_path(self.dir)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"adminToken": "keep-me", "custom": {"x": 1}, "multiUser": False}, handle)
+            json.dump({"custom": {"x": 1}}, handle)
         result = setup.apply_setup(self.config, {
-            "dataDir": self.dir, "multiUser": True,
+            "dataDir": self.dir,
             "adminName": "admin",
             "adminPassword": "test-pass-123",
-            "embedding": {"enabled": True, "baseURL": "http://127.0.0.1:11434/v1", "model": "bge-m3"},
+            "embedding": {"enabled": True, "baseURL": "http://127.0.0.1:11434/v1",
+                          "model": "bge-m3"},
             "agent": {"enabled": True, "baseURL": "http://x/v1", "model": "m"},
             "capture": {"enabled": True, "autoDistill": False},
         })
         self.assertTrue(result["ok"], result)
-        self.assertTrue(result["restartRequired"])
+        self.assertFalse(result["restartRequired"])
         written = json.load(open(path, encoding="utf-8"))
-        self.assertEqual(written["adminToken"], "keep-me")
         self.assertEqual(written["custom"], {"x": 1})
-        self.assertTrue(written["multiUser"])
         self.assertIn("completedAt", written["setup"])
         self.assertTrue(setup.completed(written))
+        self.assertEqual(len(registry.list_users(self.dir)), 1)
 
     def test_selfcheck(self) -> None:
-        result = setup.selfcheck(self.dir, self.config)
-        self.assertTrue(result["checks"][0]["ok"], result)
-        self.assertTrue(os.path.isfile(os.path.join(self.dir, "MEMORY.md")))
+        bootstrap(self.config)
+        result = setup.selfcheck(self.config)
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(any(check["name"] == "运行数据库" for check in result["checks"]))
 
 
 class SetupHttpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        config = {"host": "127.0.0.1", "port": 0, "data_dir": os.path.join(self.tmp.name, "data"),
-                  "token": "", "adminToken": "", "multiUser": False, "embedding": {}, "llm": {}, "agent": {},
-                  "capture": {"enabled": True}}
-        self.server = memory_server.serve(config)
-        self.port = self.server.server_address[1]
-        self.token = memory_server.MemoryHandler.config["setupToken"]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.config = make_config(self.tmp.name)
+        bootstrap(self.config)
+        self._old_web_dir = os.environ.get("SG_MEM_WEB_DIR")
+        os.environ["SG_MEM_WEB_DIR"] = os.path.join(self.tmp.name, "no-web-build")
+        self.client = TestClient(create_app(self.config))
 
     def tearDown(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+        self.client.close()
+        if self._old_web_dir is None:
+            os.environ.pop("SG_MEM_WEB_DIR", None)
+        else:
+            os.environ["SG_MEM_WEB_DIR"] = self._old_web_dir
         self.tmp.cleanup()
 
-    def _request(self, path: str, payload: dict | None = None, token: str | None = None) -> tuple[int, str]:
-        data = None if payload is None else json.dumps(payload).encode()
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, method="GET" if payload is None else "POST")
-        request.add_header("content-type", "application/json")
-        if token:
-            request.add_header("x-setup-token", token)
-        try:
-            with urllib.request.urlopen(request, timeout=10) as response:
-                return response.status, response.read().decode()
-        except urllib.error.HTTPError as error:
-            return error.code, error.read().decode()
+    def test_admin_page_and_login(self) -> None:
+        status = self.client.get("/admin").status_code
+        self.assertEqual(status, 503)
+        self.assertIn("前端尚未构建", self.client.get("/admin").text)
+        self.assertEqual(self.client.get("/admin/api/users").status_code, 401)
+        response = self.client.post("/admin/api/auth/login",
+                                    json={"name": "root", "password": "root-pass-123"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(self.client.get("/admin/api/users").status_code, 200)
 
-    def test_page_and_token(self) -> None:
-        # /setup 已并入 /admin（首次初始化走 /api/bootstrap/init-admin）
-        status, body = self._request("/setup")
-        # _request 跟随了重定向到 /admin（urllib 默认跟随），应返回管理台
-        self.assertEqual(status, 200, body[:200])
-        self.assertIn("sg-mem 管理台", body)
+    def test_bootstrap_status_requires_no_token(self) -> None:
+        response = self.client.get("/admin/api/bootstrap/status")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["hasAdmin"])
 
-    def test_requires_setup_token(self) -> None:
-        status, _ = self._request("/api/setup/status")
-        self.assertEqual(status, 403)
-        status, body = self._request("/api/setup/status", token=self.token)
-        self.assertEqual(status, 200, body[:200])
-        parsed = json.loads(body)
-        self.assertFalse(parsed["completed"])
+    def test_normal_user_cannot_access_system_api(self) -> None:
+        registry.create_user(self.config["data_dir"], "plain", "user", "plain-pass-123",
+                             with_space=False)
+        self.client.post("/admin/api/auth/logout")
+        login = self.client.post("/admin/api/auth/login",
+                                 json={"name": "plain", "password": "plain-pass-123"})
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertEqual(self.client.get("/admin/api/users").status_code, 403)
 
-    def test_apply_then_redirect(self) -> None:
-        payload = {"dataDir": os.path.join(self.tmp.name, "data"), "multiUser": False,
-                   "embedding": {"enabled": False}, "capture": {"enabled": True}}
-        status, body = self._request("/api/setup/apply", payload, self.token)
-        self.assertEqual(status, 200, body[:300])
-        parsed = json.loads(body)
-        self.assertTrue(parsed["restartRequired"])
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *_args, **_kwargs):
-                return None
-        opener = urllib.request.build_opener(NoRedirect)
-        try:
-            opener.open(f"http://127.0.0.1:{self.port}/setup", timeout=10)
-        except urllib.error.HTTPError as error:
-            self.assertEqual(error.code, 302)
-            self.assertEqual(error.headers.get("location"), "/admin")
+    def test_old_setup_paths_are_gone(self) -> None:
+        self.assertEqual(self.client.get("/api/setup/status").status_code, 404)
+        self.assertEqual(self.client.post("/api/setup/apply", json={}).status_code, 404)
+        self.assertEqual(self.client.get("/admin/setup").status_code, 404)
 
 
 if __name__ == "__main__":

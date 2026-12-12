@@ -1,12 +1,14 @@
 # sg-mem 服务端（后端）
 
 > 面向运维与集成方：讲清楚后端进程怎么起、配置放哪、接口怎么调、数据落在哪。
-> 客户端（DSH 插件 / CLI / stdio MCP）见 `../dsh-sg-mem-client/docs/client.md`；工具与能力规划见
-> `agent-bot.md`、`web-install.md`。
+> **客户端现场契约**（请求/响应字段、错误码、降级、MCP 工具表）见 [`client-api.md`](client-api.md)；
+> **管理台 API 契约**见 [`admin-api.md`](admin-api.md)。
+> 客户端实现（DSH 插件 / CLI / stdio MCP）见 `../../dsh-sg-mem-client/docs/client.md`；工具与能力规划见
+> `agent-bot.md`、`web-install.md`（首次配置：登录后台后按「完善信息」清单引导，`/setup` 已废弃）。
 
 ## 1. 概览
 
-单个 Python 3 进程，**只用标准库**（无第三方依赖），默认监听 `127.0.0.1:31799`，是记忆库唯一写入者。
+单个 Python 3 进程，**FastAPI + Uvicorn**（数据层仍只用标准库），默认监听 `127.0.0.1:31799`，是记忆库唯一写入者。
 
 ```
 HTTP  ┌──────────────────────────────────────────────┐
@@ -15,10 +17,10 @@ HTTP  ┌───────────────────────�
       │  ├ search_store     关键词 + 向量融合检索     │
       │  ├ agent            服务器 agent（LLM）       │
       │  ├ capture          对话捕获 JSONL + 蒸馏     │
-      │  ├ users            多用户注册表 / 令牌       │
+      │  ├ users            用户注册表 / 双凭证       │
       │  ├ mcp_http         POST /mcp（MCP-HTTP）     │
-      │  ├ webui            /admin 与 /setup 页面     │
-      │  └ setup            安装向导状态/检测/应用    │
+      │  ├ webui            /admin 托管 Vue SPA 产物  │
+      │  └ setup            配置读写/探测/自检        │
       └──────────────────────────────────────────────┘
 ```
 
@@ -26,26 +28,43 @@ HTTP  ┌───────────────────────�
 
 | 文件 | 职责 |
 | --- | --- |
-| `memory_server.py` | HTTP 路由、鉴权上下文、CLI 参数、进程启动 |
+| `memory_server.py` | 进程入口、CLI 参数、进程启动 |
+| `app.py` | FastAPI 工厂、middleware、错误信封、路由注册 |
+| `auth.py` | client / admin 双域鉴权 |
+| `routers/client.py` | `/api/v1/*` client REST |
+| `routers/admin.py` | `/admin/api/*` admin API 与 `/admin` 页面 |
 | `memory_store.py` | Markdown 条目读写、`MEMORY.md` 生成、决策记录 |
 | `search_store.py` | 检索打分（CJK 二元组 + 拉丁词），向量可选融合 |
-| `embeddings.py` | OpenAI 兼容 embedding（默认关） |
-| `agent.py` | `memory_query`（检索 + LLM 回答）、`decision_ask`（LLM 决策落库）、`decision_answer`（记录答案） |
+| `embeddings.py` | 嵌入层分派：本地 ONNX 或 OpenAI 兼容远程（默认关） |
+| `local_embed.py` | 本地嵌入：白名单 model catalog + 下载校验 + onnxruntime 推理 |
+| `agent.py` | `memory_query`、`record_answer`、admin 域 `decide` |
 | `capture.py` / `redact.py` / `distill.py` / `llm.py` | 对话捕获、脱敏、蒸馏、LLM 调用 |
-| `users.py` | 多用户注册表（令牌只存 SHA-256）、按用户隔离目录 |
-| `mcp_http.py` | MCP-HTTP（JSON-RPC 2.0 最小子集），9 个工具 |
-| `webui.py` | `/admin` 管理台与 `/setup` 安装向导（单文件 HTML，无构建） |
-| `setup.py` | 安装向导：状态、检测（storage/embedding/llm）、应用、自检 |
-| `tests/` | `python3 -m unittest discover -s tests`（54 项） |
+| `users.py` | 用户注册表（密码/令牌只存 SHA-256）、按用户隔离目录 |
+| `config.py` | 启动配置解析 |
+| `mcp_sdk.py` / `mcp_http.py` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP），8 个 client 工具 |
+| `webui.py` | `/admin` 托管构建好的 SPA（`server/static/admin/` 或 `SG_MEM_WEB_DIR`），无产物时返回构建提示页 |
+| `setup.py` | 配置读写：状态、探测、应用、自检 |
+| `tests/` | `python3 -m unittest discover -s tests`（67 项） |
+
+管理台前端在仓库根 `web/`（Vue 3 + Vite + Element Plus）：
+
+| 文件 | 职责 |
+| --- | --- |
+| `web/src/api/` | 唯一的 HTTP 层：axios 实例、401 拦截、接口函数与类型 |
+| `web/src/stores/session.ts` | 登录态（Cookie 会话探测） |
+| `web/src/router/` | Vue Router（base `/admin`）+ 登录/初始化守卫 |
+| `web/src/views/` | 概览 / 检索 / Agent Bot / 决策 / 用户 / 设置 / 登录 / 初始化 |
+| `web/src/layouts/AdminLayout.vue` | 侧栏 + 顶栏 + 子路由出口 |
+| `web/` 构建产物 | 直接输出到 `server/static/admin/`（不入库，镜像/CI 构建） |
 
 ## 2. 启动
 
 ```bash
 # 本机
-python3 server/memory_server.py --data-dir ~/.dsh/decision_library --port 31799
+python3 server/memory_server.py --data-dir ~/sg-mem --port 31799
 
 # 绑定局域网（示例：192.168.4.107）
-python3 server/memory_server.py --host 192.168.4.107 --data-dir /data/ai/dsh/decision_library --port 31799
+python3 server/memory_server.py --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
 
 # 指定配置文件
 python3 server/memory_server.py --config /path/to/service.json
@@ -55,14 +74,19 @@ python3 server/memory_server.py --config /path/to/service.json
 
 | 参数 | 说明 |
 | --- | --- |
-| `--data-dir` | 记忆库根目录（默认 `~/.dsh/memory-library`，也读 `DSH_MEMORY_DATA`） |
+| `--data-dir` | 记忆库根目录（默认 `~/sg-mem`，也读 `DSH_MEMORY_DATA`） |
 | `--host` | 监听地址（默认 `127.0.0.1`） |
 | `--port` | 端口（默认 `31799`） |
-| `--token` | 单用户模式的访问令牌（也读 `DSH_MEMORY_TOKEN`） |
-| `--multi-user` / `--admin-token` | 开多用户；指定静态管理令牌 |
 | `--config` | JSON 配置文件路径 |
+| `--reset-admin-password NAME` | 重置（或创建）管理员密码后退出，不启动服务；不填密码时交互输入，也可用 `--password` 或 `SG_MEM_ADMIN_PASSWORD`。只改登录密码，**不影响已有 API key** |
 
-未指定 `--config` 时读 `<data-dir>/.state/service.json`。
+忘记后台密码（兜底，无需登录）：
+
+```bash
+cd /data/ai/sg-mem/sg-mem-server
+python3 server/memory_server.py --data-dir /home/dongasai/sg-mem --reset-admin-password admin
+# 按提示输入两次新密码；随后用该密码登录 /admin
+```
 
 **systemd（推荐）**：仓库自带 `deploy/sg-mem.service`。
 
@@ -76,168 +100,240 @@ journalctl --user -u sg-mem -f
 
 ## 3. 配置文件
 
-**只有服务端配置**放在 `<data-dir>/.state/service.json`（字段名与代码一致）：
+服务端配置默认放在 `~/.sg-mem/service.json`（可用 `SG_MEM_CONFIG_DIR` 或 `--config` 指定），字段名与代码一致：
 
 ```json
 {
-  "multiUser": true,
-  "adminToken": "adm_…",
   "capture": { "enabled": true, "autoDistill": false, "maxMessageChars": 4000 },
-  "embedding": { "enabled": false, "provider": "local", "baseURL": "http://127.0.0.1:11434/v1", "model": "bge-m3", "apiKey": "", "apiKeyEnv": "" },
+  "embedding": { "enabled": false, "provider": "local", "model": "bge-small-zh-v1.5", "modelDir": "/home/dongasai/sg-mem/.models", "baseURL": "", "apiKey": "", "apiKeyEnv": "" },
   "llm": { "enabled": false, "baseURL": "", "model": "", "apiKey": "", "apiKeyEnv": "", "maxTokens": 2048 },
   "agent": { "enabled": false, "baseURL": "", "model": "", "apiKey": "", "apiKeyEnv": "", "maxEvidence": 6, "timeout": 60 },
+  "trash": { "enabled": true, "path": "trash", "retentionDays": 30, "autoPurge": true },
+  "spaces": { "maxPerUser": 0, "defaultMemoryAccess": "self" },
+  "auth": { "sessionTtlHours": 8, "minPasswordLength": 6 },
   "setup": { "version": 1, "completedAt": "2026-12-10T22:00:00+08:00" }
 }
 ```
 
 | 段 | 作用 | 默认 |
 | --- | --- | --- |
-| `multiUser` | 多用户模式：每用户独立令牌与库 | `false` |
-| `adminToken` | 静态管理令牌，只用于 `/api/users` | 空 |
 | `capture` | 对话捕获（JSONL）与自动蒸馏 | `enabled: true` |
-| `embedding` | 向量检索（OpenAI 兼容 `/embeddings`） | 关闭 |
+| `embedding` | 语义检索：`provider=local`（内置 ONNX 模型，离线）或 `remote`（OpenAI 兼容 `/embeddings`） | 关闭 |
 | `llm` | 蒸馏用的 chat completions | 关闭 |
-| `agent` | 服务器 agent（`memory_query` / `decision_ask`）；字段缺省回退 `llm` | 关闭 |
-| `setup` | 安装向导完成标记；有 `completedAt` 后 `/setup` 跳 `/admin` | 无 |
+| `agent` | 服务器 agent（admin 决策 / client `memory_query`）；字段缺省回退 `llm` | 关闭 |
+| `trash` | 回收站：开关、相对 `data_root` 的路径、保留天数、到期自动清理 | 开启 / `trash` / 30 天 |
+| `spaces` | 空间策略：每用户空间上限（0=不限）、新成员默认记忆范围 | 0 / `self` |
+| `auth` | 后台 session TTL、最小密码长度 | 8h / 6 |
+| `setup` | 首次配置完成标记（`setup.completedAt`） | 无 |
 
-> **记忆库路径不是后端配置项**：它由 `--data-dir` 决定（多用户模式下每用户是 `<data>/users/<id>/`），
-> 客户端不需要、也无法指定库路径 —— 客户端只给服务地址 + 身份。
+> 凭证不通过启动配置下发；用户/空间/成员/key/审计都在 `<data>/runtime.db`。
+>
+> **记忆内容路径不是后端配置项**：数据根由 `--data-dir` 决定；每个空间是
+> `<data>/spaces/<space_id>/`（或经系统管理员迁移到 `<data>/volumes/...`），空间内再分
+> `user/<uid>/`（self）与 `public/`（space）。客户端只给服务地址 + key，空间由 key 授权与
+> 请求头/URL 决定。
 
-## 4. 鉴权：`user_id` + `user_token`
+## 4. 鉴权：用户 session + 空间 API key + 分层记忆
 
-多用户模式（`multiUser: true`）下所有 `/api/*` 与 `/mcp` 都要求两个身份参数：
+两域严格隔离：
 
-| 位置 | 名称 | 说明 |
+| 域 | 凭证 | 作用范围 |
 | --- | --- | --- |
-| 请求头 | `Authorization: Bearer <user_token>` | 用户令牌（`sgm_<id>_<hex>`），注册表只存 SHA-256 |
-| 请求头 | `X-SG-MEM-User-Id: <user_id>` | 可选但**给了就必须与令牌匹配**，不匹配返回 403 |
+| client / MCP | `Authorization: Bearer sgm_<key_id>_<secret>` | 只能操作 key 授权的空间 |
+| 后台 | 账号密码 → `sg_mem_admin` session | 空间管理、配置、回收站 |
+
+- **任意 active 用户**都能登录后台；系统接口再要求 `users.role=admin`。
+- key 创建时必须授权 ≥1 个空间（read/write），创建后 grants/expiry 不可改；轮换只换 secret。
+- 空间解析：请求头 `X-SG-MEM-Space` → URL `?space=` → 单关联 key 自动推导；多关联缺空间 400。
+- key 继承 owner 在该空间的角色与 `memoryAccess`；owner/admin 强制 `all`。
+- 记忆两层：`self`（`user/<uid>/`）与 `space`（`public/`）。`self` 读自己 + public；
+  `all` 额外读他人 self（只读）；写只写自己的 self + public；owner/admin 可代删他人 self（写审计）。
+- 登录密码存 `password_hash`；key 只存 SHA-256；任何接口都不返回明文/hash。
 
 ```bash
 curl -H "Authorization: Bearer sgm_xxx" \
-     -H "X-SG-MEM-User-Id: dongasai-2c4611" \
-     http://127.0.0.1:31799/health
+     -H "X-SG-MEM-Space: sp_xxx" \
+     -H "content-type: application/json" \
+     -d '{}' \
+     http://127.0.0.1:31799/api/v1/memory/list
 ```
-
-- 缺令牌 → 401；`user_id` 与令牌不符 → 403（防止串号）。
-- 单用户模式（`multiUser: false`）只认 `--token`；`--token` 为空则免鉴权（仅建议本机）。
-- 静态 `adminToken` 只用于 `/api/users`；admin 角色的**用户令牌**也可管理用户。
-- 安装向导另用一次性 `setupToken`（服务启动时生成，页面同源下发），见 §7。
 
 ## 5. REST API
 
 | 方法 | 路径 | 入参 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/health` | — | `{ok,version,multiUser,agent,dataDir,counts,capture,embedding,user?}` |
-| POST | `/api/memory/write` | `type,title,content,tags?,links?,confidence?,id?,overwrite?` | `{ok,uri,path,created,overwritten}` |
-| POST | `/api/memory/read` | `uri` | `{ok,uri,type,title,…,content}` |
-| POST | `/api/memory/edit` | `uri,old,new,replaceAll?` | `{ok,uri,replacements}` |
-| POST | `/api/memory/search` | `query,type?,tags?,limit?` | `{ok,results[],mode,total,note?}` |
-| POST | `/api/memory/list` | `type?,limit?,offset?` | `{ok,total,offset,entries[],counts,overview}` |
-| POST | `/api/memory/forget` | `uri,confirm:true` | `{ok,uri}` |
-| POST | `/api/memory/overview` | — | `{ok,content}` |
-| POST | `/api/memory/query` | `question,limit?,type?` | `{ok,mode,answer,evidence[],note?,model?}` |
-| POST | `/api/decision/ask` | `question,options[],context?,limit?` | `{ok,id,uri,selected,answer,rationale,confidence,evidence[]}` |
-| POST | `/api/decision/answer` | `question,options?,selected?,answer?,rationale?,id?` | `{ok,id,uri,path}` |
-| POST | `/api/decisions` | 决策记录（插件直写） | `{ok,id,uri,path}` |
-| POST | `/api/capture` | `sessionId,turn,cwd,messages[]` | `{ok,stored,path,redacted[]}` |
-| POST | `/api/distill` | `text,source?,max?` | `{ok,entries[],note?}` |
-| GET/POST | `/api/users` | GET 列表；POST `{action:create\|delete\|rotate,…}` | `{ok,users[]}` / `{ok,user,token}` |
+| GET | `/health` | — | `{ok,version}`（公开轻量） |
+| POST | `/api/v1/memory/write` | `type,title,content,tags?,links?,confidence?,id?,overwrite?` | `{ok,uri,path,created,overwritten}` |
+| POST | `/api/v1/memory/read` | `uri` | `{ok,uri,type,title,…,content}` |
+| POST | `/api/v1/memory/edit` | `uri,old,new,replaceAll?` | `{ok,uri,replacements}` |
+| POST | `/api/v1/memory/search` | `query,type?,tags?,limit?` | `{ok,spaceId,results[],mode,total,note?}` |
+| POST | `/api/v1/memory/list` | `type?,layer?,author?,limit?,offset?` | `{ok,spaceId,total,offset,entries[],counts}` |
+| POST | `/api/v1/memory/share` | `uri` | 复制到 public，返回副本 uri |
+| GET | `/api/v1/spaces` | — | key 可访问的空间 |
+| GET | `/api/v1/space` | — | 当前空间与角色 |
+| POST | `/api/v1/memory/forget` | `uri,confirm:true` | `{ok,uri}` |
+| POST | `/api/v1/memory/overview` | — | `{ok,content}` |
+| POST | `/api/v1/memory/query` | `question,limit?,type?` | `{ok,mode,answer,evidence[],note?,model?}` |
+| POST | `/api/v1/decision/answer` | `question,options?,selected?,answer?,rationale?,id?` | `{ok,id,uri,path}` |
+| POST | `/api/v1/decisions` | 决策记录（插件直写） | `{ok,id,uri,path}` |
+| POST | `/api/v1/capture` | `sessionId,turn,cwd,messages[]` | `{ok,stored,path,redacted[]}` |
+| POST | `/api/v1/distill` | `text,source?,max?` | `{ok,entries[],note?}` |
+| GET/POST | `/admin/api/users` | GET 列表；POST `{action:create\|delete\|rotate\|change-password,…}` | `{ok,users[]}` / `{ok,user,password,token}` |
 
-`/api/decision/ask` 在服务器 agent 未启用时**返回错误**（决策必须有 LLM）；`/api/memory/query`
-则降级为 `mode: "retrieval"` + `note`。
+服务端 agent 决策只在 admin 域：`POST /admin/api/decision/solve`；未启用 agent 时返回错误。
+`/api/v1/memory/query` 仍降级为 `mode: "retrieval"` + `note`。DSH 客户端的 `dsh_decision_ask`
+只在本地会话里决策，最后调 `/api/v1/decision/answer` 落盘，不调用服务端决策 REST。
 
 ## 6. MCP-HTTP（`POST /mcp`）
 
-JSON-RPC 2.0，最小子集：`initialize` / `notifications/initialized`（202）/ `ping` / `tools/list` / `tools/call`。
-无 SSE、无会话状态。工具名与 DSH 侧一致（**不带 `dsh_` 前缀**）：
+官方 SDK FastMCP 的 Streamable HTTP，需 `Accept: application/json, text/event-stream`；
+client 域，Bearer API key 鉴权；空间由 URL/请求头选择。工具名与 DSH 侧一致（**不带 `dsh_` 前缀**）：
 
 | 工具 | 说明 |
 | --- | --- |
 | `memory_search` `memory_read` `memory_list` `memory_write` `memory_edit` `memory_forget` | 6 个基础记忆操作 |
 | `memory_query` | 服务器 agent 召回（检索证据 + LLM 回答；未启用时降级检索） |
-| `decision_ask` | 服务器端决策：agent 从选项里选一个并落库（需 agent） |
 | `decision_answer` | 记录一条决策答案（不调用 LLM） |
+
+> 服务端决策工具 `decision_ask` 已删除；服务端决策属于 admin 域 `POST /admin/api/decision/solve`。
 
 ```bash
 curl -X POST http://127.0.0.1:31799/mcp \
-  -H "Authorization: Bearer $TOKEN" -H "X-SG-MEM-User-Id: $USER_ID" \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-工具结果在 `result.content[0].text`（JSON 字符串），`result.isError` 表示业务失败。
+工具结果在 `result.content[0].text`（JSON 字符串）；业务失败看 `text` 里的 `ok:false`，
+不要拿 `isError` 当业务失败依据。
 
 MCP 客户端配置示例：
 
 ```json
 {"mcpServers":{"sg-mem":{"type":"http","url":"http://127.0.0.1:31799/mcp",
-  "headers":{"Authorization":"Bearer sgm_xxx","X-SG-MEM-User-Id":"dongasai-2c4611"}}}}
+  "headers":{"Authorization":"Bearer sgm_xxx"}}}}
 ```
 
 > 只支持 stdio 的客户端请用独立项目 `sg-mem-cli`（`sg-mem mcp`），它读同一份客户端配置。
 
 ## 7. 网页
 
+`/admin` 是构建好的 Vue SPA（源码 `web/`），由本进程同源托管：
+`/admin`、`/admin/<深链>` 返回 `index.html`，`/admin/assets/*` 返回带哈希的静态文件；
+未知 `/admin/api/*` 仍返回 404 JSON（不会被 SPA 回退吞掉）。
+
 | 路径 | 作用 |
 | --- | --- |
-| `/admin` | 管理台（令牌登录）：概览、检索、Agent Bot、服务器决策、用户列表 |
-| `/setup` | 安装向导：储存目录 / 嵌入模型（默认本地）/ LLM / 功能开关 + 检测 + 应用 + 自检 |
+| `/admin`、`/admin/{概览,search,bot,decision,users,settings}` | 管理台 SPA：初始化 / 登录、概览（完善信息清单）、检索、Agent Bot、决策、用户、设置 |
+| `/admin/setup`、`/admin/login` | SPA 内的初始化与登录路由（未构建前端时这两个深链为 404） |
+| `/setup` | **已废弃**，302 跳 `/admin`（配置统一在后台设置页完成） |
 
-- `/setup` 只在**未完成安装**时可用（无 `setup.completedAt`）；完成后 302 到 `/admin`。
-- 访问范围：回环地址，或服务绑定局域网时的私网来源（RFC1918）；公网 403。
-- 安装期 API 用 `setupToken`（`X-Setup-Token`）：`/api/setup/status|test|apply|selfcheck`。
-- 应用配置后返回 `restartRequired: true`，需重启服务（`systemctl --user restart sg-mem`）。
+前端产物解析顺序：环境变量 `SG_MEM_WEB_DIR` → `server/static/admin/`。都没有时 `/admin`
+返回 **503 + 构建提示页**，其余接口不受影响。构建方式：
+
+```bash
+cd web && npm ci && npm run build   # 产物输出到 server/static/admin/
+```
+
+开发模式（热更新，`/admin/api` 代理到 31799，仍属同源，Cookie 行为与生产一致）：
+
+```bash
+cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
+```
+
+首次配置流程：打开 `/admin` → 未初始化则填管理员账号+密码（`POST /admin/api/bootstrap/init-admin`）→
+用该账号 + 密码登录 → 概览「完善信息」清单逐项「去设置」→ 设置页保存（`POST /admin/api/config`）→
+页面自动 `POST /admin/api/restart` 并刷新。详见 `web-install.md`。
+
+- 判定依据：`GET /admin/api/bootstrap/status` → `{ok,hasAdmin,setupCompleted}`；
+  刷新页面时用 `GET /admin/api/auth/session` 一次确定登录态与当前用户。
+- 设置读写：`GET /admin/api/config` 读取、`POST /admin/api/config` 保存（仅 admin）；保存后需重启生效。
+- `/api/setup/*` 已删除（404），首次初始化走 `/admin/api/bootstrap/*`。
 
 ## 8. 数据布局
 
-单用户：
+```
+<data_root>/
+  runtime.db                 用户/空间/成员/key/审计（sqlite，WAL）
+  spaces/<space_id>/         托管空间内容根
+    README.md  AGENTS.md  RESOURCE_POLICY.md
+    rules/{README,experience,wiki,distill}.md
+    user/<user_id>/          self 层
+      MEMORY.md
+      memories/{preferences,entities,events,experiences}/
+      resources/{notes,inbox,...}/
+      decisions/  captures/YYYY-MM-DD.jsonl  skills/
+    public/                  space 层
+      MEMORY.md  memories/  resources/{notes,inbox,wiki,...}/
+      decisions/  skills/
+  volumes/                   可选：自定义空间根（系统管理员迁移）
+  trash/spaces/<id>-<ts>/    回收站（路径/保留期可配）
+  state/vectors/<space_id>.json   向量缓存（不在空间内容里）
+  state/rule_history/<space_id>/  空间规则旧版本
+  .state/                    全局兼容/临时
+```
 
-```
-<data-dir>/
-  MEMORY.md  AGENTS.md
-  memories/{preferences,entities,events,experiences}/
-  resources/  decisions/
-  captures/YYYY-MM-DD.jsonl
-  .state/{service.json,vectors.json,legacy-INDEX.md}
-```
+- 旧布局 `users.json` + `users/<id>/` 必须先迁移：`python3 server/tools/migrate_legacy.py
+  --data-dir <data_root> --dry-run` → 停服务 → `--apply`。
+- 启动守卫：`users.json` 未迁移时拒绝启动；迁移残留会改名 `users.json.migrated`。
+- 条目是 Markdown + front-matter，含 `layer/author/authorName`；`MEMORY.md` 是生成物，不要手改。
+- 决策记录在 `<layer>/decisions/<id>.md`，通过 API 不可删除（审计证据）。
+- key 明文只在创建/轮换时返回一次；数据库只有 SHA-256。
 
-多用户：
-
-```
-<data-dir>/
-  users.json                 注册表（id/name/role/tokenHash/createdAt/disabled）
-  users/<id>/                该用户的完整库（结构同上）
-  .state/service.json        服务配置
-```
+服务配置**不在**数据目录里：默认 `~/.sg-mem/service.json`（`--config` / `SG_MEM_CONFIG_DIR` 可改），
+只有配置目录不可写时才回退到 `<data-dir>/.state/service.json`。
 
 - 条目是 Markdown + front-matter（`id/type/title/tags/created/updated/source/confidence/links`）。
 - `MEMORY.md` 是生成物，不要手改；决策记录在 `decisions/<id>.md`，不可删除。
-- 首次多用户启动会建 `admin` 账号，**明文令牌只在 stderr 打印一次**。
+- 管理员通过 `/admin` 初始化；登录密码和 API token 都只展示一次，之后不可找回。
 
 ## 9. 能力开关速查
 
 | 想要 | 配置 |
 | --- | --- |
 | 纯关键词检索（零依赖） | `embedding.enabled: false`（默认） |
-| 语义检索 | `embedding.enabled: true` + `baseURL`/`model`（OpenAI 兼容 `/embeddings`） |
+| 本地语义检索 | `embedding.enabled: true` + `provider: local` + `model: <目录 id>`；模型下到 `modelDir`（默认 `<data>/.models`） |
+| 远程语义检索 | `embedding.enabled: true` + `provider: remote` + `baseURL`/`model`/`apiKey`（OpenAI 兼容 `/embeddings`） |
+
+### 3.1 本地嵌入模型目录
+
+`local_embed.py` 内置白名单：`repo` + `revision` + 每文件 `sha256` 全部锁死，只允许下列模型（下载后离线可用，不随安装包分发）：
+
+| id | 维度 | 上下文 | 量化 ONNX | 说明 |
+| --- | --- | --- | --- | --- |
+| `bge-small-zh-v1.5` | 512 | 512 | 24 MB | 中文小模型，CPU 最快，先试水 |
+| `embeddinggemma-300m` | 768 | 2048 | 316 MB | Google 多语言，均衡 |
+| `bge-m3` | 1024 | 8192 | 560 MB | 中文长文质量最强，CPU 慢 |
+| `jina-embeddings-v2-base-zh` | 768 | 8192 | 156 MB | 中文 8K 里最省，BGE-M3 的轻量替代 |
+| `bge-large-zh-v1.5` | 1024 | 512 | 312 MB | 中文短文本质量优先 |
+
+- 下载源默认 `https://hf-mirror.com`（`SG_MEM_MODEL_MIRROR` 或请求里 `mirror` 可改）；
+- 管理台「系统设置 → 语义检索」里下载/删除/选用，命令行无需干预；
+- 推理依赖可选包：`onnxruntime`、`tokenizers`、`numpy`（缺失时接口返回可读原因）；
+- 向量缓存落在 `<data_root>/state/vectors/<space_id>.json`，缓存键带来源前缀（`local:` / `remote:`）；换模型自动失效重建，没有独立索引需要维护。
 | 对话自动捕获 | `capture.enabled: true`（默认） |
 | 捕获自动蒸馏成记忆 | `capture.autoDistill: true` + `llm` |
-| 服务器 agent（`memory_query`/`decision_ask`） | `agent.enabled: true` + `baseURL`/`model` |
-| 多用户 | `multiUser: true` |
+| 服务器 agent（admin 决策 / `memory_query`） | `agent.enabled: true` + `baseURL`/`model` |
+
+所有 client 请求必须带 API key，并按 §1.2 选择空间。
 
 ## 10. 测试与排障
 
 ```bash
-cd server && python3 -m unittest discover -s tests -v    # 54 项
+python3 -m unittest discover -s server/tests -v    # 128 项
+cd web && npm run lint && npm run test && npm run build  # 前端：lint + 23 项单测 + 构建
 ```
 
 | 现象 | 排查 |
 | --- | --- |
-| `401 unauthorized` | 多用户模式下缺 `Authorization`；单用户模式下与 `--token` 不一致 |
-| `403 user_id 与令牌不匹配` | `X-SG-MEM-User-Id` 不是该令牌所属用户（去掉这个头也行） |
-| `memory_query` 返回 `mode: retrieval` | `agent` 未启用或缺 `baseURL`/`model`；看 `note` 与 `/health.agent.reason` |
-| `decision_ask` 报「服务器 agent 未启用」 | 同上；服务器端决策必须有 LLM |
-| 检索只有关键词 | `embedding.enabled=false` 或嵌入服务不可达（`note` 里有原因） |
-| `/setup` 打不开 | 安装已完成（302 到 `/admin`），或来源不是回环/私网 |
+| `401 unauthorized` | 缺 `Authorization` 或 API key 无效/过期/撤销 |
+| `400 space_required` | 多空间 key 未带 `X-SG-MEM-Space` / `?space=` |
+| `memory_query` 返回 `mode: retrieval` | `agent` 未启用或缺 `baseURL`/`model`；看 `note` |
+| `decision_solve` 报「服务器 agent 未启用」 | 同上；服务端决策必须有 LLM |
+| 检索只有关键词 | `embedding.enabled=false`、本地模型未下载或嵌入服务不可达（`note` 里有原因） |
+| `/setup` 打不开 | 已废弃，恒 302 到 `/admin`；配置请到后台「设置」页 |
+| `/admin` 显示「前端尚未构建」 | 该部署没有 SPA 产物：`cd web && npm ci && npm run build`，或用 `SG_MEM_WEB_DIR` 指向已有产物 |
+| `/admin` 深链 404 | 同上（有产物时深链回退 `index.html`；`/admin/api/*` 未知路径恒为 404 JSON） |
 | 端口被占 | `ss -ltnp \| grep 31799`，改 `--port` 或停掉旧进程 |
 | 重启后服务没了 | 用 systemd 单元（§2），别用 `nohup` 裸跑 |

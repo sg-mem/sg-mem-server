@@ -1,4 +1,4 @@
-"""服务器端 agent：memory_query 降级/LLM 回答、服务器决策落库。"""
+"""服务器端 agent：memory_query 降级/LLM 回答、服务器决策落库（空间层）。"""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ import sys
 import tempfile
 import threading
 import unittest
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import agent  # noqa: E402
-import memory_server  # noqa: E402
+import memory_store  # noqa: E402
+
+LIBRARIES = None
 
 
 class StubLLM(BaseHTTPRequestHandler):
@@ -30,12 +31,13 @@ class StubLLM(BaseHTTPRequestHandler):
         prompt = "\n".join(str(item.get("content")) for item in body.get("messages") or [])
         content = self.reply
         if "JSON 对象" in prompt or '"options"' in prompt:
-            content = json.dumps({"selected": "方案 B", "answer": "选 B", "rationale": "证据支持 B", "confidence": 0.8}, ensure_ascii=False)
-        status = self.status
+            content = json.dumps({"selected": "方案 B", "answer": "选 B",
+                                  "rationale": "证据支持 B", "confidence": 0.8},
+                                 ensure_ascii=False)
         payload = {"choices": [{"message": {"content": content}}]}
-        self.send_response(status)
-        self.send_header("content-type", "application/json")
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(self.status)
+        self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -50,28 +52,40 @@ def start_llm() -> tuple[ThreadingHTTPServer, str]:
 class AgentTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir = os.path.join(self.tmp.name, "lib")
-        memory_server.memory_store.ensure_layout(self.dir)
+        self.space = os.path.join(self.tmp.name, "space")
+        memory_store.ensure_space_layout(self.space)
+        memory_store.ensure_member_layout(self.space, "u1")
+        self.libs = [{"prefix": "user/u1", "base": memory_store.member_dir(self.space, "u1"),
+                      "layer": "self", "author": "u1", "authorName": "用户一"},
+                     {"prefix": "public", "base": memory_store.public_dir(self.space),
+                      "layer": "space", "author": None}]
         self.llm_server, self.base = start_llm()
         StubLLM.reply = "基于记忆的证据回答"
         StubLLM.status = 200
-        self.config = {"data_dir": self.dir, "embedding": {}, "llm": {},
-                       "agent": {"enabled": True, "baseURL": self.base, "model": "stub", "apiKey": ""}}
+        self.config = {"data_dir": self.space, "embedding": {}, "llm": {},
+                       "agent": {"enabled": True, "baseURL": self.base, "model": "stub",
+                                 "apiKey": ""}}
 
     def tearDown(self) -> None:
         self.llm_server.shutdown()
         self.tmp.cleanup()
 
+    def _write(self, title: str, content: str) -> dict:
+        return memory_store.write_entry(self.space, {"type": "preference", "title": title,
+                                                     "content": content},
+                                        layer="self", author="u1", author_name="用户一")
+
     def test_memory_query_agent(self) -> None:
-        memory_server.memory_store.write_entry(self.dir, {"type": "preference", "title": "部署偏好", "content": "端口用 31799"})
-        result = agent.memory_query(self.dir, {"question": "部署端口"}, self.config)
+        self._write("部署偏好", "端口用 31799")
+        result = agent.memory_query(self.space, {"question": "部署端口"}, self.config, self.libs)
         self.assertEqual(result["mode"], "agent")
         self.assertIn("证据", result["answer"])
-        self.assertTrue(result["evidence"][0]["uri"].endswith(".md"))
+        self.assertTrue(result["evidence"][0]["uri"].startswith("user/u1/"))
 
     def test_memory_query_disabled_degrades(self) -> None:
-        memory_server.memory_store.write_entry(self.dir, {"type": "preference", "title": "部署偏好", "content": "端口用 31799"})
-        result = agent.memory_query(self.dir, {"question": "端口"}, {**self.config, "agent": {}})
+        self._write("部署偏好", "端口用 31799")
+        result = agent.memory_query(self.space, {"question": "端口"},
+                                    {**self.config, "agent": {}}, self.libs)
         self.assertEqual(result["mode"], "retrieval")
         self.assertIsNone(result["answer"])
         self.assertIn("未启用", result["note"])
@@ -79,21 +93,25 @@ class AgentTests(unittest.TestCase):
 
     def test_memory_query_llm_failure_degrades(self) -> None:
         StubLLM.status = 500
-        result = agent.memory_query(self.dir, {"question": "端口"}, self.config)
+        result = agent.memory_query(self.space, {"question": "端口"}, self.config, self.libs)
         self.assertEqual(result["mode"], "retrieval")
         self.assertIn("降级", result["note"])
 
     def test_server_decision_records(self) -> None:
-        memory_server.memory_store.write_entry(self.dir, {"type": "preference", "title": "部署偏好", "content": "优先方案 B"})
-        result = agent.decide(self.dir, {"question": "选哪个方案", "options": ["方案 A", "方案 B"]}, self.config)
+        self._write("部署偏好", "优先方案 B")
+        result = agent.decide(self.space, {"question": "选哪个方案",
+                                           "options": ["方案 A", "方案 B"]},
+                              self.config, self.libs, author="u1", author_name="用户一")
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["selected"], "方案 B")
-        decisions = memory_server.memory_store.list_entries(self.dir, {"type": "decision"})
+        self.assertTrue(result["uri"].startswith("user/u1/decisions/"))
+        decisions = memory_store.list_entries(self.space, {"type": "decision"}, self.libs)
         self.assertEqual(decisions["total"], 1)
         self.assertEqual(decisions["entries"][0]["uri"], result["uri"])
 
     def test_server_decision_requires_agent(self) -> None:
-        result = agent.decide(self.dir, {"question": "q", "options": ["a", "b"]}, {**self.config, "agent": {}})
+        result = agent.decide(self.space, {"question": "q", "options": ["a", "b"]},
+                              {**self.config, "agent": {}}, self.libs, author="u1")
         self.assertFalse(result["ok"])
         self.assertIn("未启用", result["message"])
 

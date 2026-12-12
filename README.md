@@ -1,51 +1,89 @@
 # sg-mem（简单记忆）· 记忆服务
 
-**sg-mem** 是一个独立运行的本地记忆服务：Markdown 记忆库 + 关键词/向量检索 +
+**sg-mem** 是一个独立运行的本地记忆服务：**记忆空间** + Markdown 记忆库 + 关键词/向量检索 +
 对话自动捕获 + 可选 LLM 蒸馏，对 DSH 插件与任何 MCP 客户端提供统一接口。
+
+- **空间**是记忆边界：每个空间有独立目录、成员与规则；空间内分 `user/<uid>/`（个人层）与
+  `public/`（共享层）。
+- 用户是全局账号，可属于多个空间；API key 创建时授权一个或多个空间，创建后不可改授权。
+- 后台 `/admin` 支持用户自助建空间、拉人、发 key；系统管理员管配置、用户、回收站。
 
 它是 C/S 里的 **S**：DSH 侧客户端在 [`dsh-sg-mem-client`](../dsh-sg-mem-client) 仓库，
 其他 agent 直接接本服务的 MCP-HTTP。
 
 ```
-DSH 插件 ──REST──► sg-mem 服务 ──► 记忆库目录（Markdown）
+DSH 插件 ──REST──► sg-mem 服务 ──► 空间目录（Markdown）
 其他 agent ──MCP-HTTP──┘
 ```
+
+> 从 0.5 升级：旧 `users.json` + `users/<id>/` 必须先停服务迁移
+> （`python3 server/tools/migrate_legacy.py --data-dir ~/sg-mem --dry-run` → `--apply`）；
+> 未迁移时服务会拒绝启动。
 
 ## 快速开始
 
 ```bash
-python3 server/memory_server.py --data-dir /data/ai/dsh/decision_library --port 31799
+python3 server/memory_server.py --data-dir /home/dongasai/sg-mem --port 31799
 curl http://127.0.0.1:31799/health
 ```
 
-零依赖：只用 Python 3 标准库（无需 pip install）。
+依赖：`pip install -r requirements.txt`（FastAPI + Uvicorn + pydantic-settings + httpx + MCP 官方 SDK）；数据层仍只用标准库。
+
+管理台（`/admin`）是构建好的 Vue SPA，源码在 `web/`。用镜像部署时产物已随镜像提供；
+直接跑源码需构建一次：
+
+```bash
+cd web && npm ci && npm run build   # 产物输出到 server/static/admin/
+```
+
+没构建时 `/admin` 返回 503 + 构建提示，`/health`、client API 与 MCP 不受影响。
 
 ## 目录
 
 ```
 server/
-  memory_server.py   HTTP 路由 / 鉴权 / CLI（/health、/api/memory/*、/api/decisions、/api/capture、/api/distill、/mcp、/admin）
-  memory_store.py    Markdown 存储 + MEMORY.md + 决策记录
+  memory_server.py   启动入口（CLI / 重启 / 重置管理员密码）
+  app.py             FastAPI 装配 / 鉴权中间件 / 路由挂载
+  db.py              runtime.db schema 与事务
+  registry.py        用户/空间/成员/key/grant/审计
+  auth.py            session + API key + 空间解析
+  storage.py         空间路径校验、回收站、迁移
+  access.py          空间角色 + 记忆层授权
+  memory_store.py    Markdown 存储（self/public 两层）+ MEMORY.md + 决策
   search_store.py    关键词 + 可选向量融合检索
+  routers/           client / admin / spaces / keys / me
+  tools/             migrate_legacy.py
   embeddings.py      OpenAI 兼容 embedding
   redact.py          捕获脱敏
   tests/             python3 -m unittest
+web/                 管理台前端（Vue 3 + Vite + Element Plus）
+  src/api/           axios 封装 / 401 拦截 / 接口与类型
+  src/router/        Vue Router（base /admin）+ 登录守卫
+  src/views/         概览 / 检索 / Agent Bot / 决策 / 用户 / 设置 / 登录 / 初始化
+  tests/             vitest（api 客户端、会话 store、路由 base）
 docs/
   design.md          架构 / 数据模型 / REST 与 MCP 契约
+  client-api.md      客户端 API 参考（请求/响应/错误码/降级/MCP 工具）
+  admin-api.md       管理台 API 参考（登录/用户/配置/重启/服务端决策/记忆检索）
+  frontend.md        管理台前端方案与实施记录（Vue 3 + Element Plus）
   capture.md         对话自动捕获
 ```
 
-## 记忆库布局
+## 数据布局
 
 ```
-<data_dir>/
-  MEMORY.md              总览（服务重建）
-  AGENTS.md              记忆员规范
-  memories/{preferences,entities,events,experiences}/
-  resources/
-  decisions/             决策记录（插件写）
-  captures/              对话捕获 JSONL（自动捕获，服务写）
-  .state/                vectors.json / service.json / legacy-INDEX.md
+<data_root>/
+  runtime.db                       用户/空间/成员/key/审计
+  spaces/<space_id>/
+    README.md AGENTS.md RESOURCE_POLICY.md rules/
+    user/<uid>/                    self 层
+      MEMORY.md memories/ resources/ decisions/ captures/ skills/
+    public/                        space 层
+      MEMORY.md memories/ resources/ decisions/ skills/
+  volumes/                         可选：自定义空间根
+  trash/spaces/<id>-<ts>/          回收站（路径/保留期可配）
+  state/vectors/<space_id>.json    向量缓存
+  state/rule_history/<space_id>/   空间规则历史
 ```
 
 ## 启动方式
@@ -54,9 +92,9 @@ docs/
 
 ```bash
 # 只给本机
-python3 server/memory_server.py --data-dir ~/.dsh/decision_library --port 31799
+python3 server/memory_server.py --data-dir ~/sg-mem --port 31799
 # 绑定局域网地址（示例）
-python3 server/memory_server.py --host 192.168.4.107 --data-dir /data/ai/dsh/decision_library --port 31799
+python3 server/memory_server.py --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
 ```
 
 推荐交给 systemd（退出/重启机器后自动拉起）：
@@ -67,47 +105,60 @@ systemctl --user daemon-reload
 systemctl --user enable --now sg-mem
 ```
 
-## 网页管理台与安装向导
+## 网页管理台与首次配置
 
-- 运行期管理台：`http://127.0.0.1:31799/admin`（令牌登录，含检索、Agent Bot、服务器决策、用户列表）。
-- MCP-HTTP：`POST /mcp`（8 个工具，见 `docs/design.md` §7）。
+- 管理台：`http://127.0.0.1:31799/admin`（管理员账号 + 登录密码，含概览、检索、Agent Bot、服务器决策、用户、设置）。
+- MCP-HTTP：`POST /mcp`（8 个工具，见 [`docs/client-api.md`](docs/client-api.md) §8）。
 - 服务端 agent bot 的工具规划：见 [`docs/agent-bot.md`](docs/agent-bot.md)（**规划稿**）。
-- 安装向导：`http://127.0.0.1:31799/setup`（储存目录 / 嵌入模型 / LLM / 开关；仅回环、一次性 setupToken），
+- 首次配置：**没有独立安装向导**（`/setup` 已废弃，现 302 跳 `/admin`）。
+  打开 `/admin` 先初始化管理员 → 登录 → 概览页「完善信息」清单逐项点「去设置」→ 保存即自重启生效。
   说明见 [`docs/web-install.md`](docs/web-install.md)。
 
-## 多用户（v0.3）
+## 空间与凭证
 
-`multiUser: true` 时每个用户有独立令牌与独立记忆库：
+- 所有 client API（`/api/v1/*` 与 `/mcp`）都必须带 **API key**；key 属于某个用户，创建时授权
+  一个或多个空间（read/write），创建后不可改授权。
+- 后台用账号密码登录 session（任意 active 用户都能登录；用户/回收站/系统设置等需要系统管理员）。
+- 空间选择：`X-SG-MEM-Space` / `?space=`；单关联 key 可省略，多关联必须显式。
+- 记忆分 `self`（自己的 `user/<uid>/`）与 `space`（`public/`）两层；`memory_access=all`
+  额外可读他人 self（只读），写永远只写自己的 self + public。
+- 密码只存 hash，key 只存 SHA-256；接口不返回明文/hash。
 
 ```
-<data>/users.json                 用户注册表（只存 token 的 SHA-256）
-<data>/users/<id>/                该用户的 MEMORY.md / memories / decisions / captures
+<data_root>/
+  runtime.db                       用户/空间/成员/key/审计
+  spaces/<space_id>/user/<uid>/    self 层
+  spaces/<space_id>/public/        space 层
+  spaces/<space_id>/rules/         空间规则
+  trash/                           回收站
+  state/vectors/<space_id>.json    向量缓存
 ```
 
-```json
-{"multiUser": true, "adminToken": "adm_…", "capture": {"enabled": true}}
-```
+## API（client / admin 分域，凭证互不通用）
 
-- 启动时若注册表为空，自动建 `admin` 账号，**明文令牌只在 stderr 打印一次**。
-- 管理 API（仅 admin）：`GET /api/users`；`POST /api/users {"action":"create","name":"…","role":"user|admin"}`；
-  `{"action":"rotate","id":"…"}`；`{"action":"delete","id":"…"}`（不能删最后一个 admin，目录保留归档）。
-- 记忆 API：`Authorization: Bearer <用户令牌>`，只读写该用户目录；无令牌 401。
-- `/health` 不带令牌只报 `auth: required`；带用户令牌报该用户统计（含 `user`）。
-- 单用户模式（默认 `multiUser:false`）与 v0.2 完全一致。
-
-## API
+**client API**（`Authorization: Bearer <client-token>`）：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/health` | 健康、条目统计、向量/捕获状态 |
-| POST | `/api/memory/{write,read,edit,search,list,forget}` | 记忆 CRUD 与检索 |
-| POST | `/api/decisions` | 决策记录落盘 |
-| POST | `/api/capture` | 对话自动捕获（插件 turn/end 上报） |
-| POST | `/api/distill` | 用 LLM 把原文蒸馏成记忆 |
-| POST | `/mcp` | MCP-HTTP（JSON-RPC） |
-| GET | `/admin` | 管理 GUI |
+| GET | `/health` | 轻量健康检查（公开） |
+| POST | `/api/v1/memory/{write,read,edit,search,list,forget,overview,query}` | 记忆 CRUD、检索与 agent 召回 |
+| POST | `/api/v1/decisions`、`/api/v1/decision/answer` | 决策记录与答案落盘（客户端本地决策） |
+| POST | `/api/v1/capture` | 对话自动捕获（插件 turn/end 上报） |
+| POST | `/api/v1/distill` | 用 LLM 把原文蒸馏成记忆 |
+| POST | `/mcp` | MCP-HTTP（官方 SDK，Streamable HTTP） |
 
-契约细节见 [`docs/design.md`](docs/design.md) §5、§7。
+**admin API**（仅后台管理员账号密码登录换发的 session）：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/admin` | 管理 GUI |
+| GET/POST | `/admin/api/bootstrap/{status,init-admin}` | 首次初始化管理员 |
+| POST | `/admin/api/auth/{login,logout}` | 登录换发 session / 登出 |
+| GET/POST | `/admin/api/users` | 用户管理（admin） |
+| GET/POST | `/admin/api/config`、POST `/admin/api/restart` | 配置与重启（admin） |
+| GET | `/admin/api/{health,stats}` | 完整健康与状态（admin） |
+
+旧路径（`/api/*`、`/api/admin/*`、`/api/setup/*`）已删除。client 契约见 [`docs/client-api.md`](docs/client-api.md)，管理台契约见 [`docs/admin-api.md`](docs/admin-api.md)；架构层面见 [`docs/design.md`](docs/design.md) §5、§7。
 
 ## 配置
 
@@ -115,10 +166,9 @@ systemctl --user enable --now sg-mem
 
 | 键 | 环境变量 | 默认 |
 | --- | --- | --- |
-| `dataDir` | `DSH_MEMORY_DATA` | `~/.dsh/memory-library` |
+| `dataDir` | `DSH_MEMORY_DATA` | `~/sg-mem` |
 | `host` | `DSH_MEMORY_HOST` | `127.0.0.1` |
 | `port` | `DSH_MEMORY_PORT` | `31799` |
-| `token` | `DSH_MEMORY_TOKEN` | 空（不鉴权） |
 | `embedding.enabled/baseURL/model/apiKeyEnv` | — | 关闭 |
 | `llm.enabled/baseURL/model/apiKeyEnv` | — | 关闭（蒸馏用） |
 | `capture.autoDistill` | — | false（捕获默认只存原文 JSONL） |
