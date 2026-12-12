@@ -38,7 +38,8 @@ const autoPublishHours = ref(0)
 const distillRunning = ref(false)
 const loading = ref(false)
 const error = ref('')
-const tab = ref(String(route.query.tab || 'overview'))
+const initialTab = String(route.query.tab || 'overview')
+const tab = ref(initialTab === 'danger' ? 'settings' : initialTab)
 
 const settingsForm = reactive({
   topK: 8,
@@ -353,8 +354,10 @@ async function removeSpace(): Promise<void> {
 watch(
   () => route.query.tab,
   (value) => {
-    const next = String(value || 'overview')
+    const raw = String(value || 'overview')
+    const next = raw === 'danger' ? 'settings' : raw
     if (next !== tab.value) tab.value = next
+    if (raw === 'danger') void router.replace({ query: { ...route.query, tab: 'settings' } })
   },
 )
 
@@ -498,6 +501,22 @@ onMounted(async () => {
           </el-form-item>
           <el-button type="primary" :loading="savingSettings" @click="saveSettings">保存设置</el-button>
         </el-form>
+
+        <template v-if="space.role === 'owner'">
+          <el-divider />
+          <div class="danger-zone">
+            <h3>删除空间</h3>
+            <p class="muted">
+              删除会把整个空间目录移入回收站，平台管理员可在保留期内恢复；key 授权不会自动恢复。
+            </p>
+            <el-form label-position="top" style="max-width: 420px">
+              <el-form-item :label="`输入空间名「${space.name}」确认`">
+                <el-input v-model="deleteName" />
+              </el-form-item>
+              <el-button type="danger" :loading="deleting" @click="removeSpace">删除空间</el-button>
+            </el-form>
+          </div>
+        </template>
       </el-tab-pane>
 
       <el-tab-pane label="蒸馏审批" name="distill" :disabled="!canManage">
@@ -612,16 +631,6 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
       </el-tab-pane>
-
-      <el-tab-pane label="危险区" name="danger" :disabled="space.role !== 'owner'">
-        <el-alert type="warning" :closable="false" title="删除空间会移入回收站，保留期内可恢复。" />
-        <el-form label-position="top" style="max-width: 420px; margin-top: 16px">
-          <el-form-item :label="`输入空间名「${space.name}」确认`">
-            <el-input v-model="deleteName" />
-          </el-form-item>
-          <el-button type="danger" :loading="deleting" @click="removeSpace">移入回收站</el-button>
-        </el-form>
-      </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="memberDialog" title="添加成员" width="440px">
@@ -715,6 +724,13 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
+}
+.danger-zone {
+  padding: 6px 0 10px;
+}
+.danger-zone h3 {
+  margin: 0 0 6px;
+  color: #b91c1c;
 }
 .model-grid {
   display: grid;
