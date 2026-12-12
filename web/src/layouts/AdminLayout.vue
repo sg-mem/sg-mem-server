@@ -222,14 +222,16 @@ async function handleUserCommand(command: string): Promise<void> {
 
 .sidebar-foot {
   display: flex;
-  gap: 12px;
-  font-size: 12px;
-  padding: 4px 10px;
+  gap: 18px;
+  font-size: 15px;
+  padding: 10px 12px 6px;
+  border-top: 1px solid var(--sgm-line);
 }
 
 .sidebar-foot a {
-  color: var(--sgm-muted);
+  color: var(--sgm-text);
   text-decoration: none;
+  font-weight: 500;
 }
 
 .sidebar-foot a:hover {
