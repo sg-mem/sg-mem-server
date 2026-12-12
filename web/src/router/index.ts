@@ -7,6 +7,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     title?: string
     requiresAdmin?: boolean
+    shell?: 'space' | 'platform'
   }
 }
 
@@ -21,69 +22,95 @@ const router = createRouter({
       children: [
         {
           path: '',
-          name: 'overview',
+          name: 'space-overview',
           component: () => import('@/views/OverviewView.vue'),
-          meta: { title: '概览' },
+          meta: { title: '概览', shell: 'space' },
         },
         {
           path: 'search',
           name: 'search',
           component: () => import('@/views/SearchView.vue'),
-          meta: { title: '记忆检索' },
+          meta: { title: '记忆检索', shell: 'space' },
         },
         {
           path: 'bot',
           name: 'bot',
           component: () => import('@/views/BotView.vue'),
-          meta: { title: 'Agent Bot' },
+          meta: { title: 'Agent Bot', shell: 'space' },
         },
         {
           path: 'decision',
           name: 'decision',
           component: () => import('@/views/DecisionView.vue'),
-          meta: { title: '决策' },
+          meta: { title: '决策', shell: 'space' },
         },
         {
           path: 'spaces',
           name: 'spaces',
           component: () => import('@/views/SpacesView.vue'),
-          meta: { title: '我的空间' },
+          meta: { title: '我的空间', shell: 'space' },
         },
         {
           path: 'spaces/:id',
           name: 'space-detail',
           component: () => import('@/views/SpaceDetailView.vue'),
-          meta: { title: '空间详情' },
+          meta: { title: '空间管理', shell: 'space' },
         },
         {
           path: 'keys',
           name: 'keys',
           component: () => import('@/views/KeysView.vue'),
-          meta: { title: '我的密钥' },
+          meta: { title: '我的密钥', shell: 'space' },
         },
         {
           path: 'account',
           name: 'account',
           component: () => import('@/views/AccountView.vue'),
-          meta: { title: '账号' },
+          meta: { title: '账号', shell: 'space' },
+        },
+      ],
+    },
+    {
+      path: '/platform',
+      component: () => import('@/layouts/PlatformLayout.vue'),
+      meta: { requiresAdmin: true, shell: 'platform' },
+      children: [
+        {
+          path: '',
+          name: 'platform-overview',
+          component: () => import('@/views/PlatformOverviewView.vue'),
+          meta: { title: '平台概览', requiresAdmin: true, shell: 'platform' },
+        },
+        {
+          path: 'spaces',
+          name: 'platform-spaces',
+          component: () => import('@/views/SpacesView.vue'),
+          props: { platform: true },
+          meta: { title: '空间管理', requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'users',
-          name: 'users',
+          name: 'platform-users',
           component: () => import('@/views/UsersView.vue'),
-          meta: { title: '用户', requiresAdmin: true },
+          meta: { title: '用户管理', requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'trash',
-          name: 'trash',
+          name: 'platform-trash',
           component: () => import('@/views/TrashView.vue'),
-          meta: { title: '回收站', requiresAdmin: true },
+          meta: { title: '回收站', requiresAdmin: true, shell: 'platform' },
+        },
+        {
+          path: 'audit',
+          name: 'platform-audit',
+          component: () => import('@/views/AuditView.vue'),
+          meta: { title: '审计日志', requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'settings',
-          name: 'settings',
+          name: 'platform-settings',
           component: () => import('@/views/SettingsView.vue'),
-          meta: { title: '系统设置', requiresAdmin: true },
+          meta: { title: '系统设置', requiresAdmin: true, shell: 'platform' },
         },
       ],
     },
@@ -113,10 +140,10 @@ router.beforeEach(async (to) => {
     }
   }
   if (to.name === 'login') {
-    return { name: 'overview' }
+    return { name: 'space-overview' }
   }
   if (to.meta.requiresAdmin && session.user?.role !== 'admin') {
-    return { name: 'overview' }
+    return { name: 'space-overview' }
   }
   const space = useSpaceStore()
   if (!space.loaded) {

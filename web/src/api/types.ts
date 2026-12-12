@@ -353,3 +353,21 @@ export interface DistillDraftList {
   autoPublished: string[]
   autoPublishHours: number
 }
+
+export interface AuditEvent {
+  id: number
+  ts: string
+  actorKind: string
+  actorUserId?: string | null
+  apiKeyId?: string | null
+  spaceId?: string | null
+  action: string
+  target?: string | null
+  detail?: Record<string, unknown> | null
+  requestId?: string | null
+}
+
+export interface AuditList {
+  ok: boolean
+  events: AuditEvent[]
+}

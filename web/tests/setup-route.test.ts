@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, type App as VueApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
@@ -9,6 +9,12 @@ const mocks = vi.hoisted(() => ({
   loginRequest: vi.fn(),
   logoutRequest: vi.fn(),
   initAdminRequest: vi.fn(),
+  fetchSpaces: vi.fn(),
+  fetchCurrentSpace: vi.fn(),
+  fetchSpace: vi.fn(),
+  fetchHealth: vi.fn(),
+  fetchConfigStatus: vi.fn(),
+  fetchAudit: vi.fn(),
 }))
 
 vi.mock('@/api', () => ({
@@ -16,6 +22,12 @@ vi.mock('@/api', () => ({
   loginRequest: mocks.loginRequest,
   logoutRequest: mocks.logoutRequest,
   initAdminRequest: mocks.initAdminRequest,
+  fetchSpaces: mocks.fetchSpaces,
+  fetchCurrentSpace: mocks.fetchCurrentSpace,
+  fetchSpace: mocks.fetchSpace,
+  fetchHealth: mocks.fetchHealth,
+  fetchConfigStatus: mocks.fetchConfigStatus,
+  fetchAudit: mocks.fetchAudit,
 }))
 
 const adminUser = { id: 'admin', name: 'admin', role: 'admin' }
@@ -58,6 +70,15 @@ function sessionOf(overrides: Record<string, unknown>) {
   }
 }
 
+beforeEach(() => {
+  mocks.fetchSpaces.mockResolvedValue({ ok: true, view: 'mine', spaces: [] })
+  mocks.fetchCurrentSpace.mockRejectedValue(new Error('no space'))
+  mocks.fetchSpace.mockRejectedValue(new Error('no space'))
+  mocks.fetchHealth.mockRejectedValue(new Error('no health'))
+  mocks.fetchConfigStatus.mockRejectedValue(new Error('no config'))
+  mocks.fetchAudit.mockResolvedValue({ ok: true, events: [] })
+})
+
 afterEach(() => {
   while (mounted.length) {
     const entry = mounted.pop()
@@ -99,10 +120,25 @@ describe('/admin/setup 深链接', () => {
     expect(router.currentRoute.value.name).toBe('login')
   })
 
+  it('系统管理员可进入平台管理', async () => {
+    mocks.fetchSession.mockResolvedValue(sessionOf({ user: adminUser }))
+    const { router, text } = await boot('/admin/platform')
+    expect(router.currentRoute.value.name).toBe('platform-overview')
+    expect(text).toContain('平台管理')
+  })
+
+  it('普通用户访问平台管理被送回空间概览', async () => {
+    mocks.fetchSession.mockResolvedValue(
+      sessionOf({ user: { id: 'u1', name: '普通用户', role: 'user' } }),
+    )
+    const { router } = await boot('/admin/platform')
+    expect(router.currentRoute.value.name).toBe('space-overview')
+  })
+
   it('已登录时访问 /admin/login 回到概览', async () => {
     mocks.fetchSession.mockResolvedValue(sessionOf({ user: adminUser }))
     const { router } = await boot('/admin/login')
-    expect(router.currentRoute.value.name).toBe('overview')
+    expect(router.currentRoute.value.name).toBe('space-overview')
   })
 })
 

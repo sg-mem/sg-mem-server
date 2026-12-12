@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -35,7 +35,7 @@ const autoPublishHours = ref(0)
 const distillRunning = ref(false)
 const loading = ref(false)
 const error = ref('')
-const tab = ref('overview')
+const tab = ref(String(route.query.tab || 'overview'))
 
 const settingsForm = reactive({
   topK: 8,
@@ -242,7 +242,32 @@ async function removeSpace(): Promise<void> {
   }
 }
 
-onMounted(load)
+watch(
+  () => route.query.tab,
+  (value) => {
+    const next = String(value || 'overview')
+    if (next !== tab.value) tab.value = next
+  },
+)
+
+watch(tab, (value) => {
+  if (String(route.query.tab || 'overview') !== value) {
+    void router.replace({ query: { ...route.query, tab: value } })
+  }
+})
+
+watch(spaceId, async (id) => {
+  if (!id) return
+  if (spaceStore.currentId !== id) spaceStore.select(id)
+  await load()
+})
+
+onMounted(async () => {
+  if (spaceId.value && spaceStore.currentId !== spaceId.value) {
+    spaceStore.select(spaceId.value)
+  }
+  await load()
+})
 </script>
 
 <template>

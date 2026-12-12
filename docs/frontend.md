@@ -453,3 +453,31 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 - 后端 `python3 -m unittest discover -s server/tests` → **116 项全绿**（新增 registry/storage/client API/spaces API/migration 测试）；
 - 前端 `npm run lint` / `npm run test`（23 项）/ `npm run build` 通过；
 - 迁移工具在真实数据副本上 `--apply` 后，用 TestClient 验证登录、空间列表、client 读写、回收站均可用。
+
+## 17. 空间管理与平台管理拆壳（v0.6.1 UI，2026-12-12）
+
+用户要求把「单个空间的管理」和「平台管理」在导航上彻底分开，并明确当前空间。
+
+### 17.1 双布局
+
+| 壳 | 路由 | 左上角 | 左侧菜单 | 右上角 |
+| --- | --- | --- | --- | --- |
+| 空间壳 `AdminLayout` | `/`、`/search`、`/bot`、`/decision`、`/spaces*`、`/keys`、`/account` | 当前空间下拉（名称/角色/记忆范围） | 工作台（概览/检索/Bot/决策）+ 当前空间管理（空间信息/成员与权限/空间设置/空间规则/蒸馏审批/危险区） | 平台管理（仅系统管理员）+ 用户菜单（我的空间/我的密钥/账号/退出） |
+| 平台壳 `PlatformLayout` | `/platform/**` | 「平台管理」标识 | 平台概览/空间管理/用户管理/回收站/审计日志/系统设置 | 返回空间 + 退出 |
+
+- 平台路由整体 `meta.requiresAdmin`，普通用户访问会被守卫送回空间概览；后端系统接口仍有独立 403 校验。
+- `/spaces/:id?tab=...` 只服务当前空间管理；tab 与地址栏双向同步，左侧菜单高亮对应项。
+- 空间切换：顶栏下拉切换后，空间详情页原地换 id；其它页面刷新数据。
+- 「我的空间 / 我的密钥 / 账号」不再占左侧菜单，收进右上角用户菜单，避免与空间管理功能混在一起。
+
+### 17.2 新增页面
+
+- `PlatformOverviewView`：用户/空间/key/回收站计数、运行信息、最近审计。
+- `AuditView`：审计日志（可按空间 ID 过滤），展示动作/操作者/空间/目标/详情。
+- `PlatformLayout`：平台壳。
+- `SpacesView` 支持 `platform` 模式：全平台空间列表（owner、状态、进入空间），不显示「新建/设为当前」。
+
+### 17.3 验证
+
+- 前端 `npm run lint`、`npm run build` 通过；`npm run test` → 25 项通过（1 项按环境跳过），新增「管理员可进入平台管理」「普通用户访问平台被送回空间概览」两条路由测试。
+- 运行中的管理台已重新构建并由服务托管；`/admin`、`/admin/platform` 均 200（SPA 回退）。

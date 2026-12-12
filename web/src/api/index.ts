@@ -19,6 +19,7 @@ import type {
   SessionInfo,
   UserList,
   ApiKeyRecord,
+  AuditList,
   CreatedKey,
   CurrentSpaceInfo,
   DistillDraftList,
@@ -347,5 +348,14 @@ export async function rejectDistillDraft(
   reason: string,
 ): Promise<BasicResult> {
   const { data } = await http.post(`/spaces/${spaceId}/distill/drafts/reject`, { uri, reason })
+  return data
+}
+
+// ---- 平台审计 ----
+
+export async function fetchAudit(limit = 100, spaceId?: string): Promise<AuditList> {
+  const { data } = await http.get<AuditList>('/audit', {
+    params: { limit, ...(spaceId ? { spaceId } : {}) },
+  })
   return data
 }
