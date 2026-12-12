@@ -29,6 +29,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
@@ -539,13 +540,69 @@ class MemoryHandler(BaseHTTPRequestHandler):
         return None
 
 
+def _snapshot_mtimes(root: str) -> dict[str, float]:
+    snap: dict[str, float] = {}
+    for dirpath, dirnames, files in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
+        for name in files:
+            if name.endswith((".pyc", ".pyo", ".tmp")) or name.startswith("."):
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                snap[path] = os.path.getmtime(path)
+            except OSError:
+                pass
+    return snap
+
+
+def start_auto_restart(server: ThreadingHTTPServer, watch_dir: str, interval: float = 2.0) -> None:
+    """监视代码/静态资源变更，发现变化后自动重启进程（让代码修改自动生效）。"""
+    if os.environ.get("SG_MEM_AUTO_RESTART", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return
+    baseline = _snapshot_mtimes(watch_dir)
+
+    def _loop() -> None:
+        nonlocal baseline
+        while True:
+            time.sleep(interval)
+            try:
+                current = _snapshot_mtimes(watch_dir)
+            except Exception:
+                continue
+            if current == baseline:
+                continue
+            # debounce：等待写入落盘
+            time.sleep(0.8)
+            try:
+                settled = _snapshot_mtimes(watch_dir)
+            except Exception:
+                settled = current
+            if settled != current:
+                baseline = settled
+                continue
+            changed = sorted(set(current.keys()) ^ set(baseline.keys()))
+            changed += sorted(p for p in current.keys() & baseline.keys() if current[p] != baseline[p])
+            sample = ", ".join(os.path.basename(p) for p in changed[:5]) or "files"
+            sys.stderr.write(f"[memory] 检测到代码变更（{sample}），自动重启中...\n")
+            sys.stderr.flush()
+            # 不调用 shutdown()：避免 main() 的 serve_forever() 正常返回导致进程退出而非重启。
+            # execv 会替换整个进程；显式关闭监听 socket 以便新进程绑定。
+            try:
+                server.server_close()
+            except Exception:
+                pass
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    threading.Thread(target=_loop, daemon=True, name="sg-mem-auto-restart").start()
+
+
 def restart_self(server: ThreadingHTTPServer) -> None:
     """重启当前服务进程（尽力保留原命令行）。"""
     def _do() -> None:
-        try:
-            server.shutdown()
-        except Exception:
-            pass
+        time.sleep(0.3)  # 让 HTTP 响应先发出
+        sys.stderr.write("[memory] 收到重启请求，正在重启...\n")
+        sys.stderr.flush()
+        # 不调用 shutdown()：避免 main() 正常退出；execv 替换进程即完成重启。
         try:
             server.server_close()
         except Exception:
@@ -586,8 +643,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     config = resolve_config(args)
     server = serve(config)
+    watch_dir = os.path.dirname(os.path.abspath(__file__))
+    start_auto_restart(server, watch_dir)
     host, port = server.server_address[:2]
-    print(f"dsh memory service listening on http://{host}:{port} (data={config['data_dir']})", flush=True)
+    print(f"dsh memory service listening on http://{host}:{port} (data={config['data_dir']}, auto-restart=on)", flush=True)
 
     def stop(*_signal: Any) -> None:  # noqa: ARG001
         threading.Thread(target=server.shutdown, daemon=True).start()
