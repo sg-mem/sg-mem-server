@@ -1,12 +1,12 @@
 # sg-mem-server · 开发进度（Dev）
 
-> 更新时间：2026-12-12
-> 当前版本：`VERSION = "0.3.0"`（`server/memory_server.py`）
-> 验证状态：`cd server && python3 -m unittest discover -s tests` → **54 tests OK**
-> 代码规模：`server/*.py` 约 3600 行（13 个模块 + 单文件前端 `webui.py` 767 行）
-> 定位：记忆服务端（C/S 的 S），当前仍为 Python 3 标准库、零第三方依赖，默认 `127.0.0.1:31799`，是记忆库唯一写入者；**M0 计划迁移到 FastAPI + Uvicorn + MCP 官方 SDK**，数据层仍只用标准库。
+> 更新时间：2026-12-13
+> 当前版本：`VERSION = "0.6.0"`（`server/memory_server.py`）
+> 验证状态：`python3 -m unittest discover -s server/tests -v` → **157 tests OK**（17 个测试文件）
+> 代码规模：`server/*.py` + `server/routers/*.py` 约 8800 行（不含前端 `web/`）
+> 定位：记忆服务端（C/S 的 S），是记忆库唯一写入者；FastAPI + Uvicorn 提供 REST，MCP 官方 SDK 提供 `/mcp`，数据层仍以标准库 + SQLite（`runtime.db`）为主。
 
-本文只记**服务端**进度与规划入口；客户端（DSH 插件 `dsh-sg-mem-client`）、CLI（`sg-mem-cli`）看各自仓库。
+本文只记**服务端**进度与规划入口；客户端（DSH 插件 `dsh-sg-mem-client`）、CLI 看各自仓库。
 
 ---
 
@@ -14,110 +14,114 @@
 
 | 能力 | 状态 | 说明 / 入口 |
 | --- | --- | --- |
-| Markdown 记忆库存储 | ✅ 已实现 | `memory_store.py`：`memories/{preferences,entities,events,experiences}`、`resources/`、`decisions/`、`MEMORY.md` 自动重建、原子写 + 串行锁 |
-| 记忆 CRUD | ✅ 已实现 | `/api/memory/{write,read,edit,search,list,forget,overview}` |
-| 检索（关键词 + 可选向量） | ✅ 已实现 | `search_store.py` 中文二元组/英文词打分；`embeddings.py` OpenAI 兼容融合，失败降级关键词 |
-| 决策记录 | ✅ 已实现 | `/api/decisions` 落 `decisions/<id>.md`；不可删（审计证据） |
-| 服务器 Agent（RAG） | ✅ 已实现 | `agent.py`：`memory_reflect`、`record_answer`、admin 域 `decide`（服务端决策已移出 client API） |
-| 对话捕获 | ✅ 已实现 | `capture.py` + `redact.py`：`/api/capture` 落 `captures/YYYY-MM-DD.jsonl`，脱敏后归档 |
-| 蒸馏 | ✅ 已实现 | `distill.py` + `llm.py`：`/api/distill` 原文抽 1..N 条记忆；`capture.autoDistill` 开关，失败不影响捕获 |
-| MCP-HTTP | ✅ 已实现 | `mcp_sdk.py` + `mcp_http.py`：`POST /mcp`（官方 SDK Streamable HTTP），8 个工具（`memory_*` × 7 + `decision_answer`）；client 域，无服务端决策工具 |
-| 原生多租户 | ✅ 已实现 | `users.py`：`users.json`（`passwordHash` / `tokenHash`）、`users/<id>/` 独立库、`/admin/api/users` create/rotate/change-password/delete；无租户开关 |
-| 网页管理台 | ✅ 已实现 | `webui.py` 单文件无构建：概览（含完善信息清单）、检索、Agent Bot、决策、用户、设置 |
-| 首次配置引导 | ✅ 已实现（新流程） | `/admin` 内初始化管理员 → 登录 → 完善信息清单 → 设置页保存 → 自重启；`/setup` 已废弃（302） |
-| 配置与服务自重启 | ✅ 已实现 | `setup.py`：`/api/admin/config` 读写、`/api/admin/restart`；配置与记忆目录分离 |
-| 健康检查 | ✅ 已实现 | `/health`：公开轻量 `{ok,version}`；完整状态在 `/admin/api/health` |
-| CI / 镜像 | ✅ 已实现 | `.github/workflows/ci.yml`（测试 + GHCR 多架构构建）、`Dockerfile`（python:3.12-slim + HEALTHCHECK） |
-| 部署 | ✅ 已实现 | `deploy/sg-mem.service`（systemd 用户服务，`Restart=on-failure`） |
-| **工程底座（M0）** | 🟡 规划中 | FastAPI + Uvicorn 替换路由层；`pydantic-settings` 配置模型；统一错误信封 + 错误码映射；`RequestContext`；MCP 官方 SDK；`TestClient` 测试。参考 [`sg-mem-六大方向`](</data/ai/sg-mem/AiWork/sg-mem-六大方向-对齐OpenViking-落地规划.md>) §0.1 / [`后台功能规划`](后台功能规划.md) §4.12 |
-| **会话（session）** | ⬜ 未实现 | 见 §5 规划；当前 Bot 是单轮 |
-| **任务化（task 对象/进度/取消）** | ⬜ 未实现 | capture/distill 目前是同步接口 |
-| **观测（请求日志/统计时间线/metrics）** | 🟡 部分 | 只有 `/health` + 概览卡片，无请求日志与趋势 |
-| **审计日志** | ⬜ 未实现 | 现只有决策记录充当证据 |
-| Bot 工具循环 / 多轮 / 流式 | ⬜ 规划中 | 方案见 `docs/agent-bot.md` |
+| 空间模型（v0.6） | ✅ 已实现 | `db.py/registry.py/auth.py/access.py/storage.py`：用户/空间/成员/API key/grant/审计；`spaces/<space_id>/user/<uid>/`（self）+ `public/`（space）两层 |
+| Markdown 记忆库存储 | ✅ 已实现 | `memory_store.py`：`memories/{preferences,entities,events,experiences}`、`resources/`、`decisions/`、`MEMORY.md`，原子写 + 串行锁 |
+| 记忆 CRUD / 检索 | ✅ 已实现 | client API `/api/v1/memory/{write,read,edit,search,list,forget,overview}`；`search_store.py` 关键词 + 可选向量融合，失败降级关键词 |
+| 决策记录 | ✅ 已实现 | 后台/内部流程写 `decisions/<id>.md`；client `decision/solve` 仅返回结论不落库；决策记录不可删（审计证据） |
+| 服务器 Agent（RAG） | ✅ 已实现 | `agent.py`：`memory_reflect` / `record_answer` / admin 域决策；单轮为主，工具循环待增强 |
+| 对话捕获 | ✅ 已实现 | `capture.py` + `redact.py`：捕获落 `captures/YYYY-MM-DD.jsonl`，脱敏后归档；`capture.autoDistill` 可选 |
+| 蒸馏 | ✅ 已实现 | `distill.py` + `llm.py`：原文抽取记忆；自动蒸馏失败不影响捕获；共享层走空间蒸馏审批流 |
+| MCP-HTTP | ✅ 已实现 | `mcp_http.py` + `mcp_sdk.py`：`POST /mcp`（官方 SDK Streamable HTTP），暴露记忆工具；契约见 `docs/mcp-http.md` |
+| 原生多租户 / 空间权限 | ✅ 已实现 | 全局用户 + 多空间成员角色（owner/admin/writer/reader）+ `memory_access`（self/all）；key 创建时授权空间，创建后不可改授权 |
+| 网页管理台（Vue SPA） | ✅ 已实现 | `web/`（Vue 3 + Vite + Element Plus）构建到 `server/static/admin/`，由服务端同源托管；概览/检索/Agent Bot/决策/用户/空间/设置等 |
+| 首次配置 / 设置 / 自重启 | ✅ 已实现 | `/admin` 初始化管理员 → 登录 → 完善信息清单 → 设置保存/自重启；`/setup` 已废弃（302） |
+| 健康检查 | ✅ 已实现 | `/health` 公开轻量；管理端有更完整状态接口 |
+| CI / 镜像 / 部署 | ✅ 已实现 | `.github/workflows/ci.yml`、`Dockerfile`、`deploy/sg-mem.service` |
+| 会话开始召回（recall） | 🟡 进行中（未提交） | 规划见 `docs/recall.md`；工作树已新增 `scope.py`、`/api/v1/memory/recall` 入口与 `search_store`/测试改动，待收口提交 |
+| 人物画像（soul） | 🟡 进行中（未提交） | 规划见 `docs/soul.md`；工作树已新增 `server/soul.py`、`SOUL.md` 读写与 `/api/v1/memory/soul*` 入口，待收口提交 |
+| 会话（session）对象 | ⬜ 未实现 | 见 §5 规划；当前 Bot 为单轮/轻会话形态 |
+| 任务化（task 对象/进度/取消） | ⬜ 未实现 | capture/distill 仍以同步接口为主 |
+| 观测（请求日志/统计/metrics） | 🟡 部分 | 有健康检查与基础状态；缺请求日志、趋势、指标导出 |
+| 审计日志（通用） | 🟡 部分 | 已有 key/空间相关审计事件与决策记录；缺统一审计查询/覆盖面 |
 
 ---
 
 ## 2. 模块进度（`server/`）
 
-| 文件 | 行数 | 职责 | 状态 |
-| --- | --- | --- | --- |
-| `memory_server.py` | 664 | HTTP 路由、鉴权上下文、CLI 参数、进程启动 | ✅ |
-| `memory_store.py` | 612 | 存储布局、front-matter、总览、决策记录、INDEX 迁移 | ✅ |
-| `webui.py` | 767 | `/admin` 管理台（单文件 HTML/CSS/JS，无构建） | ✅ 持续扩展 |
-| `agent.py` | 261 | `memory_reflect` / `record_answer` / admin 域 `decide` | ✅ 单轮；工具循环待做 |
-| `setup.py` | 227 | 配置读写、探测（storage/embedding/llm）、应用、自检 | ✅ 被后台设置页复用 |
-| `users.py` | 220 | 原生多租户注册表、双凭证哈希、按用户隔离目录 | ✅ |
-| `mcp_sdk.py` / `mcp_http.py` | 196 | 官方 SDK FastMCP Streamable HTTP，8 工具 | ✅ |
-| `search_store.py` | 178 | 切词/打分/向量融合 | ✅ |
-| `embeddings.py` | 117 | OpenAI 兼容 embedding + 向量缓存 | ✅ |
-| `capture.py` | 112 | 捕获落盘 + 统计 | ✅ |
-| `distill.py` | 111 | 原文 → 记忆条目 | ✅ |
-| `llm.py` | 84 | chat completions 调用 | ✅ |
-| `redact.py` | 57 | 捕获脱敏（失败放行原文并给 warning） | ✅ |
-| `static/bootstrap.min.css` | — | 本地静态资源（离线可用） | ✅ |
+| 文件/目录 | 职责 | 状态 |
+| --- | --- | --- |
+| `memory_server.py` | 启动入口（CLI/参数/启动） | ✅ |
+| `app.py` | FastAPI 装配、鉴权中间件、路由挂载、MCP 挂载 | ✅ |
+| `db.py` | `runtime.db` schema 与事务 | ✅ |
+| `registry.py` | 用户/空间/成员/key/grant/审计注册表 | ✅ |
+| `auth.py` | session + API key + 空间解析 | ✅ |
+| `access.py` | 空间角色与记忆层授权 | ✅ |
+| `storage.py` | 空间路径校验、回收站、迁移辅助 | ✅ |
+| `scope.py` | 召回作用域（server/pwd/project_id）归一与匹配 | 🟡 新增未提交 |
+| `memory_store.py` | Markdown 记忆存储（self/public）+ 总览/决策 | ✅ |
+| `search_store.py` | 关键词 + 向量融合检索 | ✅（本轮有未提交扩展） |
+| `soul.py` | 人物画像（`SOUL.md`）读写 | 🟡 新增未提交 |
+| `agent.py` | 记忆反思/记录/决策相关 agent 逻辑 | ✅（本轮有未提交扩展） |
+| `capture.py` / `redact.py` | 对话捕获与脱敏 | ✅ |
+| `distill.py` / `llm.py` | 蒸馏与 LLM 调用 | ✅ |
+| `embeddings.py` / `local_embed.py` | 向量嵌入（远端/本地） | ✅ |
+| `providers.py` / `settings.py` / `config.py` | 配置与模型/向量服务商 | ✅ |
+| `scheduler.py` / `cron.py` | 定时任务/调度 | ✅ |
+| `mcp_http.py` / `mcp_sdk.py` | MCP-HTTP 暴露与工具定义 | ✅（本轮有未提交扩展） |
+| `webui.py` | 管理台静态托管/入口辅助 | ✅（轻量） |
+| `routers/` | `admin/client/spaces/keys/me` 路由层（参数校验与编排） | ✅（本轮有未提交扩展） |
+| `tools/migrate_legacy.py` | 旧 `users.json + users/<id>/` 迁移 | ✅ |
+| `tests/` | 单测（17 文件，157 用例） | ✅ 持续扩展 |
 
-测试（`server/tests/`，58 项）：`test_memory.py`、`test_users.py`、`test_setup.py`、`test_capture.py`、`test_agent.py`、`test_mcp_http.py`。
+前端：`web/`（Vue 3 + Vite + Element Plus，`npm run lint/test/build`）。
 
 ---
 
-## 3. 接口进度
+## 3. 接口进度（摘要）
 
-| 方法 | 路径 | 状态 |
+| 域/路径 | 状态 | 说明 |
 | --- | --- | --- |
-| GET | `/` `/admin` `/health` | ✅ |
-| GET | `/setup` | ✅ 已废弃 → 302 `/admin` |
-| GET | `/admin/api/bootstrap/status` | ✅ 首次初始化判定 |
-| POST | `/admin/api/bootstrap/init-admin` | ✅ 建管理员（已存在则 403） |
-| POST | `/api/v1/memory/{write,read,edit,search,list,forget,overview}` | ✅ |
-| POST | `/api/v1/memory/reflect` | ✅ agent 综合 / 降级检索 |
-| POST | `/api/v1/decision/answer`、`/api/v1/decisions` | ✅（服务端决策不在 client 域） |
-| POST | `/api/v1/capture`、`/api/v1/distill` | ✅ |
-| GET/POST | `/admin/api/users`（仅 admin） | ✅ |
-| GET/POST | `/admin/api/config`、`/admin/api/restart`（仅 admin） | ✅ |
-| POST | `/mcp` | ✅ 8 工具 |
-| `/api/setup/{status,test,apply,restart,selfcheck}` | 已删除（404） | ✅ |
-| `/api/sessions*`、`/api/tasks*`、`/api/agent/chat`、`/api/stats/*` | 规划中 | ⬜ |
+| `GET /health` | ✅ | 公开轻量健康检查 |
+| `GET /admin`（SPA） | ✅ | 管理台入口（未构建时提示） |
+| `/admin/api/*` | ✅ | 后台登录/用户/空间/配置/检索/决策/审计等（session 鉴权） |
+| `/api/v1/memory/{write,read,edit,search,list,forget,overview,reflect}` | ✅ | client 记忆能力（API key 鉴权） |
+| `/api/v1/memory/recall` | 🟡 未提交 | 会话开始召回（只读、不调 LLM、不写入） |
+| `/api/v1/memory/soul`、`/api/v1/memory/soul/write` | 🟡 未提交 | 人物画像读写 |
+| `/api/v1/capture` | ✅ | 对话捕获 |
+| `/api/v1/decision/*` | ✅ | 决策相关（client solve 不落库） |
+| `POST /mcp` | ✅ | MCP-HTTP（Streamable HTTP，JSON 响应） |
+| `/api/v1/sessions*`、`/api/v1/tasks*` | ⬜ 规划中 | 会话对象/任务对象 |
 
 ---
 
 ## 4. 里程碑进度
 
-对照 [`AiWork/后台功能规划.md`](后台功能规划.md)：
+对照 [`AiWork/后台功能规划.md`](后台功能规划.md)（按当前代码现实校准）：
 
 | 里程碑 | 目标 | 状态 |
 | --- | --- | --- |
-| **M1 后台可用闭环** | 初始化管理员 + 登录 + 设置 + 完善信息清单、tab 交互、记忆列表/详情/删除、用户创建/令牌重置、设置校验 | 🟡 已完成初始化/登录/设置/清单/交互；**记忆列表、用户创建与令牌重置 UI、字段级校验未做** |
-| **M2 记忆可运维** | 捕获浏览 + 手动蒸馏、决策列表/详情、概览时间线与健康、Bot 证据/耗时 | ⬜ 未开始 |
-| **M3 完善体验** | 审计日志、备份恢复、导入导出、召回调试与质量指标 | ⬜ 未开始 |
+| **M0 工程底座** | FastAPI 路由分层、MCP SDK、配置模型、统一错误/上下文、测试基线 | ✅ 主体已落地（后续仍可继续收敛一致性） |
+| **M1 后台可用闭环** | 初始化/登录/设置/空间/成员/key/记忆基础管理可用 | ✅ 主体已落地，细节持续打磨（字段级校验、部分列表/运维体验仍可补） |
+| **M2 记忆可运维** | 捕获浏览/手动蒸馏、决策浏览、统计时间线、Bot 证据/耗时 | 🟡 部分落地 |
+| **M3 完善体验** | 审计完善、备份恢复、导入导出、召回调试与质量指标 | ⬜ 未开始 |
 
 ---
 
 ## 5. 规划文档索引
 
 ### 仓库内（`docs/`）
-| 文档 | 内容 | 与 Dev.md 的关系 |
-| --- | --- | --- |
-| [`docs/design.md`](../docs/design.md) | 总体设计：定位、存储布局、front-matter、API 契约 §5/§7、原生多租户、迁移 | 契约变更必须同步（AGENTS.md 硬约束 7） |
-| [`docs/server.md`](../docs/server.md) | 运维/集成视角：启动、配置、鉴权、REST API、MCP、网页、数据布局、排障 | 面向使用者；Dev.md 只记进度 |
-| [`docs/capture.md`](../docs/capture.md) | 对话捕获与蒸馏的规则与开关 | 捕获/蒸馏相关改动的依据 |
-| [`docs/agent-bot.md`](../docs/agent-bot.md) | **规划稿**：服务器 agent 工具循环、工具清单、`/api/agent/chat` 草案、安全边界、实现顺序 | Bot 方向待做项 |
-| [`docs/web-install.md`](../docs/web-install.md) | 当前首次配置流程（登录后台后引导）；旧 `/setup` 向导降为附录 | 已按新流程重写（2026-12-12） |
+| 文档 | 内容 |
+| --- | --- |
+| [`docs/design.md`](../docs/design.md) | 总体设计：定位、空间模型、存储布局、契约 |
+| [`docs/server.md`](../docs/server.md) | 运维/集成：启动、配置、鉴权、数据布局、排障 |
+| [`docs/client-api.md`](../docs/client-api.md) | 客户端 REST API 契约（字段级） |
+| [`docs/mcp-http.md`](../docs/mcp-http.md) | MCP-HTTP 契约与工具 |
+| [`docs/admin-api.md`](../docs/admin-api.md) | 管理台 API |
+| [`docs/capture.md`](../docs/capture.md) | 捕获与蒸馏规则 |
+| [`docs/recall.md`](../docs/recall.md) | 会话开始召回规划（进行中） |
+| [`docs/soul.md`](../docs/soul.md) | 人物画像（soul）规划/契约（进行中） |
+| [`docs/agent-bot.md`](../docs/agent-bot.md) | Agent Bot 工具循环规划稿 |
+| [`docs/frontend.md`](../docs/frontend.md) | 管理台前端方案 |
+| [`docs/web-install.md`](../docs/web-install.md) | 首次配置/安装说明 |
 
 ### 工作区（`AiWork/`）
 | 文档 | 内容 |
 | --- | --- |
-| [`AiWork/后端架构更新规划.md`](后端架构更新规划.md) | **M0 独立规划**：OpenViking 借鉴对照、目标架构、client/admin 分域鉴权、新 URL 契约、依赖清单、原子步骤、风险与验收 |
-| [`AiWork/后台功能规划.md`](后台功能规划.md) | 后台信息架构（概览/记忆/捕获蒸馏/决策/Bot/用户/设置/系统）、分模块功能规划、M1–M3 里程碑、设计原则 |
-| [`AiWork/openviking-ui.md`](openviking-ui.md) | OpenViking Web Studio 的 UI 功能项梳理（外部参考） |
-| [`AiWork/dsh-prime-memory-ui.md`](dsh-prime-memory-ui.md) | dsh-prime-memory 的 UI 功能项梳理（外部参考） |
-
-### 跨仓库对比与规划（`/data/ai/sg-mem/AiWork/`）
-| 文档 | 内容 |
-| --- | --- |
-| `sg-mem-server-vs-OpenViking-Server-对比.md` | 服务端逐维度对比（定位/技术栈/API/存储/认证/观测），含“当前实现 / 规划待做 / OpenViking 形态”三列 |
-| `sg-mem-六大方向-对齐OpenViking-落地规划.md` | 多租户、检索、会话、任务、观测、Bot 六方向的落地步骤、接口草案、里程碑、设计约束 |
-| `sg-mem-vs-OpenViking-对比.md`、`sg-mem-vs-dsh-prime-memory-对比.md` | 产品/UI 层面对比 |
+| [`AiWork/后台功能规划.md`](后台功能规划.md) | 后台信息架构与里程碑 |
+| [`AiWork/后端架构更新规划.md`](后端架构更新规划.md) | 架构更新规划（历史 + 参考） |
+| [`AiWork/检索与RAG-落地规划.md`](检索与RAG-落地规划.md) | 检索/RAG 落地规划 |
+| [`AiWork/sg-mem-vs-openviking-server.md`](sg-mem-vs-openviking-server.md) | 与 OpenViking 对比 |
+| [`AiWork/sg-mem-vs-dsh-prime-memory.md`](sg-mem-vs-dsh-prime-memory.md) | 与 dsh-prime-memory 对比 |
 
 ---
 
@@ -125,52 +129,49 @@
 
 | 提交 | 内容 |
 | --- | --- |
-| `dbd2473` | feat: 代码变更后自动重启生效 |
-| `60a26f1` | fix: 修复后台标签切换并补充完善信息清单 |
-| `5a86dc8` | feat: 引入本地 Bootstrap 静态资源并整理管理台入口 |
-| `024f68f` | 后台改为「初始化管理员 + 登录 + 设置」标准流程 |
-| `a680591` / `262a437` | 修正残留令牌文案；首次初始化改为设置管理员密码（不再打印令牌） |
-| `f53139f` | 安装向导区分内置检索与外部接口，支持自动重启跳转 |
-| `3d4a937` | 分离配置与记忆目录，支持服务自重启 |
-| `02aad72` / `d7f2543` / `4fd1f03` | `/` 改项目首页、配置引导、首页跳转逻辑 |
-| `e234e09` | 增加 GitHub CI 与 Docker 镜像构建 |
+| `c7a2525` | feat: LLM 服务商改为只读列表 + 编辑弹窗 |
+| `dad47d0` | fix: 本地向量服务不再编辑模型目录，脏相对路径回退默认目录 |
+| `d1815e6` | fix: 去掉「危险区」菜单，删除空间收进空间设置底部 |
+| `5d81886` | fix: 密钥撤销后立即从默认列表移除并标记已撤销 |
+| `f0d2de5` | style: 空间列表/我的密钥改为侧边栏菜单项 |
+| `5f7bcff` | style: 放大侧边栏底部「空间列表 / 我的密钥」入口 |
+| `5e1ef05` | feat: 蒸馏定时 cron 增加字段说明、常用预设与服务端校验 |
+| `f391092` | feat: 支持多向量/LLM 服务商与空间可用策略 |
+| `afedc20` | feat: 管理台拆分空间管理与平台管理 |
+| `538d44a` | feat: 实现记忆空间（空间/成员/API key/self-public 分层/回收站/蒸馏审批） |
 
 ---
 
-## 7. 已知差距与下一步
+## 7. 当前差距与下一步
 
-**待清理（低风险，随时可做）**
-1. `/setup_legacy_disabled` 分支与 `/api/setup/*` 兼容接口，已是死路径。
-2. `users.ensure_admin()` 无调用方。
-3. 文档已同步（README / design / server / web-install），代码可继续瘦身。
+**当前工作树（未提交，需优先收口）**
+1. `recall + soul + scope` 功能链路已在工作树中成形（`server/scope.py`、`server/soul.py`、client 路由/`search_store`/`mcp_http`/`agent`/文档/测试有改动），但尚未提交；建议按“scope+soul 原语 → recall API → MCP/agent 接入 → 前端/文档”分步提交。
+2. 新能力已有部分测试触达（`test_client_api.py`、`test_spaces_api.py`、`test_agent.py`、`test_mcp_http.py`），但缺 `scope/soul/recall` 的独立定向单测；合并前建议补齐。
+3. 前端有未提交改动（`web/src/views/BotView.vue`、`SpaceDetailView.vue`、`web/src/api/*`），合并前需跑 `cd web && npm run lint && npm run test && npm run build`。
 
-**按优先级推进（对应 §4 里程碑）**
-0. **M0 工程底座**：OpenViking 实现研究已沉淀到 [`sg-mem-六大方向`](</data/ai/sg-mem/AiWork/sg-mem-六大方向-对齐OpenViking-落地规划.md>) §0.1；先做 FastAPI 路由分层、统一错误、`RequestContext`、MCP SDK、测试迁移，再做 M1 功能。
-1. **M1 收尾**：记忆列表/详情/编辑/删除 UI；用户创建、令牌重置、禁用；设置页字段级校验与连通性探测（`/api/setup/test` 的探测能力可在设置页复用）。
-2. **检索可解释**：`/api/memory/search` 补 `mode`/`scoreParts`/`truncated`，`.state/search-log.jsonl` 支持召回调试。
-3. **任务化**：`.state/tasks.json` + `/api/tasks`（列表/详情/取消），`/api/distill` 支持返回 `taskId`（保留 `?wait=true`）。
-4. **会话**：`sessions/<id>/{session.json,messages.jsonl}` + `/api/sessions` CRUD + `/commit` 提交成记忆。
-5. **观测**：`.state/requests.jsonl`、`/api/stats/summary`、`/api/stats/timeseries`、`/metrics`。
-6. **Bot 工具循环**：按 `docs/agent-bot.md` 落 `server/agent_loop.py` 与 `/api/agent/chat`。
-
-详细步骤与验收标准见 `/data/ai/sg-mem/AiWork/sg-mem-六大方向-对齐OpenViking-落地规划.md`。
+**后续推进（按价值排序）**
+1. **收口 recall/soul**：把会话开始召回作为客户端标准入口（只读、失败不阻塞），明确与 `memory_search` 分工；soul 保持独立于记忆条目，不进入检索/蒸馏/`MEMORY.md`。
+2. **检索可解释与可调试**：补 `mode/scoreParts/truncated` 等返回字段与检索日志，支持召回质量排查。
+3. **观测与审计补全**：请求日志、统计时间线、`/metrics`、统一审计查询。
+4. **任务化/会话化**：为 distill/capture/长任务引入 task 对象；视需要引入 session 对象与提交成记忆流程。
+5. **Bot 工具循环**：按 `docs/agent-bot.md` 落多轮/工具循环/证据展示。
 
 ---
 
 ## 8. 验证方式
 
 ```bash
-# 单测（54 项）
-cd server && python3 -m unittest discover -s tests -v
+# 后端测试（157 项）
+python3 -m unittest discover -s server/tests -v
+
+# 前端（有 web 改动时）
+cd web && npm run lint && npm run test && npm run build
 
 # 本地启动
-python3 server/memory_server.py --data-dir ~/sg-mem --port 31799
+python3 server/memory_server.py --data-dir /home/dongasai/sg-mem --port 31799
 
 # 冒烟
 curl -s http://127.0.0.1:31799/health
-
-# 部署
-cp deploy/sg-mem.service ~/.config/systemd/user/ && systemctl --user enable --now sg-mem
 ```
 
-硬约束（改动前必读）：[`AGENTS.md`](../AGENTS.md) —— 数据层只用标准库、写操作串行+原子替换、只监听回环、令牌只存 SHA-256、捕获与蒸馏解耦、降级不抛；M0 引入的 Web 框架依赖仅限 `fastapi` / `uvicorn[standard]` / `pydantic-settings` / `httpx` / `mcp`；契约变更同步 `docs/design.md` §5/§7 + 客户端 `lib/memory-tools.js` + README + 测试。
+硬约束（改动前必读）：[`AGENTS.md`](../AGENTS.md) —— 权限统一走 `access.py`，路径统一走 `storage.py`，注册表统一走 `registry.py`；数据层只认 `space_dir` 与可见 libraries；契约变更同步 docs + 测试 + 客户端；不做兼容分支。
