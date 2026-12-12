@@ -520,11 +520,11 @@ async def admin_memory_tree(request: Request,
                             "files": memory_store.walk_tree(ctx.space_dir, libraries)})
 
 
-@router.post("/api/memory/query")
-async def admin_memory_query(request: Request,
+@router.post("/api/memory/reflect")
+async def admin_memory_reflect(request: Request,
                              ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
     libraries = access.libraries(ctx.space_dir, ctx)
-    result = agent.memory_query(ctx.space_dir, await json_body(request),
+    result = agent.memory_reflect(ctx.space_dir, await json_body(request),
                                 _effective(request, ctx), libraries,
                                 _vectors_path(request, ctx.space_id))
     result["spaceId"] = ctx.space_id

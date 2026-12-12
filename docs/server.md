@@ -1,7 +1,8 @@
 # sg-mem 服务端（后端）
 
 > 面向运维与集成方：讲清楚后端进程怎么起、配置放哪、接口怎么调、数据落在哪。
-> **客户端现场契约**（请求/响应字段、错误码、降级、MCP 工具表）见 [`client-api.md`](client-api.md)；
+> **客户端现场契约**（请求/响应字段、错误码、降级）见 [`client-api.md`](client-api.md)；
+> **MCP-HTTP 契约**（传输、工具清单、错误语义）见 [`mcp-http.md`](mcp-http.md)；
 > **管理台 API 契约**见 [`admin-api.md`](admin-api.md)。
 > 客户端实现（DSH 插件 / CLI / stdio MCP）见 `../../dsh-sg-mem-client/docs/client.md`；工具与能力规划见
 > `agent-bot.md`、`web-install.md`（首次配置：登录后台后按「完善信息」清单引导，`/setup` 已废弃）。
@@ -37,11 +38,11 @@ HTTP  ┌───────────────────────�
 | `search_store.py` | 检索打分（CJK 二元组 + 拉丁词），向量可选融合 |
 | `embeddings.py` | 嵌入层分派：本地 ONNX 或 OpenAI 兼容远程（默认关） |
 | `local_embed.py` | 本地嵌入：白名单 model catalog + 下载校验 + onnxruntime 推理 |
-| `agent.py` | `memory_query`、`record_answer`、admin 域 `decide` |
+| `agent.py` | `memory_reflect`、`record_answer`、admin 域 `decide` |
 | `capture.py` / `redact.py` / `distill.py` / `llm.py` | 对话捕获、脱敏、蒸馏、LLM 调用 |
-| `users.py` | 用户注册表（密码/令牌只存 SHA-256）、按用户隔离目录 |
+| `registry.py` | 用户/空间/成员/key/审计（`runtime.db`），按用户隔离目录 |
 | `config.py` | 启动配置解析 |
-| `mcp_sdk.py` / `mcp_http.py` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP），8 个 client 工具 |
+| `mcp_sdk.py` / `mcp_http.py` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP），7 个 client 工具 |
 | `webui.py` | `/admin` 托管构建好的 SPA（`server/static/admin/` 或 `SG_MEM_WEB_DIR`），无产物时返回构建提示页 |
 | `setup.py` | 配置读写：状态、探测、应用、自检 |
 | `tests/` | `python3 -m unittest discover -s tests`（67 项） |
@@ -129,7 +130,7 @@ journalctl --user -u sg-mem -f
 | `providers.embedding` | 多个向量服务商：`type=local`（内置 ONNX，离线）或 `remote`（OpenAI 兼容 `/embeddings`） | 空 |
 | `providers.llm` | 多个 LLM 服务商（蒸馏/Agent/决策共用） | 空 |
 | `providerDefaults` | 全局默认服务商 id（embedding/llm/agent） | 空 |
-| `agent` | 服务器 agent（admin 决策 / client `memory_query`）；字段缺省回退 `llm` | 关闭 |
+| `agent` | 服务器 agent（admin 决策 / client `memory_reflect`）；字段缺省回退 `llm` | 关闭 |
 | `trash` | 回收站：开关、相对 `data_root` 的路径、保留天数、到期自动清理 | 开启 / `trash` / 30 天 |
 | `spaces` | 空间策略：每用户空间上限（0=不限）、新成员默认记忆范围 | 0 / `self` |
 | `auth` | 后台 session TTL、最小密码长度 | 8h / 6 |
@@ -173,59 +174,41 @@ curl -H "Authorization: Bearer sgm_xxx" \
 | 方法 | 路径 | 入参 | 返回 |
 | --- | --- | --- | --- |
 | GET | `/health` | — | `{ok,version}`（公开轻量） |
-| POST | `/api/v1/memory/write` | `type,title,content,tags?,links?,confidence?,id?,overwrite?` | `{ok,uri,path,created,overwritten}` |
-| POST | `/api/v1/memory/read` | `uri` | `{ok,uri,type,title,…,content}` |
-| POST | `/api/v1/memory/edit` | `uri,old,new,replaceAll?` | `{ok,uri,replacements}` |
+| POST | `/api/v1/memory/write` | `type,title,content,tags?,links?,source?,confidence?,id?,overwrite?,layer?` | `{ok,uri,path,layer,created,overwritten,spaceId}` |
+| POST | `/api/v1/memory/read` | `uri` | `{ok,spaceId,uri,type,title,…,content,readOnly}` |
+| POST | `/api/v1/memory/edit` | `uri,old,new,replaceAll?` | `{ok,uri,replacements,spaceId}` |
 | POST | `/api/v1/memory/search` | `query,type?,tags?,limit?` | `{ok,spaceId,results[],mode,total,note?}` |
 | POST | `/api/v1/memory/list` | `type?,layer?,author?,limit?,offset?` | `{ok,spaceId,total,offset,entries[],counts}` |
-| POST | `/api/v1/memory/share` | `uri` | 复制到 public，返回副本 uri |
+| POST | `/api/v1/memory/share` | `uri` | `{ok,uri,source,id,spaceId}`（复制到 public） |
 | GET | `/api/v1/spaces` | — | key 可访问的空间 |
 | GET | `/api/v1/space` | — | 当前空间与角色 |
-| POST | `/api/v1/memory/forget` | `uri,confirm:true` | `{ok,uri}` |
-| POST | `/api/v1/memory/overview` | — | `{ok,content}` |
-| POST | `/api/v1/memory/query` | `question,limit?,type?` | `{ok,mode,answer,evidence[],note?,model?}` |
-| POST | `/api/v1/decision/answer` | `question,options?,selected?,answer?,rationale?,id?` | `{ok,id,uri,path}` |
-| POST | `/api/v1/decisions` | 决策记录（插件直写） | `{ok,id,uri,path}` |
-| POST | `/api/v1/capture` | `sessionId,turn,cwd,messages[]` | `{ok,stored,path,redacted[]}` |
-| POST | `/api/v1/distill` | `text,source?,max?` | `{ok,entries[],note?}` |
+| POST | `/api/v1/memory/forget` | `uri,confirm:true` | `{ok,uri,spaceId}` |
+| POST | `/api/v1/memory/overview` | — | `{ok,content,spaceId}` |
+| POST | `/api/v1/memory/reflect` | `question,limit?,type?` | `{ok,mode,answer,evidence[],note?,model?,spaceId}` |
+| POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,limit?,maxChars?,type?,layer?` | `{ok,mode,total,count,entries[],text,truncated,fallback,scope,soul,note?,spaceId}` |
+| POST | `/api/v1/memory/soul` | `layer?` | `{ok,soul:{...},spaceId}` |
+| POST | `/api/v1/memory/soul/write` | `content,layer?` | `{ok,merged,exists,charCount,updated,model,spaceId}`（服务器 agent 合并） |
+| POST | `/api/v1/decision/solve` | `question,options,context?,limit?,timeout?` | `{ok,selected,answer,rationale,confidence,evidence[],model,searchMode,spaceId}`（不落库） |
+| POST | `/api/v1/capture` | `sessionId,turn?,cwd?,title?,source?,messages[]` | `{ok,stored,path,redacted[],note?,distilled?,spaceId}` |
 | GET/POST | `/admin/api/users` | GET 列表；POST `{action:create\|delete\|rotate\|change-password,…}` | `{ok,users[]}` / `{ok,user,password,token}` |
 
-服务端 agent 决策只在 admin 域：`POST /admin/api/decision/solve`；未启用 agent 时返回错误。
-`/api/v1/memory/query` 仍降级为 `mode: "retrieval"` + `note`。DSH 客户端的 `dsh_decision_ask`
-只在本地会话里决策，最后调 `/api/v1/decision/answer` 落盘，不调用服务端决策 REST。
+服务端 agent 决策：client 域 `POST /api/v1/decision/solve` 只返回结论、不落库；
+后台 `POST /admin/api/decision/solve` 才会写决策记录（未启用 agent 时均返回错误）。
+`/api/v1/memory/reflect` 仍降级为 `mode: "retrieval"` + `note`。
+client 域**不再开放** `decisions`、`decision/answer`、`distill`：决策档案与蒸馏属于服务端内部能力
+（后台空间蒸馏产出待审批草稿）。
 
 ## 6. MCP-HTTP（`POST /mcp`）
 
-官方 SDK FastMCP 的 Streamable HTTP，需 `Accept: application/json, text/event-stream`；
-client 域，Bearer API key 鉴权；空间由 URL/请求头选择。工具名与 DSH 侧一致（**不带 `dsh_` 前缀**）：
+官方 SDK `FastMCP` 的 Streamable HTTP，跑在本进程内（`mcp_sdk.py` 定义工具、`mcp_http.py` 提供
+`call_tool` 实现），client 域、Bearer API key 鉴权、空间由 URL/请求头选择。
 
-| 工具 | 说明 |
-| --- | --- |
-| `memory_search` `memory_read` `memory_list` `memory_write` `memory_edit` `memory_forget` | 6 个基础记忆操作 |
-| `memory_query` | 服务器 agent 召回（检索证据 + LLM 回答；未启用时降级检索） |
-| `decision_answer` | 记录一条决策答案（不调用 LLM） |
+- 端点：`POST /mcp`；无状态（不返回 `Mcp-Session-Id`），JSON 响应，通知返回 202。
+- 工具（7 个）：`memory_search / read / list / write / edit / forget / reflect`；
+  写工具没有 `layer` 参数，只能落 `self` 层；决策/蒸馏不开放给 MCP。
+- 业务失败也置 `isError:true`；凭证/空间错误在 middleware 阶段返回 `{ok:false,error}`。
 
-> 服务端决策工具 `decision_ask` 已删除；服务端决策属于 admin 域 `POST /admin/api/decision/solve`。
-
-```bash
-curl -X POST http://127.0.0.1:31799/mcp \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -H 'accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-工具结果在 `result.content[0].text`（JSON 字符串）；业务失败看 `text` 里的 `ok:false`，
-不要拿 `isError` 当业务失败依据。
-
-MCP 客户端配置示例：
-
-```json
-{"mcpServers":{"sg-mem":{"type":"http","url":"http://127.0.0.1:31799/mcp",
-  "headers":{"Authorization":"Bearer sgm_xxx"}}}}
-```
-
-> 只支持 stdio 的客户端请用独立项目 `sg-mem-cli`（`sg-mem mcp`），它读同一份客户端配置。
+完整契约、工具参数、错误语义与已知缺口见 [`mcp-http.md`](mcp-http.md)。
 
 ## 7. 网页
 
@@ -270,12 +253,13 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
     README.md  AGENTS.md  RESOURCE_POLICY.md
     rules/{README,experience,wiki,distill}.md
     user/<user_id>/          self 层
-      MEMORY.md
+      MEMORY.md  SOUL.md
       memories/{preferences,entities,events,experiences}/
       resources/{notes,inbox,...}/
       decisions/  captures/YYYY-MM-DD.jsonl  skills/
     public/                  space 层
-      MEMORY.md  memories/  resources/{notes,inbox,wiki,...}/
+      MEMORY.md  SOUL.md
+      memories/  resources/{notes,inbox,wiki,...}/
       decisions/  skills/
   volumes/                   可选：自定义空间根（系统管理员迁移）
   trash/spaces/<id>-<ts>/    回收站（路径/保留期可配）
@@ -324,7 +308,7 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
 - 向量缓存落在 `<data_root>/state/vectors/<space_id>.json`，缓存键带来源前缀（`local:` / `remote:`）；换模型自动失效重建，没有独立索引需要维护。
 | 对话自动捕获 | `capture.enabled: true`（默认） |
 | 捕获自动蒸馏成记忆 | `capture.autoDistill: true` + `llm` |
-| 服务器 agent（admin 决策 / `memory_query`） | `agent.enabled: true` + `baseURL`/`model` |
+| 服务器 agent（admin 决策 / `memory_reflect`） | `agent.enabled: true` + `baseURL`/`model` |
 
 所有 client 请求必须带 API key，并按 §1.2 选择空间。
 
@@ -339,7 +323,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端：lint + 23 �
 | --- | --- |
 | `401 unauthorized` | 缺 `Authorization` 或 API key 无效/过期/撤销 |
 | `400 space_required` | 多空间 key 未带 `X-SG-MEM-Space` / `?space=` |
-| `memory_query` 返回 `mode: retrieval` | `agent` 未启用或缺 `baseURL`/`model`；看 `note` |
+| `memory_reflect` 返回 `mode: retrieval` | `agent` 未启用或缺 `baseURL`/`model`；看 `note` |
 | `decision_solve` 报「服务器 agent 未启用」 | 同上；服务端决策必须有 LLM |
 | 检索只有关键词 | `embedding.enabled=false`、本地模型未下载或嵌入服务不可达（`note` 里有原因） |
 | `/setup` 打不开 | 已废弃，恒 302 到 `/admin`；配置请到后台「设置」页 |

@@ -51,7 +51,7 @@ DSH 插件(9 工具) / sg-mem-cli(stdio MCP) / 其他 agent(MCP-HTTP)
           ├─ memory_store    Markdown + front-matter + MEMORY.md 重建
           ├─ search_store    关键词打分（+可选向量融合，失败降级）
           ├─ capture/distill 每轮捕获 JSONL；LLM 抽记忆（可选）
-          ├─ agent           memory_query / decision_solve（LLM 可选）
+          ├─ agent           memory_reflect / decision_solve（LLM 可选）
           ├─ users           原生多租户目录 + 双凭证 SHA-256
           └─ webui           服务端渲染单页 /admin
                     │
@@ -131,7 +131,7 @@ CLI / SDK(Go/Py/TS) / Web Studio / MCP 客户端
 | 结果 | uri/type/title/tags/score/keywordScore/vectorScore/snippet | 命中 URI + 摘要/概览 + 相关度，支持按需读 L2、媒体内联 |
 | 权限过滤 | 用户目录天然隔离 | 检索时按 ACL 过滤（资源可跨用户共享） |
 | 降级 | 向量失败 → 纯关键词 + `note`（不报错） | 模型不可用时检索能力受限（部署即依赖 embedding） |
-| 质量手段 | LLM 侧补语义：`memory_recall` / `agent.memory_query` | 服务端内置：意图改写、分层摘要、rerank、检索统计 |
+| 质量手段 | LLM 侧补语义：`memory_recall` / `agent.memory_reflect` | 服务端内置：意图改写、分层摘要、rerank、检索统计 |
 
 **评价**：sg-mem 做到「找得到」，OpenViking 做到「排得准」。sg-mem 把语义理解推给调用方（DSH 会话/agent），因此服务端可以零模型运行；OpenViking 把语义放在服务端，代价是必须配模型。
 

@@ -1,7 +1,7 @@
 # sg-mem 管理台 API（admin）
 
 > 面向管理台页面与运维脚本。契约版本 `0.6.0`。
-> client API 见 [client-api.md](client-api.md)；数据布局见 [server.md](server.md)；
+> client API 见 [client-api.md](client-api.md)；MCP-HTTP 见 [mcp-http.md](mcp-http.md)；数据布局见 [server.md](server.md)；
 > 空间模型见 [design.md](design.md)。
 
 ## 0. 鉴权
@@ -58,6 +58,25 @@
 | GET | `/admin/api/spaces/{id}/rules/{name}` | 成员 | 正文 |
 | PUT | `/admin/api/spaces/{id}/rules/{name}` | owner/admin | `{content}`；旧版本存 `state/rule_history/` |
 | GET | `/admin/api/spaces/{id}/rules/{name}/history` | owner/admin | 历史版本列表 |
+
+### 人物画像（soul）
+
+| 方法 | 路径 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/admin/api/spaces/{id}/soul?layer=self\|space&userId=` | 成员 | 画像 + `canEdit`；`self` 默认本人，owner/admin 可带 `userId` 看他人 |
+| PUT | `/admin/api/spaces/{id}/soul` | self：本人 `write`；space：owner/admin | `{content,layer?,userId?,mode?,expectedUpdated?}` |
+| GET | `/admin/api/spaces/{id}/soul/history?layer=&userId=` | 成员 | 版本列表（最近 20 版） |
+| GET | `/admin/api/spaces/{id}/soul/history/{name}?layer=&userId=` | 成员 | 版本正文 |
+| POST | `/admin/api/spaces/{id}/soul/rollback` | 同 PUT | `{name,layer?,userId?,expectedUpdated?}` |
+
+- `mode`：`replace`（默认，直接覆盖；空 `content` 清空）/ `merge`（服务器 agent 合并）。
+- `expectedUpdated`：期望的 `soul.updated`；不一致返回 `409 conflict`（乐观锁）。
+- `layer=space` 只允许 owner/admin 编辑；普通成员可读。`layer=self` 编辑他人需 owner/admin。
+- 审计 `space.soul.replace` / `space.soul.merge` / `space.soul.rollback`，`target=layer:userId`。
+- 每次写入前把旧稿存到 `<space_dir>/.state/soul_history/<layer>-<userId>/`，保留最近 20 版；
+  rollback 也走同一路径。
+- 同一层画像的读-改-写有进程内串行锁（合并/覆盖/回滚共用），避免并发丢更新。
+- 画像是静态性格/语气，不是记忆；不进入检索/蒸馏/`MEMORY.md`。
 
 ### 密钥
 

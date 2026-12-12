@@ -127,20 +127,6 @@ class CaptureHttpTests(unittest.TestCase):
         self.assertTrue(os.path.exists(result.json()["path"]))
         self.assertIn(os.path.join("user", self.admin["id"], "captures"), result.json()["path"])
 
-    def test_distill_endpoint_with_fake_llm(self) -> None:
-        original = distill.llm.chat
-        original_ready = distill.llm.llm_ready
-        distill.llm.chat = lambda config, messages, timeout=60.0: '[{"type":"event","title":"上线","content":"服务已上线","tags":["运维"]}]'
-        distill.llm.llm_ready = lambda config: (True, "")
-        try:
-            result = self.client.post("/api/v1/distill", json={"text": "今天服务上线了", "source": "test"}, headers=self.headers)
-        finally:
-            distill.llm.chat = original
-            distill.llm.llm_ready = original_ready
-        self.assertEqual(result.status_code, 200)
-        self.assertTrue(result.json()["written"], result.json())
-        self.assertEqual(result.json()["written"][0]["title"], "上线")
-
 
 if __name__ == "__main__":
     unittest.main()

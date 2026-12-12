@@ -79,7 +79,7 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {"uri": {"type": "string"}, "confirm": {"type": "boolean"}}, "required": ["uri", "confirm"]},
     },
     {
-        "name": "memory_query",
+        "name": "memory_reflect",
         "description": "服务器端记忆 agent 召回：检索证据并（agent 可用时）由服务器 LLM 给出综合回答；未启用时降级为检索结果。",
         "inputSchema": {
             "type": "object",
@@ -87,24 +87,6 @@ TOOLS: list[dict[str, Any]] = [
                 "question": {"type": "string"},
                 "limit": {"type": "number"},
                 "type": {"type": "string"},
-            },
-            "required": ["question"],
-        },
-    },
-    {
-        "name": "decision_answer",
-        "description": "记录一条决策答案（不调用 LLM）：把问题、选项、选择/回答、理由落库为决策记录。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "question": {"type": "string"},
-                "options": {"type": "array", "items": {"type": "string"}},
-                "selected": {"type": ["string", "array"], "items": {"type": "string"}},
-                "answer": {"type": ["string", "array"], "items": {"type": "string"}},
-                "rationale": {"type": "string"},
-                "confidence": {"type": "number"},
-                "id": {"type": "string"},
-                "layer": {"type": "string", "enum": ["self", "space"], "description": "默认 self"},
             },
             "required": ["question"],
         },
@@ -117,7 +99,7 @@ def tool_result(payload: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": payload.get("ok") is False}
 
 
-WRITE_TOOLS = {"memory_write", "memory_edit", "memory_forget", "decision_answer"}
+WRITE_TOOLS = {"memory_write", "memory_edit", "memory_forget"}
 
 
 def _vectors_path(config: dict[str, Any], space_id: str) -> str:
@@ -170,13 +152,9 @@ def call_tool(ctx: access.SpaceIdentity, name: str, args: dict[str, Any],
         if entry["layer"] == memory_store.LAYER_SELF and entry["author"] != ctx.user_id:
             return {"ok": False, "message": "key 不能代删他人个人层记忆"}
         return memory_store.forget_entry(ctx.space_dir, args)
-    if name == "memory_query":
-        return agent.memory_query(ctx.space_dir, args, effective, libraries,
+    if name == "memory_reflect":
+        return agent.memory_reflect(ctx.space_dir, args, effective, libraries,
                                   _vectors_path(config, ctx.space_id))
-    if name == "decision_answer":
-        layer = access.write_layer(ctx, args.get("layer"))
-        return agent.record_answer(ctx.space_dir, args, layer=layer, author=ctx.user_id,
-                                   author_name=ctx.user_name)
     raise ValueError(f"未知工具：{name}")
 
 

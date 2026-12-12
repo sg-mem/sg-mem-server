@@ -82,7 +82,7 @@ python3 server/memory_server.py --data-dir ~/sg-mem --reset-admin-password admin
 | 存储目录 | `dataDir` | 启动参数 `--data-dir` 决定 | 数据根目录；每个空间是 `<data>/spaces/<space_id>/`，空间内分 `user/<uid>/` 与 `public/` |
 | 检索方式 | `embedding.enabled` + `baseURL` + `model` | 关闭 | 关闭＝本程序内置关键词检索（零外部依赖）；开启＝OpenAI 兼容 `/embeddings`（可指向本机 Ollama/LM Studio，也可远程） |
 | LLM | `llm.baseURL` / `model` / `apiKey` 或 `apiKeyEnv` | 关闭 | 用于 Agent Bot、自动蒸馏；密钥建议填环境变量名 |
-| Agent Bot | `agent.enabled`（地址/模型回退 `llm`） | 关闭 | 开启后 `/api/v1/memory/query` 走 LLM 综合，失败降级为检索 |
+| Agent Bot | `agent.enabled`（地址/模型回退 `llm`） | 关闭 | 开启后 `/api/v1/memory/reflect` 走 LLM 综合，失败降级为检索 |
 | 对话捕获 | `capture.enabled` | 开 | 捕获只落脱敏原文 JSONL |
 | 自动蒸馏 | `capture.autoDistill` | 关 | 需要 LLM；失败不影响捕获 |
 | 管理员账号 | `adminName` / `adminPassword` | 不改 | 填写则更新当前管理员账号/密码 |

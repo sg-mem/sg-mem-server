@@ -9,11 +9,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 import access
+import agent
 import distill
 import memory_store
 import providers
 import registry
 import settings as space_settings
+import soul
 import storage
 from auth import (SessionContext, require_session, require_system_admin,
                   resolve_space_scope)
@@ -449,6 +451,124 @@ async def space_stats(request: Request, space_id: str,
                                        access.visible_user_ids(identity.space_dir, identity))
     stats["members"] = len(registry.list_members(_data_root(request), space_id))
     return {"ok": True, "stats": stats}
+
+
+# ---- 人物画像（soul） ----
+
+
+def _soul_target(request: Request, identity: access.SpaceIdentity, space_id: str,
+                 layer: str, user_id: str | None) -> tuple[str, bool]:
+    """解析要操作哪一层的画像，并返回 (目标用户 id, 当前会话能否编辑)。"""
+    if layer not in soul.LAYERS:
+        raise invalid_argument("layer 只能是 self 或 space")
+    if layer == "space":
+        return identity.user_id, identity.is_manager
+    target = str(user_id or identity.user_id)
+    if target != identity.user_id:
+        _manager(identity)
+        if registry.member_of(_data_root(request), space_id, target) is None:
+            raise not_found(f"成员不存在：{target}")
+        return target, True
+    return target, identity.can_write
+
+
+@router.get("/spaces/{space_id}/soul")
+async def get_space_soul(request: Request, space_id: str, layer: str = "self",
+                         userId: str | None = None,
+                         session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    target, can_edit = _soul_target(request, identity, space_id, layer, userId)
+    return {"ok": True, "soul": soul.read_soul(identity.space_dir, layer, target),
+            "layer": layer, "targetUserId": target, "canEdit": can_edit}
+
+
+@router.put("/spaces/{space_id}/soul")
+async def put_space_soul(request: Request, space_id: str,
+                         session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    body = await json_body(request)
+    layer = str(body.get("layer") or "self")
+    target, can_edit = _soul_target(request, identity, space_id, layer, body.get("userId"))
+    if not can_edit:
+        raise forbidden("没有编辑该人物画像的权限")
+    with soul.locked(identity.space_dir, layer, target):
+        current = soul.read_soul(identity.space_dir, layer, target)
+        expected = body.get("expectedUpdated")
+        if expected and expected != current.get("updated"):
+            raise ApiError("conflict", "画像已被更新，请刷新后重试")
+        mode = str(body.get("mode") or "replace").lower()
+        if mode == "replace":
+            result = soul.write_soul(identity.space_dir, layer, target, body.get("content"))
+            action = "space.soul.replace"
+        elif mode == "merge":
+            effective = providers.config_for_space(identity.space or {}, _config(request))
+            result = agent.merge_soul(identity.space_dir, layer, target, body.get("content"), effective)
+            action = "space.soul.merge"
+        else:
+            raise invalid_argument("mode 只能是 replace 或 merge")
+    if not result.get("ok"):
+        return result_response(result)
+    registry.audit(_data_root(request), actor_kind="admin_session",
+                   actor_user_id=session.user_id, space_id=space_id,
+                   action=action, target=f"{layer}:{target}",
+                   detail={"mode": mode, "charCount": result.get("charCount"),
+                           "model": result.get("model")})
+    return result_response({**result, "mode": mode, "layer": layer,
+                            "targetUserId": target,
+                            "soul": soul.read_soul(identity.space_dir, layer, target)})
+
+
+@router.get("/spaces/{space_id}/soul/history")
+async def get_soul_history(request: Request, space_id: str, layer: str = "self",
+                           userId: str | None = None,
+                           session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    target, can_edit = _soul_target(request, identity, space_id, layer, userId)
+    return {"ok": True, "versions": soul.list_history(identity.space_dir, layer, target),
+            "layer": layer, "targetUserId": target, "canEdit": can_edit}
+
+
+@router.get("/spaces/{space_id}/soul/history/{name}")
+async def get_soul_version(request: Request, space_id: str, name: str, layer: str = "self",
+                           userId: str | None = None,
+                           session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    target, can_edit = _soul_target(request, identity, space_id, layer, userId)
+    version = soul.read_version(identity.space_dir, layer, target, name)
+    if version is None:
+        raise not_found(f"画像版本不存在：{name}")
+    return {"ok": True, "version": version, "layer": layer,
+            "targetUserId": target, "canEdit": can_edit}
+
+
+@router.post("/spaces/{space_id}/soul/rollback")
+async def rollback_soul(request: Request, space_id: str,
+                        session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    body = await json_body(request)
+    layer = str(body.get("layer") or "self")
+    target, can_edit = _soul_target(request, identity, space_id, layer, body.get("userId"))
+    if not can_edit:
+        raise forbidden("没有编辑该人物画像的权限")
+    name = str(body.get("name") or "")
+    version = soul.read_version(identity.space_dir, layer, target, name)
+    if version is None:
+        raise not_found(f"画像版本不存在：{name}")
+    with soul.locked(identity.space_dir, layer, target):
+        current = soul.read_soul(identity.space_dir, layer, target)
+        expected = body.get("expectedUpdated")
+        if expected and expected != current.get("updated"):
+            raise ApiError("conflict", "画像已被更新，请刷新后重试")
+        result = soul.write_soul(identity.space_dir, layer, target, version["content"])
+    if not result.get("ok"):
+        return result_response(result)
+    registry.audit(_data_root(request), actor_kind="admin_session",
+                   actor_user_id=session.user_id, space_id=space_id,
+                   action="space.soul.rollback", target=f"{layer}:{target}",
+                   detail={"name": name, "charCount": result.get("charCount")})
+    return result_response({**result, "layer": layer, "targetUserId": target,
+                            "version": name,
+                            "soul": soul.read_soul(identity.space_dir, layer, target)})
 
 
 # ---- 空间规则 ----

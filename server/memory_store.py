@@ -33,6 +33,8 @@ import shutil
 import threading
 from typing import Any
 
+import scope as scope_utils
+
 LAYER_SELF = "self"
 LAYER_SPACE = "space"
 
@@ -181,6 +183,7 @@ EXTRA_META_KEYS = (
     "derived", "sources", "distilledAt", "model", "confidence",
     "reviewStatus", "reviewedBy", "reviewedAt", "autoPublished", "publishedAt",
     "rulesVersion", "rejectedReason", "layer",
+    "server", "pwd", "projectId",
 )
 
 
@@ -466,6 +469,9 @@ def _read_entry_file(path: str, uri: str, *, layer: str, author: str | None,
         "rulesVersion": str(meta.get("rulesVersion")) if meta.get("rulesVersion") else None,
         "distilledAt": str(meta.get("distilledAt")) if meta.get("distilledAt") else None,
         "publishedAt": str(meta.get("publishedAt")) if meta.get("publishedAt") else None,
+        "server": str(meta.get("server")) if meta.get("server") else None,
+        "pwd": str(meta.get("pwd")) if meta.get("pwd") else None,
+        "projectId": str(meta.get("projectId")) if meta.get("projectId") else None,
         "body": body,
         "size": info.st_size,
     }
@@ -590,7 +596,7 @@ def write_entry(space_root: str, payload: dict[str, Any], *,
                 layer: str = LAYER_SELF, author: str, author_name: str | None = None) -> dict[str, Any]:
     entry_type = str(payload.get("type") or "note")
     if entry_type not in WRITABLE_TYPES:
-        return {"ok": False, "message": f"type 只接受 {' / '.join(WRITABLE_TYPES)}（decision 由 decision_answer 写）。"}
+        return {"ok": False, "message": f"type 只接受 {' / '.join(WRITABLE_TYPES)}（decision 由 decision/solve 写）。"}
     title = str(payload.get("title") or "").strip()
     if title == "":
         return {"ok": False, "message": "title 不能为空。"}
@@ -632,7 +638,16 @@ def write_entry(space_root: str, payload: dict[str, Any], *,
         meta["confidence"] = confidence
     if links:
         meta["links"] = links
-    meta.update(_extra_meta(payload))
+    extra = _extra_meta(payload)
+    if payload.get("project_id") is not None and "projectId" not in extra:
+        extra["projectId"] = payload["project_id"]
+    if "server" in extra:
+        extra["server"] = scope_utils.normalize_server(extra["server"])
+    if "pwd" in extra:
+        extra["pwd"] = scope_utils.canonical_pwd(extra["pwd"])
+    if "projectId" in extra:
+        extra["projectId"] = scope_utils.normalize_project(extra["projectId"])
+    meta.update(extra)
     body = "" if content == "" else (content if content.startswith("#") else f"# {title}\n\n{content}")
     with _LOCK:
         _atomic_write(path, render_frontmatter(meta, body))

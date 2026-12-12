@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -70,6 +71,87 @@ class SpacesApiTests(unittest.TestCase):
             f"/admin/api/spaces/{self.space_id}/members/{member['user']['id']}")
         self.assertTrue(removed.json()["ok"], removed.text)
         self.assertEqual(len(registry.list_members(self.config["data_dir"], self.space_id)), 1)
+
+    def test_soul_admin_replace_and_conflict(self) -> None:
+        empty = self.client.get(f"/admin/api/spaces/{self.space_id}/soul").json()
+        self.assertTrue(empty["ok"], empty)
+        self.assertFalse(empty["soul"]["exists"])
+        self.assertTrue(empty["canEdit"])
+
+        saved = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                json={"content": "# 人物画像\n\n语气直接。"})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        body = saved.json()
+        self.assertTrue(body["soul"]["exists"], body)
+        updated = body["soul"]["updated"]
+
+        conflict = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                   json={"content": "x", "expectedUpdated": "2000-01-01T00:00:00+08:00"})
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertEqual(conflict.json()["error"], "conflict")
+
+        cleared = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                  json={"content": "", "expectedUpdated": updated})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertFalse(cleared.json()["soul"]["exists"])
+
+    def test_soul_history_and_rollback(self) -> None:
+        first = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                json={"content": "# 人物画像\n\n第一版"}).json()
+        second = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                 json={"content": "# 人物画像\n\n第二版"}).json()
+        history = self.client.get(f"/admin/api/spaces/{self.space_id}/soul/history").json()
+        self.assertTrue(history["ok"], history)
+        self.assertGreaterEqual(len(history["versions"]), 1)
+        name = history["versions"][0]["name"]
+        version = self.client.get(f"/admin/api/spaces/{self.space_id}/soul/history/{name}").json()
+        self.assertIn("第一版", version["version"]["content"])
+
+        conflict = self.client.post(f"/admin/api/spaces/{self.space_id}/soul/rollback",
+                                    json={"name": name, "expectedUpdated": "2000-01-01T00:00:00+08:00"})
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+
+        restored = self.client.post(f"/admin/api/spaces/{self.space_id}/soul/rollback",
+                                    json={"name": name,
+                                          "expectedUpdated": second["soul"]["updated"]})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertIn("第一版", restored.json()["soul"]["content"])
+        self.assertEqual(first["soul"]["charCount"], restored.json()["soul"]["charCount"])
+
+    def test_soul_admin_merge_requires_agent(self) -> None:
+        response = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                   json={"content": "补充", "mode": "merge"})
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("未启用", response.json()["message"])
+
+    def test_soul_admin_merge_mocked(self) -> None:
+        with mock.patch("agent.merge_soul",
+                        return_value={"ok": True, "exists": True, "charCount": 3,
+                                      "updated": "2026-12-13T00:00:00+08:00",
+                                      "merged": True, "model": "stub"}):
+            response = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                       json={"content": "补充", "mode": "merge"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["merged"])
+        self.assertEqual(response.json()["mode"], "merge")
+
+    def test_soul_space_editing_requires_manager(self) -> None:
+        member = create_user_with_member(self.config, "soul-writer", self.space_id,
+                                         role="writer", memory_access="self")
+        self.client.post("/admin/api/auth/logout")
+        login(self.client, "soul-writer", "user-pass-123")
+        read_space = self.client.get(f"/admin/api/spaces/{self.space_id}/soul",
+                                     params={"layer": "space"}).json()
+        self.assertTrue(read_space["ok"], read_space)
+        self.assertFalse(read_space["canEdit"])
+        denied = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                 json={"content": "团队画像", "layer": "space"})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        own = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                              json={"content": "# 我的画像"})
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertIn("我的画像", own.json()["soul"]["content"])
+        self.assertEqual(member["spaceId"], self.space_id)
 
     def test_normal_user_only_sees_own_spaces(self) -> None:
         other = registry.create_space(self.config["data_dir"], self.admin["id"], "管理员的另一个空间")

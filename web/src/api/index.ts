@@ -31,6 +31,11 @@ import type {
   SpaceDetail,
   SpaceList,
   SpaceProviderState,
+  SoulDetail,
+  SoulHistory,
+  SoulRollbackResult,
+  SoulSaveResult,
+  SoulVersionDetail,
   TrashList,
 } from './types'
 
@@ -124,8 +129,8 @@ export async function readMemory(uri: string): Promise<MemoryEntry> {
   return data
 }
 
-export async function queryMemory(question: string, limit = 8): Promise<QueryResult> {
-  const { data } = await http.post<QueryResult>('/memory/query', { question, limit })
+export async function reflectMemory(question: string, limit = 8): Promise<QueryResult> {
+  const { data } = await http.post<QueryResult>('/memory/reflect', { question, limit })
   return data
 }
 
@@ -255,6 +260,69 @@ export async function saveRule(
   content: string,
 ): Promise<{ ok: boolean; rule: RuleDetail }> {
   const { data } = await http.put(`/spaces/${id}/rules/${name}`, { content })
+  return data
+}
+
+// ---- 人物画像（soul） ----
+
+export async function fetchSoul(
+  spaceId: string,
+  layer: 'self' | 'space' = 'self',
+  userId?: string,
+): Promise<SoulDetail> {
+  const { data } = await http.get<SoulDetail>(`/spaces/${spaceId}/soul`, {
+    params: { layer, userId },
+  })
+  return data
+}
+
+export async function saveSoul(
+  spaceId: string,
+  payload: {
+    content: string
+    layer?: 'self' | 'space'
+    mode?: 'replace' | 'merge'
+    userId?: string
+    expectedUpdated?: string | null
+  },
+): Promise<SoulSaveResult> {
+  const { data } = await http.put<SoulSaveResult>(`/spaces/${spaceId}/soul`, payload)
+  return data
+}
+
+export async function fetchSoulHistory(
+  spaceId: string,
+  layer: 'self' | 'space' = 'self',
+  userId?: string,
+): Promise<SoulHistory> {
+  const { data } = await http.get<SoulHistory>(`/spaces/${spaceId}/soul/history`, {
+    params: { layer, userId },
+  })
+  return data
+}
+
+export async function fetchSoulVersion(
+  spaceId: string,
+  name: string,
+  layer: 'self' | 'space' = 'self',
+  userId?: string,
+): Promise<SoulVersionDetail> {
+  const { data } = await http.get<SoulVersionDetail>(`/spaces/${spaceId}/soul/history/${name}`, {
+    params: { layer, userId },
+  })
+  return data
+}
+
+export async function rollbackSoul(
+  spaceId: string,
+  payload: {
+    name: string
+    layer?: 'self' | 'space'
+    userId?: string
+    expectedUpdated?: string | null
+  },
+): Promise<SoulRollbackResult> {
+  const { data } = await http.post<SoulRollbackResult>(`/spaces/${spaceId}/soul/rollback`, payload)
   return data
 }
 

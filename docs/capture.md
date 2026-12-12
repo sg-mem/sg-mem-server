@@ -14,7 +14,8 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/v1/capture�
 - **谁落盘**：服务端（唯一写入者）。插件只发 HTTP，不写记忆库。
 - **谁脱敏**：服务端 `redact.py`（SK/AWS/Bearer/GitHub/私钥/密码等 → `[REDACTED:*]`）。
 - **蒸馏**：默认关。`llm.enabled=true` 且 `capture.autoDistill=true` 才在捕获后自动跑；
-  手动走 `/api/v1/distill`。失败只加 `note`，不影响捕获。
+  手动蒸馏走后台空间蒸馏（`POST /admin/api/spaces/{id}/distill`，产出待审批草稿）。
+  client 域不开放 `/api/v1/distill`。失败只加 `note`，不影响捕获。
 
 ## 事件与消息提取
 
@@ -54,13 +55,13 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/v1/capture�
 ```
 
 - 捕获文件不参与 `memory_search`（原文是证据层，不是提炼后的记忆）；
-  需要时人工/脚本读 JSONL，或调 `/api/v1/distill` 提炼成条目。
+  需要时人工/脚本读 JSONL，或由后台空间蒸馏/内部流程提炼成条目（client 不开放 `/api/v1/distill`）。
 - `.state/vectors.json` 不索引 captures，避免把原始对话当记忆污染检索。
 
 ## 客户端纪律
 
 - **冷启动保护**：只捕获插件启动之后的事件（恢复会话不倒灌历史）。
-- **跳过记忆库会话**：决策会话的产出由 `decision_answer` 写决策记录，不当对话捕获。
+- **跳过记忆库会话**：决策会话的产出由决策流程记录，不当对话捕获。
 - **失败不阻断**：上报失败只 warn（60s 节流），会话照常。
 - **开关**：设置页暂未暴露，配置里 `captureEnabled: false` 可关（重启宿主生效）。
 

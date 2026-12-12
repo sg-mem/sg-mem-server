@@ -63,7 +63,10 @@ web/                 管理台前端（Vue 3 + Vite + Element Plus）
   tests/             vitest（api 客户端、会话 store、路由 base）
 docs/
   design.md          架构 / 数据模型 / REST 与 MCP 契约
-  client-api.md      客户端 API 参考（请求/响应/错误码/降级/MCP 工具）
+  client-api.md      客户端 REST API 参考（请求/响应/错误码/降级）
+  mcp-http.md        MCP-HTTP（POST /mcp）契约与工具清单
+  recall.md          会话开始召回：机制对比、作用域与路线图
+  soul.md            人物画像（性格/语气）的存储、接口、召回与注入
   admin-api.md       管理台 API 参考（登录/用户/配置/重启/服务端决策/记忆检索）
   frontend.md        管理台前端方案与实施记录（Vue 3 + Element Plus）
   capture.md         对话自动捕获
@@ -77,9 +80,9 @@ docs/
   spaces/<space_id>/
     README.md AGENTS.md RESOURCE_POLICY.md rules/
     user/<uid>/                    self 层
-      MEMORY.md memories/ resources/ decisions/ captures/ skills/
+      MEMORY.md SOUL.md memories/ resources/ decisions/ captures/ skills/
     public/                        space 层
-      MEMORY.md memories/ resources/ decisions/ skills/
+      MEMORY.md SOUL.md memories/ resources/ decisions/ skills/
   volumes/                         可选：自定义空间根
   trash/spaces/<id>-<ts>/          回收站（路径/保留期可配）
   state/vectors/<space_id>.json    向量缓存
@@ -108,7 +111,7 @@ systemctl --user enable --now sg-mem
 ## 网页管理台与首次配置
 
 - 管理台：`http://127.0.0.1:31799/admin`（管理员账号 + 登录密码，含概览、检索、Agent Bot、服务器决策、用户、设置）。
-- MCP-HTTP：`POST /mcp`（8 个工具，见 [`docs/client-api.md`](docs/client-api.md) §8）。
+- MCP-HTTP：`POST /mcp`（7 个工具，见 [`docs/mcp-http.md`](docs/mcp-http.md)）。
 - 服务端 agent bot 的工具规划：见 [`docs/agent-bot.md`](docs/agent-bot.md)（**规划稿**）。
 - 首次配置：**没有独立安装向导**（`/setup` 已废弃，现 302 跳 `/admin`）。
   打开 `/admin` 先初始化管理员 → 登录 → 概览页「完善信息」清单逐项点「去设置」→ 保存即自重启生效。
@@ -141,11 +144,13 @@ systemctl --user enable --now sg-mem
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/health` | 轻量健康检查（公开） |
-| POST | `/api/v1/memory/{write,read,edit,search,list,forget,overview,query}` | 记忆 CRUD、检索与 agent 召回 |
-| POST | `/api/v1/decisions`、`/api/v1/decision/answer` | 决策记录与答案落盘（客户端本地决策） |
+| GET | `/api/v1/spaces`、`/api/v1/space` | key 可访问的空间 / 当前空间 |
+| POST | `/api/v1/memory/{write,read,edit,search,list,forget,overview,share,reflect,recall,soul}` | 记忆 CRUD、共享、检索、agent 召回与会话开始召回、人物画像 |
+| POST | `/api/v1/decision/solve` | 服务器端决策（检索记忆 + LLM 选择，只返回结论） |
 | POST | `/api/v1/capture` | 对话自动捕获（插件 turn/end 上报） |
-| POST | `/api/v1/distill` | 用 LLM 把原文蒸馏成记忆 |
-| POST | `/mcp` | MCP-HTTP（官方 SDK，Streamable HTTP） |
+| POST | `/mcp` | MCP-HTTP（官方 SDK，Streamable HTTP；见 [`docs/mcp-http.md`](docs/mcp-http.md)） |
+
+决策记录/答案、原文蒸馏不开放给 client（内部/后台能力）；字段级契约见 [`docs/client-api.md`](docs/client-api.md)。
 
 **admin API**（仅后台管理员账号密码登录换发的 session）：
 
@@ -158,7 +163,7 @@ systemctl --user enable --now sg-mem
 | GET/POST | `/admin/api/config`、POST `/admin/api/restart` | 配置与重启（admin） |
 | GET | `/admin/api/{health,stats}` | 完整健康与状态（admin） |
 
-旧路径（`/api/*`、`/api/admin/*`、`/api/setup/*`）已删除。client 契约见 [`docs/client-api.md`](docs/client-api.md)，管理台契约见 [`docs/admin-api.md`](docs/admin-api.md)；架构层面见 [`docs/design.md`](docs/design.md) §5、§7。
+旧路径（`/api/*`、`/api/admin/*`、`/api/setup/*`）已删除。client 契约见 [`docs/client-api.md`](docs/client-api.md)，MCP-HTTP 契约见 [`docs/mcp-http.md`](docs/mcp-http.md)，管理台契约见 [`docs/admin-api.md`](docs/admin-api.md)；架构层面见 [`docs/design.md`](docs/design.md) §5、§7。
 
 ## 配置
 

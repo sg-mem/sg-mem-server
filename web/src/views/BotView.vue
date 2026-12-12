@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { ChatDotRound, MagicStick } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
-import { queryMemory } from '@/api'
+import { reflectMemory } from '@/api'
 import type { QueryResult } from '@/api/types'
 
 const SUMMARY_QUESTION = '请总结这个记忆库当前的核心内容（偏好、实体、事件、经验、决策）。'
@@ -23,7 +23,7 @@ async function ask(summary: boolean): Promise<void> {
   error.value = ''
   result.value = null
   try {
-    result.value = await queryMemory(text, 8)
+    result.value = await reflectMemory(text, 8)
   } catch (err) {
     error.value = err instanceof Error ? err.message : '请求失败'
   } finally {

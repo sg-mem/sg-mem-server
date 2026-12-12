@@ -1,4 +1,4 @@
-"""MCP 官方 SDK 接入：FastMCP 注册 9 工具，mount 到 /mcp。
+"""MCP 官方 SDK 接入：FastMCP 注册 7 工具，mount 到 /mcp。
 
 鉴权由 app 层 middleware 完成，ClientContext 放在 scope["state"]["sg_mem_ctx"]；
 工具通过 Context.request_context.request 读取，确保按用户目录隔离。
@@ -101,24 +101,12 @@ def create_mcp_server() -> FastMCP:
         args = {"uri": uri, "confirm": confirm}
         return _tool(_ctx_from(ctx), "memory_forget", args, _config_from(ctx))
 
-    @server.tool(name="memory_query", description="服务器端记忆 agent 召回；未启用 LLM 时降级为检索。")
-    async def memory_query(question: str, limit: int | None = None, type: str | None = None,  # noqa: A002
+    @server.tool(name="memory_reflect", description="服务器端记忆 agent 召回；未启用 LLM 时降级为检索。")
+    async def memory_reflect(question: str, limit: int | None = None, type: str | None = None,  # noqa: A002
                            ctx: Context = None) -> str:
         args: dict[str, Any] = {"question": question}
         if limit is not None: args["limit"] = limit
         if type is not None: args["type"] = type
-        return _tool(_ctx_from(ctx), "memory_query", args, _config_from(ctx))
-
-    @server.tool(name="decision_answer", description="记录一条决策答案（不调用 LLM）。")
-    async def decision_answer(question: str, options: list[str] | None = None,
-                              selected: Any = None, answer: Any = None, rationale: str | None = None,
-                              confidence: float | None = None, id: str | None = None,  # noqa: A002
-                              ctx: Context = None) -> str:
-        args: dict[str, Any] = {"question": question}
-        for key, value in (("options", options), ("selected", selected), ("answer", answer),
-                           ("rationale", rationale), ("confidence", confidence), ("id", id)):
-            if value is not None:
-                args[key] = value
-        return _tool(_ctx_from(ctx), "decision_answer", args, _config_from(ctx))
+        return _tool(_ctx_from(ctx), "memory_reflect", args, _config_from(ctx))
 
     return server

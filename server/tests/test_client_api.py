@@ -6,11 +6,13 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import registry  # noqa: E402
+import soul  # noqa: E402
 from support import (bootstrap_client, create_user_with_member, login,  # noqa: E402
                      make_key)
 
@@ -167,6 +169,198 @@ class ClientApiTests(unittest.TestCase):
         current = self.client.get("/api/v1/space", headers=self._headers(self.self_key))
         self.assertEqual(current.json()["space"]["role"], "writer")
         self.assertEqual(current.json()["space"]["memoryAccess"], "self")
+
+    def test_decision_solve_returns_without_recording(self) -> None:
+        payload = {"question": "用哪个方案？", "options": ["A", "B"]}
+        with mock.patch("agent.decide", return_value={"ok": True, "selected": "A"}) as solve:
+            response = self.client.post("/api/v1/decision/solve", json=payload,
+                                        headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(body["spaceId"], self.space_id)
+        self.assertEqual(body["selected"], "A")
+        self.assertTrue(solve.called)
+        kwargs = solve.call_args.kwargs
+        self.assertFalse(kwargs["record"])
+        self.assertNotIn("layer", kwargs)
+        self.assertEqual(kwargs["author"], self.self_user["user"]["id"])
+
+    def test_decision_solve_allows_read_key(self) -> None:
+        with mock.patch("agent.decide", return_value={"ok": True, "selected": "A"}) as solve:
+            response = self.client.post("/api/v1/decision/solve",
+                                        json={"question": "x", "options": ["A"]},
+                                        headers=self._headers(self.read_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["ok"])
+        self.assertTrue(solve.called)
+        self.assertFalse(solve.call_args.kwargs["record"])
+
+    def test_decision_solve_without_agent_is_400(self) -> None:
+        response = self.client.post("/api/v1/decision/solve",
+                                    json={"question": "x", "options": ["A"]},
+                                    headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 400)
+        body = response.json()
+        self.assertFalse(body["ok"])
+        self.assertIn("message", body)
+
+    def test_recall_without_query_uses_recent_pack(self) -> None:
+        self._write(self.self_key, "回复用中文", type="preference")
+        self._write(self.self_key, "部署端口 31799")
+        response = self.client.post("/api/v1/memory/recall", json={},
+                                    headers=self._headers(self.read_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(body["mode"], "recent")
+        self.assertEqual(body["spaceId"], self.space_id)
+        self.assertTrue(body["entries"], body)
+        self.assertEqual(body["entries"][0]["type"], "preference")
+        self.assertIn("记忆召回", body["text"])
+        self.assertIn("回复用中文", body["text"])
+
+    def test_recall_with_query_and_budget(self) -> None:
+        for index in range(5):
+            self._write(self.self_key, f"沟通偏好 {index}", content="x" * 100)
+        response = self.client.post("/api/v1/memory/recall",
+                                    json={"query": "沟通", "limit": 5, "maxChars": 200},
+                                    headers=self._headers(self.read_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["ok"], body)
+        self.assertIn(body["mode"], ("keyword", "hybrid"))
+        self.assertTrue(body["truncated"], body)
+        self.assertLessEqual(len(body["entries"]), 2)
+        self.assertIn("记忆召回", body["text"])
+
+    def test_recall_scope_project(self) -> None:
+        self._write(self.self_key, "项目 A 记忆", project_id="proj-a")
+        self._write(self.self_key, "项目 B 记忆", project_id="proj-b")
+        self._write(self.self_key, "全局记忆")
+        strict = self.client.post("/api/v1/memory/recall",
+                                  json={"project_id": "proj-a", "strict": True},
+                                  headers=self._headers(self.read_key))
+        self.assertEqual(strict.status_code, 200, strict.text)
+        body = strict.json()
+        self.assertEqual(body["scope"]["source"], "project_id")
+        self.assertFalse(body["fallback"])
+        self.assertEqual([entry["title"] for entry in body["entries"]], ["项目 A 记忆"])
+        loose = self.client.post("/api/v1/memory/recall",
+                                 json={"project_id": "proj-a"},
+                                 headers=self._headers(self.read_key))
+        loose_body = loose.json()
+        self.assertTrue(loose_body["fallback"], loose_body)
+        self.assertEqual({entry["title"] for entry in loose_body["entries"]},
+                         {"项目 A 记忆", "全局记忆"})
+
+    def test_recall_scope_pwd_and_server(self) -> None:
+        self._write(self.self_key, "Windows 项目", project_id="proj-win",
+                    pwd="D:\\Work\\Repo", server="win-box")
+        self._write(self.self_key, "Linux 项目", project_id="proj-linux",
+                    pwd="/data/repo", server="linux-box")
+        by_pwd = self.client.post("/api/v1/memory/recall",
+                                  json={"pwd": "D:/Work/Repo/"},
+                                  headers=self._headers(self.read_key)).json()
+        self.assertEqual(by_pwd["scope"]["source"], "pwd")
+        self.assertEqual(by_pwd["scope"]["pwd"], "d:/work/repo")
+        self.assertEqual([entry["title"] for entry in by_pwd["entries"]], ["Windows 项目"])
+        by_server = self.client.post("/api/v1/memory/recall",
+                                     json={"server": "linux-box"},
+                                     headers=self._headers(self.read_key)).json()
+        self.assertEqual(by_server["scope"]["source"], "server")
+        self.assertEqual([entry["title"] for entry in by_server["entries"]], ["Linux 项目"])
+
+    def test_soul_write_merges_via_server_agent(self) -> None:
+        def fake_merge(space_dir, layer, user_id, content, config):
+            return soul.write_soul(space_dir, layer, user_id, content)
+
+        empty = self.client.post("/api/v1/memory/soul", json={},
+                                 headers=self._headers(self.self_key)).json()
+        self.assertTrue(empty["ok"], empty)
+        self.assertFalse(empty["soul"]["exists"])
+
+        with mock.patch("agent.merge_soul", side_effect=fake_merge) as merge:
+            written = self.client.post("/api/v1/memory/soul/write",
+                                       json={"content": "# 人物画像\n\n语气直接，先给结论。"},
+                                       headers=self._headers(self.self_key))
+        self.assertEqual(written.status_code, 200, written.text)
+        self.assertTrue(written.json()["exists"])
+        self.assertTrue(merge.called)
+        self.assertEqual(merge.call_args.args[3], "# 人物画像\n\n语气直接，先给结论。")
+
+        read = self.client.post("/api/v1/memory/soul", json={},
+                                headers=self._headers(self.read_key)).json()
+        self.assertTrue(read["soul"]["exists"])
+        self.assertIn("语气直接", read["soul"]["content"])
+
+        recalled = self.client.post("/api/v1/memory/recall", json={},
+                                    headers=self._headers(self.read_key)).json()
+        self.assertTrue(recalled["soul"]["exists"])
+        self.assertIn("人物画像", recalled["soul"]["content"])
+
+        skipped = self.client.post("/api/v1/memory/recall", json={"includeSoul": False},
+                                   headers=self._headers(self.read_key)).json()
+        self.assertIsNone(skipped["soul"])
+
+    def test_soul_write_requires_write(self) -> None:
+        response = self.client.post("/api/v1/memory/soul/write",
+                                    json={"content": "x"},
+                                    headers=self._headers(self.read_key))
+        self.assertEqual(response.status_code, 403)
+
+    def test_soul_write_agent_unavailable_is_400(self) -> None:
+        response = self.client.post("/api/v1/memory/soul/write",
+                                    json={"content": "语气直接"},
+                                    headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("未启用", response.json()["message"])
+
+    def test_soul_space_layer_is_shared(self) -> None:
+        def fake_merge(space_dir, layer, user_id, content, config):
+            return soul.write_soul(space_dir, layer, user_id, content)
+
+        with mock.patch("agent.merge_soul", side_effect=fake_merge):
+            response = self.client.post("/api/v1/memory/soul/write",
+                                        json={"content": "团队画像：先对齐目标。", "layer": "space"},
+                                        headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        read = self.client.post("/api/v1/memory/soul", json={"layer": "space"},
+                                headers=self._headers(self.other_key)).json()
+        self.assertTrue(read["soul"]["exists"], read)
+        self.assertIn("团队画像", read["soul"]["content"])
+        recalled = self.client.post("/api/v1/memory/recall",
+                                    json={"soulLayer": "space"},
+                                    headers=self._headers(self.other_key)).json()
+        self.assertEqual(recalled["soul"]["layer"], "space")
+        self.assertIn("团队画像", recalled["soul"]["content"])
+
+    def test_soul_too_long(self) -> None:
+        for content in ("x" * 20_001, "  "):
+            response = self.client.post("/api/v1/memory/soul/write",
+                                        json={"content": content},
+                                        headers=self._headers(self.self_key))
+            self.assertEqual(response.status_code, 400, (len(content), response.text))
+            self.assertFalse(response.json()["ok"])
+
+    def test_recall_empty_space(self) -> None:
+        response = self.client.post("/api/v1/memory/recall", json={},
+                                    headers=self._headers(self.read_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(body["entries"], [])
+        self.assertEqual(body["text"], "")
+        self.assertIn("可召回", body["note"])
+
+    def test_internal_endpoints_not_exposed(self) -> None:
+        for path, payload in (("/api/v1/decisions", {"question": "x"}),
+                              ("/api/v1/decision/answer", {"question": "x"}),
+                              ("/api/v1/distill", {"text": "x"})):
+            response = self.client.post(path, json=payload,
+                                        headers=self._headers(self.self_key))
+            self.assertEqual(response.status_code, 404, (path, response.text))
+            self.assertEqual(response.json().get("error"), "not_found")
 
     def test_admin_session_cannot_call_client_api(self) -> None:
         login(self.client)

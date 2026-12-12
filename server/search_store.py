@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 import embeddings
+import scope as scope_utils
 
 KEYWORD_WEIGHT = 0.6
 VECTOR_WEIGHT = 0.4
@@ -184,3 +185,124 @@ def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
             row["vectorScore"] = round(item["vector_score"], 3)
         results.append(row)
     return {"ok": True, "results": results, "mode": mode, "total": len(entries), "note": note}
+
+
+# ---------------------------------------------------------------------------
+# 会话开始召回：不需要 query 也能给一包「可注入」的记忆
+# ---------------------------------------------------------------------------
+
+RECALL_PRIORITY = {
+    "preference": 0, "entity": 1, "experience": 2, "event": 3,
+    "note": 4, "resource": 5, "wiki": 6, "decision": 7,
+}
+RECALL_DEFAULT_LIMIT = 8
+RECALL_MAX_LIMIT = 30
+RECALL_DEFAULT_CHARS = 3000
+RECALL_MIN_CHARS = 200
+RECALL_MAX_CHARS = 10000
+
+
+def _recall_snippet(entry: dict[str, Any], limit: int = 200) -> str:
+    text = re.sub(r"\s+", " ", str(entry.get("body") or "")).strip()
+    if not text:
+        return ""
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def recall(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, Any],
+           libraries: list[dict[str, Any]] | None = None,
+           vectors_path: str | None = None) -> dict[str, Any]:
+    """会话开始召回：有 query 走检索，没有 query 按「类型优先级 + 最近更新」取。
+
+    不调用 LLM；返回 ``entries`` 与可直接注入的 ``text``（受 ``maxChars`` 预算约束）。
+    """
+    libraries = libraries or []
+    query = str(payload.get("query") or payload.get("context") or "").strip()
+    limit = payload.get("limit")
+    limit = min(RECALL_MAX_LIMIT, max(1, int(limit))) if isinstance(limit, (int, float)) else RECALL_DEFAULT_LIMIT
+    max_chars = payload.get("maxChars")
+    max_chars = (min(RECALL_MAX_CHARS, max(RECALL_MIN_CHARS, int(max_chars)))
+                 if isinstance(max_chars, (int, float)) else RECALL_DEFAULT_CHARS)
+    entry_type = payload.get("type")
+    layer = payload.get("layer")
+    layer = layer if layer in ("self", "space") else None
+    scope_info = scope_utils.from_payload(payload)
+    strict = payload.get("strict") is True
+
+    from memory_store import scan_entries
+
+    mode = "recent"
+    note = None
+    fallback = False
+    if query:
+        candidate_limit = min(50, max(limit * 3, limit))
+        searched = search(space_dir, {"query": query, "limit": candidate_limit,
+                                      **({"type": entry_type} if isinstance(entry_type, str) and entry_type else {})},
+                          embedding_config, libraries=libraries, vectors_path=vectors_path)
+        if not searched.get("ok"):
+            return searched
+        mode = searched.get("mode") or "keyword"
+        note = searched.get("note")
+        candidates = searched.get("results") or []
+        if layer:
+            candidates = [row for row in candidates if row.get("layer") == layer]
+        candidates, fallback = scope_utils.filter_entries(candidates, scope_info,
+                                                         limit=limit, strict=strict)
+        total = len(candidates)
+        rows = [{
+            "uri": row["uri"], "type": row["type"], "title": row["title"],
+            "tags": row.get("tags") or [], "layer": row.get("layer"),
+            "author": row.get("author"), "authorName": row.get("authorName"),
+            "updated": row.get("updated"), "score": row.get("score"),
+            "snippet": row.get("snippet") or "",
+        } for row in candidates[:limit]]
+    else:
+        entries = scan_entries(space_dir, libraries)
+        if isinstance(entry_type, str) and entry_type:
+            entries = [entry for entry in entries if entry["type"] == entry_type]
+        if layer:
+            entries = [entry for entry in entries if entry.get("layer") == layer]
+        entries, fallback = scope_utils.filter_entries(entries, scope_info,
+                                                       limit=limit, strict=strict)
+        entries.sort(key=lambda entry: (0 if scope_utils.matches(entry, scope_info) else 1,
+                                        RECALL_PRIORITY.get(entry["type"], 9),
+                                        -float(entry.get("updatedAt") or 0)))
+        total = len(entries)
+        rows = [{
+            "uri": entry["uri"], "type": entry["type"], "title": entry["title"],
+            "tags": entry.get("tags") or [], "layer": entry.get("layer"),
+            "author": entry.get("author"), "authorName": entry.get("authorName"),
+            "updated": entry.get("updated"), "score": None,
+            "snippet": _recall_snippet(entry),
+        } for entry in entries[:limit]]
+
+    included: list[dict[str, Any]] = []
+    lines: list[str] = []
+    used = 0
+    truncated = False
+    for row in rows:
+        mark = "共享" if row.get("layer") == "space" else "个人"
+        line = (f"- [{row['title']}]({row['uri']}) · {row['type']} · {mark}"
+                f"{(' · ' + row['snippet']) if row['snippet'] else ''}")
+        if used + len(line) + 1 > max_chars - 24:
+            if not included:
+                room = max_chars - 24 - used - 2
+                if room > 20:
+                    line = line[:room] + "…"
+                    lines.append(line)
+                    included.append(row)
+            truncated = True
+            break
+        lines.append(line)
+        included.append(row)
+        used += len(line) + 1
+    text = (f"## 记忆召回（{len(included)} 条）\n" + "\n".join(lines)) if included else ""
+    if not rows:
+        note = note or ("当前作用域没有可召回的条目" if scope_info["source"] != "global"
+                        else "当前空间还没有可召回的条目")
+    elif truncated:
+        note = "；".join(filter(None, [note, f"超出 {max_chars} 字预算，已截断"]))
+    return {"ok": True, "mode": mode, "query": query, "total": total,
+            "count": len(included), "entries": included, "text": text,
+            "truncated": truncated, "fallback": fallback,
+            "scope": scope_info, "note": note}

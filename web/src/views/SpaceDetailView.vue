@@ -12,17 +12,22 @@ import {
   runDistill,
   fetchRule,
   fetchRules,
+  fetchSoul,
+  fetchSoulHistory,
+  fetchSoulVersion,
   fetchSpace,
   fetchSpaceProviders,
   listMembers,
   patchMember,
   patchSpace,
   removeMember,
+  rollbackSoul,
   saveRule,
+  saveSoul,
   saveSpaceProviderActive,
   saveSpaceProviderPolicy,
 } from '@/api'
-import type { DistillDraft, MemberRecord, ModelProvider, RuleFile, SpaceDetail, SpaceProviderState } from '@/api/types'
+import type { DistillDraft, MemberRecord, ModelProvider, RuleFile, SoulInfo, SoulVersion, SpaceDetail, SpaceProviderState } from '@/api/types'
 import { useSpaceStore } from '@/stores/space'
 
 const route = useRoute()
@@ -57,6 +62,17 @@ const ruleDialog = ref(false)
 const ruleName = ref('')
 const ruleContent = ref('')
 const ruleSaving = ref(false)
+
+const soul = ref<SoulInfo | null>(null)
+const soulLayer = ref<'self' | 'space'>('self')
+const soulContent = ref('')
+const soulLoading = ref(false)
+const soulSaving = ref(false)
+const soulCanEdit = ref(false)
+const soulHistoryDialog = ref(false)
+const soulHistory = ref<SoulVersion[]>([])
+const soulHistoryLoading = ref(false)
+const soulPreview = ref('')
 
 const providerState = ref<SpaceProviderState | null>(null)
 const activeEmbedding = ref('')
@@ -117,6 +133,7 @@ async function load(): Promise<void> {
     settingsForm.captureEnabled = settings.capture?.enabled !== false
     settingsForm.autoPublishHours = Number(settings.distill?.autoPublishHours ?? 0)
     settingsForm.schedule = String(settings.distill?.schedule ?? '')
+    if (tab.value === 'soul') await loadSoul()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
@@ -267,6 +284,100 @@ async function dropMember(member: MemberRecord): Promise<void> {
   }
 }
 
+async function loadSoul(): Promise<void> {
+  soulLoading.value = true
+  try {
+    const result = await fetchSoul(spaceId.value, soulLayer.value)
+    soul.value = result.soul
+    soulContent.value = result.soul.content
+    soulCanEdit.value = result.canEdit
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取人物画像失败')
+  } finally {
+    soulLoading.value = false
+  }
+}
+
+async function saveSoulContent(mode: 'replace' | 'merge'): Promise<void> {
+  if (mode === 'replace' && !soulContent.value.trim() && soul.value?.exists) {
+    try {
+      await ElMessageBox.confirm('清空后 recall 将不再返回画像，确定？', '清空人物画像', { type: 'warning' })
+    } catch {
+      return
+    }
+  }
+  soulSaving.value = true
+  try {
+    const result = await saveSoul(spaceId.value, {
+      content: soulContent.value,
+      layer: soulLayer.value,
+      mode,
+      expectedUpdated: soul.value?.updated ?? null,
+    })
+    soul.value = result.soul
+    soulContent.value = result.soul.content
+    ElMessage.success(mode === 'merge' ? '已由服务器 agent 合并' : '人物画像已保存')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+    // 并发冲突（409）时刷新，避免继续拿旧版本覆盖。
+    if (err instanceof Error && err.message.includes('已被更新')) await loadSoul()
+  } finally {
+    soulSaving.value = false
+  }
+}
+
+async function openSoulHistory(): Promise<void> {
+  soulHistoryLoading.value = true
+  soulPreview.value = ''
+  try {
+    const result = await fetchSoulHistory(spaceId.value, soulLayer.value)
+    soulHistory.value = result.versions
+    soulHistoryDialog.value = true
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取历史版本失败')
+  } finally {
+    soulHistoryLoading.value = false
+  }
+}
+
+async function previewSoulVersion(row: SoulVersion): Promise<void> {
+  try {
+    const result = await fetchSoulVersion(spaceId.value, row.name, soulLayer.value)
+    soulPreview.value = result.version.content
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取版本失败')
+  }
+}
+
+async function restoreSoulVersion(row: SoulVersion): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`回滚到 ${row.updatedAt} 的版本？当前版本会进入历史。`, '回滚画像', {
+      type: 'warning',
+    })
+    const result = await rollbackSoul(spaceId.value, {
+      name: row.name,
+      layer: soulLayer.value,
+      expectedUpdated: soul.value?.updated ?? null,
+    })
+    soul.value = result.soul
+    soulContent.value = result.soul.content
+    soulHistoryDialog.value = false
+    ElMessage.success('已回滚到历史版本')
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+async function clearSoul(): Promise<void> {
+  try {
+    await ElMessageBox.confirm('清空人物画像？recall 将不再返回画像。', '清空人物画像', { type: 'warning' })
+  } catch {
+    return
+  }
+  soulContent.value = ''
+  await saveSoulContent('replace')
+}
+
 async function triggerDistill(): Promise<void> {
   distillRunning.value = true
   try {
@@ -365,6 +476,7 @@ watch(tab, (value) => {
   if (String(route.query.tab || 'overview') !== value) {
     void router.replace({ query: { ...route.query, tab: value } })
   }
+  if (value === 'soul' && space.value) void loadSoul()
 })
 
 watch(spaceId, async (id) => {
@@ -416,6 +528,49 @@ onMounted(async () => {
           :closable="false"
           title="空间内部按 user/<成员>/（个人层）与 public/（共享层）组织；个人层默认只对本人可见。"
         />
+      </el-tab-pane>
+
+      <el-tab-pane label="人物画像" name="soul">
+        <el-alert
+          type="info"
+          :closable="false"
+          title="人物画像 = 性格/语气/价值观，不是记忆；recall 会作为独立 soul 字段返回，不参与检索。"
+        />
+        <div class="toolbar-row">
+          <el-radio-group v-model="soulLayer" @change="loadSoul">
+            <el-radio value="self">个人画像</el-radio>
+            <el-radio value="space">团队画像</el-radio>
+          </el-radio-group>
+          <span class="muted">
+            更新：{{ soul?.updated || '还没写过' }} · {{ soul?.charCount ?? 0 }} 字符
+          </span>
+        </div>
+        <el-input
+          v-model="soulContent"
+          type="textarea"
+          :rows="16"
+          :disabled="!soulCanEdit || soulLoading"
+          placeholder="例如：语气直接，先给结论；不确定时直说；不替用户做不可逆决定。"
+        />
+        <div class="toolbar-row">
+          <el-button
+            type="primary" :disabled="!soulCanEdit || soulLoading" :loading="soulSaving"
+            @click="saveSoulContent('replace')"
+          >
+            保存（直接覆盖）
+          </el-button>
+          <el-button
+            :disabled="!soulCanEdit || soulLoading || !soulContent.trim()" :loading="soulSaving"
+            @click="saveSoulContent('merge')"
+          >
+            提交 agent 合并
+          </el-button>
+          <el-button :disabled="soulLoading" @click="openSoulHistory">历史版本</el-button>
+          <el-button text type="danger" :disabled="!soulCanEdit || !soul?.exists" @click="clearSoul">
+            清空
+          </el-button>
+          <span v-if="!soulCanEdit" class="muted">只读：团队画像仅 owner/admin 可编辑</span>
+        </div>
       </el-tab-pane>
 
       <el-tab-pane label="成员" name="members">
@@ -632,6 +787,34 @@ onMounted(async () => {
         </el-table>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog v-model="soulHistoryDialog" title="人物画像历史" width="760px">
+      <el-table v-loading="soulHistoryLoading" :data="soulHistory">
+        <el-table-column prop="name" label="版本" min-width="220" />
+        <el-table-column prop="updatedAt" label="时间" min-width="180" />
+        <el-table-column prop="bytes" label="字节" width="90" />
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">
+            <el-button text type="primary" @click="previewSoulVersion(row)">查看</el-button>
+            <el-button v-if="soulCanEdit" text type="danger" @click="restoreSoulVersion(row)">
+              回滚
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!soulHistoryLoading && !soulHistory.length" description="还没有历史版本" />
+      <el-input
+        v-if="soulPreview"
+        v-model="soulPreview"
+        type="textarea"
+        :rows="10"
+        readonly
+        style="margin-top: 12px"
+      />
+      <template #footer>
+        <el-button @click="soulHistoryDialog = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="memberDialog" title="添加成员" width="440px">
       <el-form label-position="top">

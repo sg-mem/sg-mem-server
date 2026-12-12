@@ -18,7 +18,7 @@
 | 记忆 CRUD | ✅ 已实现 | `/api/memory/{write,read,edit,search,list,forget,overview}` |
 | 检索（关键词 + 可选向量） | ✅ 已实现 | `search_store.py` 中文二元组/英文词打分；`embeddings.py` OpenAI 兼容融合，失败降级关键词 |
 | 决策记录 | ✅ 已实现 | `/api/decisions` 落 `decisions/<id>.md`；不可删（审计证据） |
-| 服务器 Agent（RAG） | ✅ 已实现 | `agent.py`：`memory_query`、`record_answer`、admin 域 `decide`（服务端决策已移出 client API） |
+| 服务器 Agent（RAG） | ✅ 已实现 | `agent.py`：`memory_reflect`、`record_answer`、admin 域 `decide`（服务端决策已移出 client API） |
 | 对话捕获 | ✅ 已实现 | `capture.py` + `redact.py`：`/api/capture` 落 `captures/YYYY-MM-DD.jsonl`，脱敏后归档 |
 | 蒸馏 | ✅ 已实现 | `distill.py` + `llm.py`：`/api/distill` 原文抽 1..N 条记忆；`capture.autoDistill` 开关，失败不影响捕获 |
 | MCP-HTTP | ✅ 已实现 | `mcp_sdk.py` + `mcp_http.py`：`POST /mcp`（官方 SDK Streamable HTTP），8 个工具（`memory_*` × 7 + `decision_answer`）；client 域，无服务端决策工具 |
@@ -45,7 +45,7 @@
 | `memory_server.py` | 664 | HTTP 路由、鉴权上下文、CLI 参数、进程启动 | ✅ |
 | `memory_store.py` | 612 | 存储布局、front-matter、总览、决策记录、INDEX 迁移 | ✅ |
 | `webui.py` | 767 | `/admin` 管理台（单文件 HTML/CSS/JS，无构建） | ✅ 持续扩展 |
-| `agent.py` | 261 | `memory_query` / `record_answer` / admin 域 `decide` | ✅ 单轮；工具循环待做 |
+| `agent.py` | 261 | `memory_reflect` / `record_answer` / admin 域 `decide` | ✅ 单轮；工具循环待做 |
 | `setup.py` | 227 | 配置读写、探测（storage/embedding/llm）、应用、自检 | ✅ 被后台设置页复用 |
 | `users.py` | 220 | 原生多租户注册表、双凭证哈希、按用户隔离目录 | ✅ |
 | `mcp_sdk.py` / `mcp_http.py` | 196 | 官方 SDK FastMCP Streamable HTTP，8 工具 | ✅ |
@@ -70,7 +70,7 @@
 | GET | `/admin/api/bootstrap/status` | ✅ 首次初始化判定 |
 | POST | `/admin/api/bootstrap/init-admin` | ✅ 建管理员（已存在则 403） |
 | POST | `/api/v1/memory/{write,read,edit,search,list,forget,overview}` | ✅ |
-| POST | `/api/v1/memory/query` | ✅ agent 综合 / 降级检索 |
+| POST | `/api/v1/memory/reflect` | ✅ agent 综合 / 降级检索 |
 | POST | `/api/v1/decision/answer`、`/api/v1/decisions` | ✅（服务端决策不在 client 域） |
 | POST | `/api/v1/capture`、`/api/v1/distill` | ✅ |
 | GET/POST | `/admin/api/users`（仅 admin） | ✅ |

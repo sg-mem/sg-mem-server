@@ -11,7 +11,7 @@
 |---|---|---|
 | **BM25** | 关键词检索的排序公式：IDF + 词频饱和 + 文档长度归一化 | 不是数据库、不是模型；FTS5 只是它的载体，我们手写实现 |
 | **embedding** | 可选的向量层：调 OpenAI 兼容 `/v1/embeddings`，把查询与条目映射成向量 | 不是必需能力；关闭时纯关键词照常工作 |
-| **RAG** | `memory_query` / `memory_recall` 的「检索 → 证据 → LLM 综合」链路 | 不等于向量检索；BM25-only 也是 RAG，向量只是可选的一路召回 |
+| **RAG** | `memory_reflect` / `memory_recall` 的「检索 → 证据 → LLM 综合」链路 | 不等于向量检索；BM25-only 也是 RAG，向量只是可选的一路召回 |
 
 一句话：**BM25 改排序质量，embedding 补语义召回，RAG 改证据组织与引用**。
 
@@ -25,7 +25,7 @@
 | 向量 | 可选，OpenAI 兼容；`vectors.json` v1 | `embeddings.py` | 缓存只有 `model`，**无维度**；每次全库 hash 校验；查询/文档无前缀；无覆盖率提示 |
 | 融合 | `0.6*关键词归一 + 0.4*向量` | `search_store.combined` | 两路分数量纲不同，线性加权不稳；无 RRF |
 | 过滤 | `type` / `tags` | `search_store.search` | 无路径前缀、无时间范围 |
-| RAG | `memory_query`：topN 证据 + 正文 1500 字 + 一次 LLM | `agent.py` | 无去重/多样性、无证据预算、无引用解析、无效证据不足标记 |
+| RAG | `memory_reflect`：topN 证据 + 正文 1500 字 + 一次 LLM | `agent.py` | 无去重/多样性、无证据预算、无引用解析、无效证据不足标记 |
 | 观测 | 返回 `mode/keywordScore/vectorScore` | `search_store` | 无单次耗时、无命中字段、无检索日志 |
 | 评测 | 无 | — | 改打分无法证明「变好了」 |
 

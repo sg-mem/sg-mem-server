@@ -307,6 +307,62 @@ export interface RuleDetail {
   canEdit?: boolean
 }
 
+export interface SoulInfo {
+  exists: boolean
+  layer: string
+  content: string
+  updated: string | null
+  charCount: number
+}
+
+export interface SoulDetail {
+  ok: boolean
+  soul: SoulInfo
+  layer: string
+  targetUserId: string
+  canEdit: boolean
+}
+
+export interface SoulSaveResult {
+  ok: boolean
+  mode: string
+  layer: string
+  targetUserId: string
+  soul: SoulInfo
+  exists?: boolean
+  charCount?: number
+  updated?: string | null
+  merged?: boolean
+  model?: string | null
+  message?: string
+}
+
+export interface SoulVersion {
+  name: string
+  updatedAt: string
+  bytes: number
+}
+
+export interface SoulHistory {
+  ok: boolean
+  versions: SoulVersion[]
+  layer: string
+  targetUserId: string
+  canEdit: boolean
+}
+
+export interface SoulVersionDetail {
+  ok: boolean
+  version: SoulVersion & { content: string }
+  layer: string
+  targetUserId: string
+  canEdit: boolean
+}
+
+export interface SoulRollbackResult extends SoulSaveResult {
+  version: string
+}
+
 export interface CurrentSpaceInfo {
   ok: boolean
   space: {

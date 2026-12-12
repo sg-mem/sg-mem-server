@@ -2,7 +2,7 @@
 
 两种用法：
 
-- ``memory_query``：先检索记忆库拿证据，再让服务器配置的 LLM 基于证据回答；
+- ``memory_reflect``：先检索记忆库拿证据，再让服务器配置的 LLM 基于证据回答；
   agent 未启用/调用失败时**降级**为纯检索结果（``mode: retrieval``），不报 500。
 - ``decide``：服务器端决策 —— 检索相关记忆 + 让 LLM 在给定选项里选一个并给出理由，
   结果写进该用户的决策库。需要 agent 可用（``agent.enabled`` + baseURL/model）。
@@ -32,6 +32,7 @@ from typing import Any
 import llm
 import memory_store
 import search_store
+import soul
 
 DEFAULTS = {
     "enabled": False,
@@ -122,7 +123,7 @@ def _prompt(question: str, evidence: list[dict[str, Any]]) -> list[dict[str, str
     ]
 
 
-def memory_query(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
+def memory_reflect(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
                  libraries: list[dict[str, Any]] | None = None,
                  vectors_path: str | None = None) -> dict[str, Any]:
     """服务器端记忆召回：检索 +（可用时）LLM 综合回答。"""
@@ -163,7 +164,7 @@ def _extract_json_object(text: str) -> dict[str, Any]:
 def record_answer(space_dir: str, payload: dict[str, Any], *,
                   layer: str = "self", author: str,
                   author_name: str | None = None) -> dict[str, Any]:
-    """记录一条决策答案（不调用 LLM）；供 dsh_decision_answer / REST 使用。"""
+    """记录一条决策答案（不调用 LLM）；供服务端内部决策/冲突处理使用。"""
     question = str(payload.get("question") or "").strip()
     if question == "":
         return {"ok": False, "message": "question 不能为空。"}
@@ -194,6 +195,54 @@ def record_answer(space_dir: str, payload: dict[str, Any], *,
                                        author_name=author_name)
 
 
+SOUL_MERGE_SYSTEM_PROMPT = (
+    "你是 sg-mem 的人物画像维护代理。把【新提交】合并进【当前画像】，输出合并后的完整 Markdown 画像。"
+    "规则：保留仍有效的稳定设定；新信息与旧信息冲突时以新提交为准；去重、精简；"
+    "不添加具体事实、事件或项目记忆；只输出画像正文，不要解释、不要代码围栏。"
+)
+
+
+def _strip_code_fence(text: str) -> str:
+    raw = str(text or "").strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+        if raw.rstrip().endswith("```"):
+            raw = raw.rstrip()[:-3]
+    return raw.strip()
+
+
+def merge_soul(space_dir: str, layer: str, user_id: str, content: Any,
+               config: dict[str, Any]) -> dict[str, Any]:
+    """把一条新提交合并进 SOUL.md：服务器 agent 负责改写，客户端只提交一次。"""
+    text, error = soul.normalize(content)
+    if error:
+        return {"ok": False, "message": error}
+    enabled, reason = ready(config)
+    if not enabled:
+        return {"ok": False, "message": reason,
+                "note": "画像由服务器 agent 合并；请先在服务配置里启用 agent（或 llm）服务商。"}
+    agent = resolve_agent_config(config)
+    with soul.locked(space_dir, layer, user_id):
+        current = soul.read_soul(space_dir, layer, user_id)["content"]
+        prompt = [
+            {"role": "system", "content": SOUL_MERGE_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps({"current": current, "submission": text},
+                                                   ensure_ascii=False, indent=2)},
+        ]
+        try:
+            raw = llm.chat(agent, prompt, timeout=float(agent.get("timeout") or 60))
+        except Exception as exc:  # noqa: BLE001 - 不写脏画像
+            return {"ok": False, "message": f"画像合并失败：{exc}"}
+        merged, error = soul.normalize(_strip_code_fence(raw))
+        if error:
+            return {"ok": False, "message": f"agent 返回的画像不可用：{error}"}
+        saved = soul.write_soul(space_dir, layer, user_id, merged)
+        if not saved.get("ok"):
+            return saved
+    saved.update({"merged": True, "model": agent.get("model")})
+    return saved
+
+
 def _option_labels(options: Any) -> list[str]:
     labels: list[str] = []
     for option in options or []:
@@ -209,8 +258,12 @@ def _option_labels(options: Any) -> list[str]:
 def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
            libraries: list[dict[str, Any]] | None = None,
            vectors_path: str | None = None, *, layer: str = "self",
-           author: str, author_name: str | None = None) -> dict[str, Any]:
-    """服务器端决策：LLM 从选项里选一个，落库为决策记录。"""
+           author: str, author_name: str | None = None,
+           record: bool = True) -> dict[str, Any]:
+    """服务器端决策：LLM 从选项里选一个。
+
+    ``record=False`` 只返回结论，不写 ``decisions/``；默认写决策记录（后台审计用）。
+    """
     question = str(payload.get("question") or "").strip()
     if question == "":
         return {"ok": False, "message": "question 不能为空。"}
@@ -243,7 +296,19 @@ def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
         # 模型给了近似标签（去空格/去标点不同）时贴近原选项
         matched = next((label for label in labels if re.sub(r"\s+", "", label) == re.sub(r"\s+", "", selected)), None)
         selected = matched or ""
-    record: dict[str, Any] = {
+    result: dict[str, Any] = {
+        "ok": True,
+        "selected": selected,
+        "answer": answer_text,
+        "rationale": rationale,
+        "confidence": confidence,
+        "evidence": [{k: row[k] for k in ("uri", "type", "title", "score")} for row in evidence],
+        "model": agent.get("model"),
+        "searchMode": searched.get("mode"),
+    }
+    if not record:
+        return result
+    doc: dict[str, Any] = {
         "question": question,
         "options": labels,
         "selected": [selected] if selected else [],
@@ -253,22 +318,11 @@ def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
         "session": "server-agent",
     }
     if payload.get("callerCwd") is not None:
-        record["callerCwd"] = str(payload["callerCwd"])
+        doc["callerCwd"] = str(payload["callerCwd"])
     if confidence is not None:
-        record["confidence"] = confidence
-    saved = memory_store.write_decision(space_dir, record, layer=layer, author=author,
+        doc["confidence"] = confidence
+    saved = memory_store.write_decision(space_dir, doc, layer=layer, author=author,
                                         author_name=author_name)
     if not saved.get("ok"):
         return saved
-    return {
-        "ok": True,
-        "id": saved["id"],
-        "uri": saved["uri"],
-        "selected": selected,
-        "answer": answer_text,
-        "rationale": rationale,
-        "confidence": confidence,
-        "evidence": [{k: row[k] for k in ("uri", "type", "title", "score")} for row in evidence],
-        "model": agent.get("model"),
-        "searchMode": searched.get("mode"),
-    }
+    return {"ok": True, "id": saved["id"], "uri": saved["uri"], **result}

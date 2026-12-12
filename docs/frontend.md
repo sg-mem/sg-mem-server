@@ -343,7 +343,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 | 页面 | `/admin/setup`、`/admin/login`、`/admin`（概览）、`/admin/search`、`/admin/bot`、`/admin/decision`、`/admin/users`、`/admin/settings` |
 | 状态与接口 | `src/api/`（axios + 401 广播 + 错误收敛）、`src/stores/session.ts`、`src/router/`（登录/初始化守卫） |
 | 后端托管 | `server/webui.py`：`resolve_web_dir()` + `mount(app)`；`SG_MEM_WEB_DIR` → `server/static/admin/`；无产物 503 提示页 |
-| 后端接口 | 新增 `GET /admin/api/auth/session`、`POST /admin/api/memory/{search,read,query}`；`AdminSessions` 记录登录用户快照 |
+| 后端接口 | 新增 `GET /admin/api/auth/session`、`POST /admin/api/memory/{search,read,reflect}`；`AdminSessions` 记录登录用户快照 |
 | 构建 | `npm run build` → `vue-tsc --noEmit && vite build`，产物直接输出到 `server/static/admin/` |
 | 镜像/CI | Dockerfile 增加 `node:22-alpine` 构建阶段；CI 增加 `web` job（lint/test/build），docker job 依赖它并在冒烟里校验 `/admin` 含构建后的 `index.html` |
 | 清理 | 删除 `server/webui.py` 内嵌 HTML 与 `server/static/bootstrap.min.css`、`/static/*` 路由 |
@@ -366,7 +366,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 | 前端 lint | `npm run lint`（ESLint 9 + vue + TS）通过，`--max-warnings=0` |
 | 前端单测 | `npm run test` → 15 项通过（api 客户端错误映射/401 广播/连接失败、session store、路由 base、`/admin/setup` 各状态渲染） |
 | 前端构建 | `npm run build`（`vue-tsc --noEmit` + Vite）通过 |
-| 接口冒烟（curl） | `/admin` 200 且引用 `/admin/assets/*`；`/admin/users` 深链 200；assets 带 `immutable`；`/admin/api/users` 未登录 401 JSON；`/admin/api/auth/session` 匿名/登录后正确；admin 检索/读全文/query 可用；决策在无 LLM 时返回可读错误；home 无 Bootstrap 引用 |
+| 接口冒烟（curl） | `/admin` 200 且引用 `/admin/assets/*`；`/admin/users` 深链 200；assets 带 `immutable`；`/admin/api/users` 未登录 401 JSON；`/admin/api/auth/session` 匿名/登录后正确；admin 检索/读全文/reflect 可用；决策在无 LLM 时返回可读错误；home 无 Bootstrap 引用 |
 | 浏览器 E2E | **未执行**（环境无法下载 Playwright Chromium，且本机 Docker daemon 不可用，镜像构建同样未在本机验证）；页面行为由 jsdom 单测 + 构建产物 + curl 覆盖，真机验收建议首次部署时人工点一遍登录→概览→设置重启 |
 | 镜像构建 | `Dockerfile` 多阶段未在本机实际构建（daemon 不可用）；CI 里由 `docker` job 负责，冒烟包含 `/admin` 产物检查 |
 
@@ -425,7 +425,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 | 路由 | 页面 | 主要接口 | 说明 |
 | --- | --- | --- | --- |
 | `/admin/spaces` | 我的空间 | `GET/POST /admin/api/spaces` | 管理员可看全部；普通用户只看自己的 |
-| `/admin/spaces/:id` | 空间详情 | `GET/PATCH/DELETE /spaces/{id}`、members、stats、rules | 概览/成员/设置/空间规则/危险区 |
+| `/admin/spaces/:id` | 空间详情 | `GET/PATCH/DELETE /spaces/{id}`、members、stats、rules、soul | 概览/人物画像（含历史版本/回滚）/成员/设置/空间规则/危险区 |
 | `/admin/keys` | 我的密钥 | `GET/POST /keys`、rotate/revoke | 创建时逐空间勾选 read/write，必须选一个；secret 只显示一次 |
 | `/admin/account` | 账号 | `GET /me`、`POST /me/password` | 资料与改密码（不影响 key） |
 | `/admin/trash` | 回收站（管理员） | `GET /trash`、restore/purge | 恢复/彻底删除 |
@@ -462,7 +462,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 
 | 壳 | 路由 | 左上角 | 左侧菜单 | 右上角 |
 | --- | --- | --- | --- | --- |
-| 空间壳 `AdminLayout` | `/`、`/search`、`/bot`、`/decision`、`/spaces*`、`/keys`、`/account` | 当前空间下拉（名称/角色/记忆范围） | 工作台（概览/检索/Bot/决策）+ 当前空间管理（空间信息/成员与权限/空间设置/空间规则/蒸馏审批/危险区） | 平台管理（仅系统管理员）+ 用户菜单（我的空间/我的密钥/账号/退出） |
+| 空间壳 `AdminLayout` | `/`、`/search`、`/bot`、`/decision`、`/spaces*`、`/keys`、`/account` | 当前空间下拉（名称/角色/记忆范围） | 工作台（概览/检索/Bot/决策）+ 当前空间管理（空间信息/成员与权限/空间设置/空间规则/人物画像/蒸馏审批/危险区） | 平台管理（仅系统管理员）+ 用户菜单（我的空间/我的密钥/账号/退出） |
 | 平台壳 `PlatformLayout` | `/platform/**` | 「平台管理」标识 | 平台概览/空间管理/用户管理/回收站/审计日志/系统设置 | 返回空间 + 退出 |
 
 - 平台路由整体 `meta.requiresAdmin`，普通用户访问会被守卫送回空间概览；后端系统接口仍有独立 403 校验。

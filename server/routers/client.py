@@ -14,11 +14,11 @@ from fastapi import APIRouter, Depends, Request
 import access
 import agent
 import capture
-import distill
 import memory_store
 import providers
 import registry
 import search_store
+import soul
 from auth import require_client
 from http_utils import json_body, result_response
 
@@ -47,6 +47,8 @@ def _entry_payload(entry: dict[str, Any]) -> dict[str, Any]:
         "authorName": entry.get("authorName"),
         "copiedFrom": entry.get("copiedFrom"), "derived": entry.get("derived"),
         "reviewStatus": entry.get("reviewStatus"),
+        "server": entry.get("server"), "pwd": entry.get("pwd"),
+        "projectId": entry.get("projectId"),
     }
 
 
@@ -182,37 +184,73 @@ async def memory_share(request: Request, ctx=Depends(require_client)) -> Any:
     return result_response(result)
 
 
-@router.post("/memory/query")
-async def memory_query(request: Request, ctx=Depends(require_client)) -> Any:
+@router.post("/memory/reflect")
+async def memory_reflect(request: Request, ctx=Depends(require_client)) -> Any:
     libraries = access.libraries(ctx.space_dir, ctx)
-    result = agent.memory_query(ctx.space_dir, await json_body(request),
+    result = agent.memory_reflect(ctx.space_dir, await json_body(request),
                                 _effective(request, ctx), libraries,
                                 _vectors_path(request, ctx.space_id))
     result["spaceId"] = ctx.space_id
     return result_response(result)
 
 
-@router.post("/decisions")
-async def decisions(request: Request, ctx=Depends(require_client)) -> Any:
-    access.require_write(ctx)
+@router.post("/memory/recall")
+async def memory_recall(request: Request, ctx=Depends(require_client)) -> Any:
+    """会话开始召回：记忆片段 + 人物画像（soul）；不调 LLM。"""
     body = await json_body(request)
-    layer = access.write_layer(ctx, body.get("layer"))
-    result = memory_store.write_decision(ctx.space_dir, body, layer=layer,
-                                         author=ctx.user_id, author_name=ctx.user_name)
-    if result.get("ok"):
-        result["spaceId"] = ctx.space_id
+    soul_layer = str(body.get("soulLayer") or "self")
+    if soul_layer not in soul.LAYERS:
+        return result_response({"ok": False, "message": "soulLayer 只能是 self 或 space"})
+    libraries = access.libraries(ctx.space_dir, ctx)
+    result = search_store.recall(ctx.space_dir, body,
+                                 _effective(request, ctx).get("embedding") or {},
+                                 libraries=libraries,
+                                 vectors_path=_vectors_path(request, ctx.space_id))
+    result["soul"] = (soul.read_soul(ctx.space_dir, soul_layer, ctx.user_id)
+                      if body.get("includeSoul") is not False else None)
+    result["spaceId"] = ctx.space_id
     return result_response(result)
 
 
-@router.post("/decision/answer")
-async def decision_answer(request: Request, ctx=Depends(require_client)) -> Any:
+@router.post("/memory/soul")
+async def memory_soul_read(request: Request, ctx=Depends(require_client)) -> Any:
+    """读人物画像；与记忆条目分开，不参与检索。"""
+    body = await json_body(request)
+    layer = str(body.get("layer") or "self")
+    if layer not in soul.LAYERS:
+        return result_response({"ok": False, "message": "layer 只能是 self 或 space"})
+    return result_response({"ok": True, "soul": soul.read_soul(ctx.space_dir, layer, ctx.user_id),
+                            "spaceId": ctx.space_id})
+
+
+@router.post("/memory/soul/write")
+async def memory_soul_write(request: Request, ctx=Depends(require_client)) -> Any:
+    """提交画像信息：服务器 agent 合并进 SOUL.md（一次请求完成，不落队列）。"""
     access.require_write(ctx)
     body = await json_body(request)
     layer = access.write_layer(ctx, body.get("layer"))
-    result = agent.record_answer(ctx.space_dir, body, layer=layer, author=ctx.user_id,
-                                 author_name=ctx.user_name)
+    result = agent.merge_soul(ctx.space_dir, layer, ctx.user_id, body.get("content"),
+                              _effective(request, ctx))
     if result.get("ok"):
         result["spaceId"] = ctx.space_id
+        registry.audit(request.app.state.config["data_dir"], actor_kind="api_key",
+                       actor_user_id=ctx.user_id, api_key_id=ctx.key_id,
+                       space_id=ctx.space_id, action="soul.update",
+                       target=f"{layer}/SOUL.md",
+                       detail={"charCount": result.get("charCount"),
+                               "model": result.get("model")})
+    return result_response(result)
+
+
+@router.post("/decision/solve")
+async def decision_solve(request: Request, ctx=Depends(require_client)) -> Any:
+    """服务器端决策：检索记忆 + LLM 选择，只返回结论，不落库。"""
+    body = await json_body(request)
+    libraries = access.libraries(ctx.space_dir, ctx)
+    result = agent.decide(ctx.space_dir, body, _effective(request, ctx), libraries,
+                          _vectors_path(request, ctx.space_id), record=False,
+                          author=ctx.user_id, author_name=ctx.user_name)
+    result["spaceId"] = ctx.space_id
     return result_response(result)
 
 
@@ -224,22 +262,5 @@ async def capture_endpoint(request: Request, ctx=Depends(require_client)) -> Any
     result = capture.store_capture(ctx.space_dir, ctx.user_id, body,
                                    effective.get("capture") or {}, effective.get("llm") or {},
                                    author_name=ctx.user_name)
-    result["spaceId"] = ctx.space_id
-    return result_response(result)
-
-
-@router.post("/distill")
-async def distill_endpoint(request: Request, ctx=Depends(require_client)) -> Any:
-    access.require_write(ctx)
-    body = await json_body(request)
-    text = str(body.get("text") or "")
-    if not text.strip():
-        return result_response({"ok": False, "message": "text 不能为空。"})
-    effective = _effective(request, ctx)
-    llm_config = {**(effective.get("llm") or {}), "space_dir": ctx.space_dir,
-                  "author": ctx.user_id, "authorName": ctx.user_name,
-                  "layer": access.write_layer(ctx, body.get("layer"))}
-    result = distill.distill(text, llm_config, source=str(body.get("source") or "api"),
-                             max_entries=int(body.get("max") or 8))
     result["spaceId"] = ctx.space_id
     return result_response(result)

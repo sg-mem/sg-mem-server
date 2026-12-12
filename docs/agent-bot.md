@@ -1,7 +1,7 @@
 # 服务端 Agent Bot（可用工具 · 规划）
 
 > 状态：**规划稿**（2026-12-10）。当前已实现的是**单轮 RAG**：
-> `memory_query`（检索证据 + 一次 LLM 综合回答）和 `decision_solve`（检索 + 选项决策 + 落库）。
+> `memory_reflect`（检索证据 + 一次 LLM 综合回答）和 `decision_solve`（检索 + 选项决策 + 落库）。
 > 本文定义把它升级成**能调工具的服务器 agent**：同一套工具既能给 Bot 用，也能暴露给 MCP / DSH。
 
 ## 1. 目标
@@ -18,7 +18,7 @@
 | 入口 | 形态 |
 | --- | --- |
 | 网页 `/admin` → Agent Bot | 多轮对话，展示每一步工具调用 |
-| MCP 工具 `memory_query` | 单次调用；agent 可内部多步 |
+| MCP 工具 `memory_reflect` | 单次调用；agent 可内部多步 |
 | HTTP `POST /api/agent/chat` | 给其他程序/脚本用 |
 
 ## 2. 工具清单（服务端 agent 可见）
@@ -50,7 +50,7 @@
 
 | 工具 | 入参 | 说明 |
 | --- | --- | --- |
-| `decision_solve` | `question/options/context?` | 选一个并落库；没有选项时只给分析，不写记录 |
+| `decision_solve` | `question/options/context?` | 选一个并返回结论（不落库）；需要留档由后台显式执行 |
 
 ### 2.4 不给 agent 的工具
 
@@ -73,7 +73,7 @@
 - **每步可审计**：响应里带 `steps: [{tool, args, ok, ms}]`，网页按步骤展开；MCP 结果里也带（截断）。
 - **取数优先于记忆**：agent 不应凭训练知识回答记忆相关问题；prompt 明确「证据不足就说缺什么」。
 - **引用**：最终答案必须列 `citations: [uri…]`；网页可点击跳到全文。
-- **超时/失败**：单工具失败 → 作为 tool 错误回填，让模型换路；LLM 不可用 → 降级为 `memory_query` 的检索模式。
+- **超时/失败**：单工具失败 → 作为 tool 错误回填，让模型换路；LLM 不可用 → 降级为 `memory_reflect` 的检索模式。
 - **幂等**：同一问题 + 同一库，只读工具可重放；写工具要求模型先 search，服务端再做同名检查。
 
 ## 4. 请求/响应草案
@@ -134,7 +134,7 @@
 
 ## 6. 与管理台 Agent Bot 页面的关系
 
-页面（`/admin` → Agent Bot）当前调用 `/api/v1/memory/query`（单轮）。升级后：
+页面（`/admin` → Agent Bot）当前调用 `/api/v1/memory/reflect`（单轮）。升级后：
 
 - 输入框不变，下方多一个「工具步骤」折叠区；
 - 支持多轮：页面维护 `history` 与 `sessionId`，可「新对话」清空；
@@ -152,9 +152,9 @@
 ## 8. 实现顺序
 
 1. `server/agent_loop.py`：工具 schema、循环、steps/citations、降级（复用 `agent.py` 的检索与 `llm.chat`）；
-2. `/api/agent/chat` 路由 + `/api/v1/memory/query` 改为调用 agent loop（保持旧返回字段兼容：`mode/answer/evidence`）；
+2. `/api/agent/chat` 路由 + `/api/v1/memory/reflect` 改为调用 agent loop（保持旧返回字段兼容：`mode/answer/evidence`）；
 3. 管理台 Agent Bot 加多轮与步骤展示；
-4. MCP `memory_query` 增加 `steps?` 返回（不破坏现有字段）；
+4. MCP `memory_reflect` 增加 `steps?` 返回（不破坏现有字段）；
 5. 测试：假 LLM 返回 `tool_calls` 的脚本化多步（读→读→答）、写开关、maxSteps 超限、LLM 失败降级；
 6. 文档：本文件状态改为已实现，`docs/design.md` §7 补 `/api/agent/chat`。
 

@@ -58,7 +58,7 @@ DSH 插件(9 工具) / CLI(stdio MCP) / 其他 agent(MCP-HTTP)
           ├─ memory_store  Markdown + MEMORY.md（单写者、原子替换）
           ├─ search_store  关键词扫描（+可选远程向量）
           ├─ capture/distill  每轮捕获 JSONL；LLM 抽记忆（可选）
-          ├─ agent          memory_query / decision_solve
+          ├─ agent          memory_reflect / decision_solve
           └─ webui          /admin 单页
                     │
              <data>/ 目录（人可读）
@@ -248,7 +248,7 @@ DSH 会话事件（session/event）
 5. **触发式蒸馏**：capture 累积 N 条或闲置 M 分钟自动蒸馏（配置项，默认关），替代「手动 /api/distill」。
 6. **派生层最小版**：把「场景/画像」实现为 `resources/` 下的派生 Markdown（带 `derived: true`），由 LLM 定期整合；检索先给摘要。不需要 L0/L1/L2/L3 全套。
 7. **生命周期治理**：失效时间（`valid_until`）、取代链（同主题新条目自动 supersede）、快照导出。
-8. **成本/调用记录**：`/api/distill` 与 `memory_query` 记录 token 用量，后台出简单趋势。
+8. **成本/调用记录**：`/api/distill` 与 `memory_reflect` 记录 token 用量，后台出简单趋势。
 
 **P2（高成本、谨慎）**
 9. **本地 embedding**：可接本机 Ollama（HTTP，不引入原生依赖），而不是插件内 ONNX。

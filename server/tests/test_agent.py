@@ -1,4 +1,4 @@
-"""服务器端 agent：memory_query 降级/LLM 回答、服务器决策落库（空间层）。"""
+"""服务器端 agent：memory_reflect 降级/LLM 回答、服务器决策落库（空间层）。"""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import agent  # noqa: E402
 import memory_store  # noqa: E402
+import soul  # noqa: E402
 
 LIBRARIES = None
 
@@ -75,25 +77,25 @@ class AgentTests(unittest.TestCase):
                                                      "content": content},
                                         layer="self", author="u1", author_name="用户一")
 
-    def test_memory_query_agent(self) -> None:
+    def test_memory_reflect_agent(self) -> None:
         self._write("部署偏好", "端口用 31799")
-        result = agent.memory_query(self.space, {"question": "部署端口"}, self.config, self.libs)
+        result = agent.memory_reflect(self.space, {"question": "部署端口"}, self.config, self.libs)
         self.assertEqual(result["mode"], "agent")
         self.assertIn("证据", result["answer"])
         self.assertTrue(result["evidence"][0]["uri"].startswith("user/u1/"))
 
-    def test_memory_query_disabled_degrades(self) -> None:
+    def test_memory_reflect_disabled_degrades(self) -> None:
         self._write("部署偏好", "端口用 31799")
-        result = agent.memory_query(self.space, {"question": "端口"},
+        result = agent.memory_reflect(self.space, {"question": "端口"},
                                     {**self.config, "agent": {}}, self.libs)
         self.assertEqual(result["mode"], "retrieval")
         self.assertIsNone(result["answer"])
         self.assertIn("未启用", result["note"])
         self.assertTrue(result["evidence"])
 
-    def test_memory_query_llm_failure_degrades(self) -> None:
+    def test_memory_reflect_llm_failure_degrades(self) -> None:
         StubLLM.status = 500
-        result = agent.memory_query(self.space, {"question": "端口"}, self.config, self.libs)
+        result = agent.memory_reflect(self.space, {"question": "端口"}, self.config, self.libs)
         self.assertEqual(result["mode"], "retrieval")
         self.assertIn("降级", result["note"])
 
@@ -109,9 +111,39 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(decisions["total"], 1)
         self.assertEqual(decisions["entries"][0]["uri"], result["uri"])
 
+    def test_server_decision_without_record(self) -> None:
+        self._write("部署偏好", "优先方案 B")
+        result = agent.decide(self.space, {"question": "选哪个方案",
+                                           "options": ["方案 A", "方案 B"]},
+                              self.config, self.libs, author="u1", record=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["selected"], "方案 B")
+        self.assertNotIn("uri", result)
+        self.assertNotIn("id", result)
+        decisions = memory_store.list_entries(self.space, {"type": "decision"}, self.libs)
+        self.assertEqual(decisions["total"], 0)
+
     def test_server_decision_requires_agent(self) -> None:
         result = agent.decide(self.space, {"question": "q", "options": ["a", "b"]},
                               {**self.config, "agent": {}}, self.libs, author="u1")
+        self.assertFalse(result["ok"])
+        self.assertIn("未启用", result["message"])
+
+    def test_merge_soul_uses_agent_and_writes_final(self) -> None:
+        soul.write_soul(self.space, "self", "u1", "# 人物画像\n\n旧：简洁")
+        with mock.patch("agent.llm.chat",
+                        return_value="```markdown\n# 人物画像\n\n语气直接，先给结论。\n```"):
+            result = agent.merge_soul(self.space, "self", "u1", "补充：语气直接", self.config)
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["merged"])
+        self.assertEqual(result["model"], "stub")
+        stored = soul.read_soul(self.space, "self", "u1")
+        self.assertTrue(stored["exists"])
+        self.assertIn("语气直接", stored["content"])
+        self.assertNotIn("```", stored["content"])
+
+    def test_merge_soul_requires_agent(self) -> None:
+        result = agent.merge_soul(self.space, "self", "u1", "补充", {**self.config, "agent": {}})
         self.assertFalse(result["ok"])
         self.assertIn("未启用", result["message"])
 

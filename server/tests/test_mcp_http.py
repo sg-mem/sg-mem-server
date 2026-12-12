@@ -72,8 +72,8 @@ class McpHttpTests(unittest.TestCase):
         self.assertIn("serverInfo", init.get("result", {}))
         _, listed = self._post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
-        self.assertEqual(len(names), 8)
-        for expected in ("memory_query", "decision_answer", "memory_write", "memory_search"):
+        self.assertEqual(len(names), 7)
+        for expected in ("memory_reflect", "memory_write", "memory_search"):
             self.assertIn(expected, names)
         _, written = self._post({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                  "params": {"name": "memory_write",
