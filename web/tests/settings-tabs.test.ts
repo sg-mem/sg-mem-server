@@ -239,6 +239,37 @@ describe('系统设置分页', () => {
     expect(el.textContent).toContain('启用服务器 agent')
   })
 
+  it('LLM 服务商是只读列表，点编辑才出现表单', async () => {
+    mocks.fetchConfigStatus.mockResolvedValue({
+      ...config,
+      providers: {
+        ...config.providers,
+        llm: [
+          {
+            id: 'llm_deepseek',
+            name: 'DeepSeek',
+            enabled: true,
+            baseURL: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            hasApiKey: true,
+          },
+        ],
+      },
+      providerDefaults: { embedding: 'emb_bge', llm: 'llm_deepseek', agent: 'llm_deepseek' },
+    })
+    const { el } = await boot('/admin/settings?tab=llm')
+    expect(el.textContent).toContain('DeepSeek')
+    expect(el.textContent).toContain('已配置')
+    expect(el.textContent).toContain('启用')
+    const edit = Array.from(el.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === '编辑',
+    ) as HTMLButtonElement | undefined
+    expect(edit).toBeTruthy()
+    edit?.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('编辑 LLM 服务商')
+  })
+
   it('服务页展示版本、配置路径与独立重启按钮', async () => {
     const { el } = await boot('/admin/settings?tab=service')
     expect(activeTab(el)).toBe('服务')

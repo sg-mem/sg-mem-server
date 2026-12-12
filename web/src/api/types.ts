@@ -382,6 +382,7 @@ export interface ModelProvider {
   model: string
   modelDir?: string
   baseURL?: string
+  apiKey?: string
   apiKeyEnv?: string
   hasApiKey?: boolean
   dim?: number

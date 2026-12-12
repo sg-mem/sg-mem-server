@@ -47,6 +47,18 @@ const status = ref<ConfigStatus | null>(null)
 const health = ref<HealthInfo | null>(null)
 const embedding = ref<EmbeddingStatus | null>(null)
 const probeResult = ref<ProbeResult | null>(null)
+const llmDialog = ref(false)
+const llmEditingIndex = ref(-1)
+const llmDraft = reactive<ModelProvider>({
+  id: '',
+  name: '',
+  enabled: false,
+  baseURL: '',
+  model: '',
+  apiKey: '',
+  apiKeyEnv: '',
+  maxTokens: 2048,
+})
 const probeTarget = ref('')
 const probing = ref(false)
 const restarting = ref(false)
@@ -212,16 +224,45 @@ function addEmbeddingProvider(): void {
   })
 }
 
-function addLlmProvider(): void {
-  form.providers.llm.push({
+function openLlmCreate(): void {
+  llmEditingIndex.value = -1
+  Object.assign(llmDraft, {
     id: '',
     name: `LLM 服务 ${form.providers.llm.length + 1}`,
     enabled: false,
     baseURL: '',
     model: '',
+    apiKey: '',
     apiKeyEnv: '',
     maxTokens: 2048,
   })
+  llmDialog.value = true
+}
+
+function openLlmEdit(index: number): void {
+  llmEditingIndex.value = index
+  Object.assign(llmDraft, clone(form.providers.llm[index]))
+  llmDraft.apiKey = ''
+  llmDialog.value = true
+}
+
+function saveLlmDraft(): void {
+  if (!llmDraft.name.trim() || !llmDraft.model.trim()) {
+    ElMessage.warning('请填写服务商名称与模型')
+    return
+  }
+  if (llmDraft.enabled && !String(llmDraft.baseURL || '').trim()) {
+    ElMessage.warning('启用服务商必须填写端点 URL')
+    return
+  }
+  const payload = clone(llmDraft)
+  if (llmEditingIndex.value >= 0) {
+    form.providers.llm[llmEditingIndex.value] = payload
+  } else {
+    form.providers.llm.push(payload)
+  }
+  llmDialog.value = false
+  ElMessage.success('已加入列表，点「保存配置」后生效')
 }
 
 function removeProvider(kind: ProviderKind, index: number): void {
@@ -517,7 +558,7 @@ onUnmounted(() => {
                 默认：{{ providerLabel('llm', form.providerDefaults.llm) }}；蒸馏与 Agent 使用空间生效的服务商。
               </p>
             </div>
-            <el-button type="primary" plain @click="addLlmProvider">添加 LLM 服务商</el-button>
+            <el-button type="primary" plain @click="openLlmCreate">添加 LLM 服务商</el-button>
           </div>
 
           <el-table :data="form.providers.llm" class="provider-table">
@@ -527,30 +568,25 @@ onUnmounted(() => {
                 <el-button v-else text size="small" @click="setDefault('llm', row)">设为默认</el-button>
               </template>
             </el-table-column>
-            <el-table-column label="名称" min-width="140">
-              <template #default="{ row }"><el-input v-model="row.name" /></template>
-            </el-table-column>
-            <el-table-column label="端点 URL" min-width="220">
-              <template #default="{ row }"><el-input v-model="row.baseURL" placeholder="https://api.example.com/v1" /></template>
-            </el-table-column>
-            <el-table-column label="模型" min-width="160">
-              <template #default="{ row }"><el-input v-model="row.model" placeholder="deepseek-chat" /></template>
-            </el-table-column>
-            <el-table-column label="API Key" min-width="170">
+            <el-table-column prop="name" label="名称" min-width="150" />
+            <el-table-column prop="baseURL" label="端点 URL" min-width="230" show-overflow-tooltip />
+            <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
+            <el-table-column label="API Key" width="110">
               <template #default="{ row }">
-                <el-input
-                  v-model="row.apiKey" type="password" show-password
-                  :placeholder="row.hasApiKey ? '已保存，留空不修改' : '可选'"
-                />
-                <el-input v-model="row.apiKeyEnv" placeholder="或环境变量名" size="small" />
+                <el-tag v-if="row.hasApiKey" size="small" type="success" effect="plain">已配置</el-tag>
+                <span v-else class="muted">未配置</span>
               </template>
             </el-table-column>
             <el-table-column label="启用" width="80">
-              <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
+              <template #default="{ row }">
+                <el-tag v-if="row.enabled" size="small" type="success">启用</el-tag>
+                <span v-else class="muted">停用</span>
+              </template>
             </el-table-column>
-            <el-table-column label="操作" width="150" fixed="right">
+            <el-table-column label="操作" width="200" fixed="right">
               <template #default="{ row, $index }">
-                <el-button text type="primary" :loading="probing" @click="probeProvider('llm', row)">检测</el-button>
+                <el-button text type="primary" @click="openLlmEdit($index)">编辑</el-button>
+                <el-button text :loading="probing" @click="probeProvider('llm', row)">检测</el-button>
                 <el-button text type="danger" @click="removeProvider('llm', $index)">删除</el-button>
               </template>
             </el-table-column>
@@ -563,6 +599,37 @@ onUnmounted(() => {
           <el-divider />
           <el-checkbox v-model="form.agentEnabled">启用服务器 agent（蒸馏/召回/决策）</el-checkbox>
           <p class="muted" style="margin: 10px 0 0">{{ status.agent?.reason }}</p>
+
+          <el-dialog v-model="llmDialog" :title="llmEditingIndex >= 0 ? '编辑 LLM 服务商' : '添加 LLM 服务商'" width="560px">
+            <el-form label-position="top">
+              <el-form-item label="名称">
+                <el-input v-model="llmDraft.name" placeholder="例如 DeepSeek" />
+              </el-form-item>
+              <el-form-item label="端点 URL">
+                <el-input v-model="llmDraft.baseURL" placeholder="https://api.example.com/v1" />
+              </el-form-item>
+              <el-form-item label="模型名">
+                <el-input v-model="llmDraft.model" placeholder="deepseek-chat" />
+              </el-form-item>
+              <el-form-item label="API Key（留空表示保留原 Key）">
+                <el-input
+                  v-model="llmDraft.apiKey" type="password" show-password
+                  :placeholder="llmDraft.hasApiKey ? '已保存，留空不修改' : '可选'"
+                />
+              </el-form-item>
+              <el-form-item label="或使用环境变量名">
+                <el-input v-model="llmDraft.apiKeyEnv" placeholder="例如 DEEPSEEK_API_KEY" />
+              </el-form-item>
+              <el-form-item label="最大输出 token">
+                <el-input-number v-model="llmDraft.maxTokens" :min="1" :max="65536" />
+              </el-form-item>
+              <el-checkbox v-model="llmDraft.enabled">启用该服务商</el-checkbox>
+            </el-form>
+            <template #footer>
+              <el-button @click="llmDialog = false">取消</el-button>
+              <el-button type="primary" @click="saveLlmDraft">确定</el-button>
+            </template>
+          </el-dialog>
         </el-tab-pane>
 
         <el-tab-pane label="采集" name="capture">
