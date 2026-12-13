@@ -17,6 +17,7 @@ import capture
 import memory_store
 import providers
 import registry
+import scope
 import search_store
 import soul
 from auth import require_client
@@ -75,6 +76,17 @@ async def list_spaces(request: Request, ctx=Depends(require_client)) -> Any:
 @router.get("/space")
 async def current_space(ctx=Depends(require_client)) -> Any:
     return {"ok": True, "space": ctx.public_view(), "spaceId": ctx.space_id}
+
+
+@router.post("/scope")
+async def resolve_scope(request: Request, ctx=Depends(require_client)) -> Any:
+    """解析请求体的作用域并回显（不读记忆、不写盘）。
+
+    客户端用它显示"这条记忆会落在哪个项目/机器、是怎么算出来的"：
+    `project_id` 留空时按 `project_hint` 推导（与 recall/write/capture 同一份规则）。
+    """
+    info = scope.from_payload(await json_body(request))
+    return result_response({"ok": True, "scope": info, "spaceId": ctx.space_id})
 
 
 @router.post("/memory/write")

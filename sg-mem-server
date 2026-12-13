@@ -1,0 +1,11 @@
+#!/bin/sh
+# sg-mem-server：免安装入口（运维级 CLI）。
+# 优先使用仓库内 .venv 的解释器；没有时退回系统 python3（需自行装好 typer）。
+set -e
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$DIR/.venv/bin/python" ]; then
+  PY="$DIR/.venv/bin/python"
+else
+  PY=python3
+fi
+exec "$PY" "$DIR/server/cli.py" "$@"

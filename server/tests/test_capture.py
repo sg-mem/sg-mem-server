@@ -27,6 +27,24 @@ class CaptureTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_capture_records_scope(self) -> None:
+        result = capture.store_capture(self.space, "u1", {
+            "sessionId": "s2", "turn": 1, "cwd": "/data/ai/sg-mem/x/sub",
+            "pwd": "/data/ai/sg-mem/x",
+            "project_hint": {"git_remote": "git@github.com:sg-mem/x.git"},
+            "server": "laptop",
+            "messages": [{"role": "user", "content": "hi", "time": 1}],
+        })
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["projectId"], "github.com-sg-mem-x")
+        with open(result["path"], encoding="utf-8") as handle:
+            line = json.loads(handle.read().strip().splitlines()[-1])
+        self.assertEqual(line["projectId"], "github.com-sg-mem-x")
+        self.assertEqual(line["server"], "laptop")
+        # pwd 存工作区根（会话 cwd 另存 cwd），捕获原文能按项目回溯。
+        self.assertEqual(line["pwd"], "/data/ai/sg-mem/x")
+        self.assertEqual(line["cwd"], "/data/ai/sg-mem/x/sub")
+
     def test_store_capture_and_redact(self) -> None:
         result = capture.store_capture(self.space, "u1", {
             "sessionId": "s1", "turn": 2, "cwd": "/tmp/project",

@@ -639,8 +639,9 @@ def write_entry(space_root: str, payload: dict[str, Any], *,
     if links:
         meta["links"] = links
     extra = _extra_meta(payload)
-    if payload.get("project_id") is not None and "projectId" not in extra:
-        extra["projectId"] = payload["project_id"]
+    scope_info = scope_utils.from_payload(payload)
+    if scope_info["projectId"] and "projectId" not in extra:
+        extra["projectId"] = scope_info["projectId"]
     if "server" in extra:
         extra["server"] = scope_utils.normalize_server(extra["server"])
     if "pwd" in extra:
@@ -660,6 +661,9 @@ def write_entry(space_root: str, payload: dict[str, Any], *,
         "author": author,
         "created": existing is None,
         "overwritten": existing is not None,
+        # 作用域回显：让客户端能显示"这条落在哪个项目"（推导结果必须可见）。
+        "projectId": meta.get("projectId"),
+        "projectVia": scope_info.get("projectVia"),
     }
 
 

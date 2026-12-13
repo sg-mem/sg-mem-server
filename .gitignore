@@ -25,3 +25,11 @@ server/static/admin/
 
 # 本地探针脚本/输出
 .probe*
+
+# 运维 CLI 的本地环境与临时目录
+.venv/
+.uv-cache/
+.tmp-cli/
+
+# 本地工具状态
+.ag-mem/

@@ -51,6 +51,7 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/v1/capture�
 
 ```json
 {"receivedAt":"…","sessionId":"…","turn":3,"cwd":"…","title":"…","source":"dsh",
+ "projectId":"github.com-sg-mem-dsh-sg-mem-client","server":"linux-dev","pwd":"/data/ai/sg-mem/dsh-sg-mem-client",
  "messages":[…],"redacted":["SK"]}
 ```
 
@@ -63,7 +64,10 @@ DSH session/event ──► 客户端 lib/capture.js ──POST /api/v1/capture�
 - **冷启动保护**：只捕获插件启动之后的事件（恢复会话不倒灌历史）。
 - **跳过记忆库会话**：决策会话的产出由决策流程记录，不当对话捕获。
 - **失败不阻断**：上报失败只 warn（60s 节流），会话照常。
-- **开关**：设置页暂未暴露，配置里 `captureEnabled: false` 可关（重启宿主生效）。
+- **开关**：`enabled:false`（总开关）或 `capture.enabled:false` 跳过，调用时现读、双向生效。
+- **作用域**：上报体带 `pwd`（工作区根）/ `project_id` 或 `project_hint` / `server`（`machine.id`），
+  服务端按 `scope.from_payload` 解析后落 `projectId`/`server`/`pwd`；`project_id` 留空时
+  由 `project_hint` 推导（与 `recall`/`write` 同一份规则）。
 
 ## 服务端配置
 

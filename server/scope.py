@@ -7,7 +7,9 @@ ADR-0009 同取向：拿不到就 fail-open，不阻断召回或写入。
 
 - ``server``：记忆来源机器 / 服务实例的逻辑标识（由客户端填，服务端只过滤与回显）；
 - ``pwd``：会话工作目录，归一为 ``/`` 分隔、Windows 盘符小写、去尾斜杠；
-- ``project_id``：显式项目标识，优先级最高。
+- ``project_id``：项目作用域，优先级最高。显式值直接用；留空时按客户端送来的
+  ``project_hint``（``git_remote`` / ``git_dir`` 原文）**在服务端推导**（D6 修订）：
+  归一化规则只有这一份，dsh / CLI / MCP 都不重写。
 """
 
 from __future__ import annotations
@@ -17,6 +19,14 @@ from typing import Any
 
 SCOPE_KEYS = ("server", "pwd", "projectId")
 
+# 项目身份归一：小写、非 [a-z0-9] 换 "-"、折叠、去首尾。
+_PROJECT_SEPARATOR = re.compile(r"[^a-z0-9.]+")
+_SCHEME = re.compile(r"^[a-z+]+://", re.I)
+_USER = re.compile(r"^[^@/]+@")
+_PORT = re.compile(r":\d+(?=/|$)")
+_GIT_SUFFIX = re.compile(r"\.git$", re.I)
+_LEADING_SLASHES = re.compile(r"^/+")
+
 
 def normalize_server(raw: Any) -> str:
     return str(raw or "").strip()
@@ -24,6 +34,45 @@ def normalize_server(raw: Any) -> str:
 
 def normalize_project(raw: Any) -> str:
     return str(raw or "").strip()
+
+
+def project_identity(raw: Any, *, remote: bool = False) -> str:
+    """把 git 身份归一成 project id；空/非法返回空串。
+
+    ``git@github.com:sg-mem/dsh-sg-mem-client.git`` ->
+    ``github.com-sg-mem-dsh-sg-mem-client``。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if remote:
+        text = _SCHEME.sub("", text)
+        text = _USER.sub("", text)
+        text = _LEADING_SLASHES.sub("", text)
+        text = _PORT.sub("", text)
+        text = _GIT_SUFFIX.sub("", text)
+    return _PROJECT_SEPARATOR.sub("-", text.lower()).strip("-.")
+
+
+def resolve_project(payload: dict[str, Any]) -> tuple[str, str]:
+    """解析项目作用域，返回 ``(project_id, via)``。
+
+    - 显式 ``project_id`` 永远优先，跳过推导；
+    - 留空时按 ``project_hint`` 的 ``git_remote`` -> ``git_dir`` 顺序推导，
+      取不到就返回空（作用域退回 ``pwd`` / ``server``）；
+    - ``via`` 取值：``project_id`` / ``hint:git_remote`` / ``hint:git_dir`` / ``""``。
+    """
+    explicit = normalize_project(payload.get("project_id") or payload.get("projectId"))
+    if explicit:
+        return explicit, "project_id"
+    hint = payload.get("project_hint")
+    if isinstance(hint, dict):
+        for key, remote in (("git_remote", True), ("git_dir", False)):
+            value = project_identity(hint.get(key), remote=remote)
+            if value:
+                return value, f"hint:{key}"
+    return "", ""
+
 
 
 def canonical_pwd(raw: Any) -> str:
@@ -41,8 +90,11 @@ def canonical_pwd(raw: Any) -> str:
 
 
 def from_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """解析请求里的作用域；优先级 project_id > pwd > server。"""
-    project = normalize_project(payload.get("project_id") or payload.get("projectId"))
+    """解析请求里的作用域；优先级 project_id > pwd > server。
+
+    ``project_id`` 留空时按 ``project_hint`` 推导（推导在这里，客户端只给料）。
+    """
+    project, project_via = resolve_project(payload)
     pwd = canonical_pwd(payload.get("pwd"))
     server = normalize_server(payload.get("server"))
     if project:
@@ -53,7 +105,8 @@ def from_payload(payload: dict[str, Any]) -> dict[str, Any]:
         source = "server"
     else:
         source = "global"
-    return {"server": server, "pwd": pwd, "projectId": project, "source": source}
+    return {"server": server, "pwd": pwd, "projectId": project, "source": source,
+            "projectVia": project_via or None}
 
 
 def entry_project(entry: dict[str, Any]) -> str:

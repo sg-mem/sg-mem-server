@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import signal
 import sys
 import threading
 import time
@@ -20,6 +21,7 @@ from typing import Any, Callable
 
 import uvicorn
 
+import process
 import registry
 import storage
 from app import create_app
@@ -36,6 +38,24 @@ def restart_self() -> None:
         sys.stderr.flush()
         os.execv(sys.executable, [sys.executable] + sys.argv)
     threading.Thread(target=_do, daemon=True).start()
+
+
+def install_restart_signal() -> None:
+    """SIGHUP = 重新执行当前进程（与 gunicorn/nginx 的重载约定一致，PID 不变）。
+
+    CLI 的 ``restart`` 只负责投递这个信号；不依赖 systemd。
+    """
+    if not hasattr(signal, "SIGHUP"):
+        return
+
+    def _handler(_signum: int, _frame: Any) -> None:
+        restart_self()
+
+    try:
+        signal.signal(signal.SIGHUP, _handler)
+    except (ValueError, OSError):  # 非主线程/受限环境
+        pass
+
 
 
 def _snapshot_mtimes(root: str) -> dict[str, float]:
@@ -93,6 +113,8 @@ def serve(config: dict[str, Any], on_ready: Callable[[Any], None] | None = None)
     uvicorn_config = uvicorn.Config(app, host=config["host"], port=config["port"],
                                     log_level="warning", access_log=False)
     server = uvicorn.Server(uvicorn_config)
+    process.write_pid(config["data_dir"], host=config["host"], port=config["port"])
+    install_restart_signal()
     if on_ready is not None:
         on_ready(server)
     return server
@@ -154,7 +176,10 @@ def main(argv: list[str] | None = None) -> int:
     start_auto_restart(watch_dir)
     print(f"sg-mem service listening on http://{config['host']}:{config['port']} "
           f"(data={config['data_dir']}, auto-restart=on)", flush=True)
-    server.run()
+    try:
+        server.run()
+    finally:
+        process.clear_pid(config["data_dir"], only_pid=os.getpid())
     return 0
 
 

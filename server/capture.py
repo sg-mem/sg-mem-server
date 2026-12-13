@@ -4,12 +4,15 @@
 
 ```json
 {"receivedAt":"...","sessionId":"...","turn":3,"cwd":"...","title":"...",
+ "projectId":"github.com-sg-mem-dsh-sg-mem-client","server":"laptop","pwd":"/data/ai/sg-mem/dsh-sg-mem-client",
  "messages":[{"role":"user","content":"...","time":...}], "redacted":["SK"]}
 ```
 
 - 捕获不依赖 LLM：LLM 关着也照存原文（脱敏后）。
 - 蒸馏是可选后处理：``capture.autoDistill=true`` 且 ``llm.enabled=true`` 才自动跑；
   失败只写 note，捕获本身仍算成功。
+- 作用域：``projectId`` / ``server`` / ``pwd`` 由 ``scope.from_payload`` 解析；``project_id``
+  留空时按客户端送来的 ``project_hint`` 推导 —— 捕获原文必须能按项目回溯（W11）。
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import threading
 
 import distill
 import redact
+import scope as scope_utils
 
 _LOCK = threading.Lock()
 DEFAULT_MAX_CHARS = 4000
@@ -68,6 +72,15 @@ def store_capture(space_dir: str, user_id: str, payload: dict,
         "messages": messages,
         "redacted": kinds,
     }
+    # 作用域（W11/D4）：捕获原文必须能按项目/机器回溯；project_id 留空时按
+    # 客户端送来的 project_hint 在服务端推导（与 recall/write 同一份规则）。
+    scope_info = scope_utils.from_payload(payload)
+    if scope_info["projectId"]:
+        record["projectId"] = scope_info["projectId"]
+    if scope_info["server"]:
+        record["server"] = scope_info["server"]
+    if scope_info["pwd"]:
+        record["pwd"] = scope_info["pwd"]
     record["author"] = str(user_id)
     if author_name:
         record["authorName"] = str(author_name)
@@ -80,7 +93,8 @@ def store_capture(space_dir: str, user_id: str, payload: dict,
     note = None
     if kinds:
         note = f"已脱敏 {', '.join(kinds)}"
-    result = {"ok": True, "stored": len(messages), "path": path, "redacted": kinds}
+    result = {"ok": True, "stored": len(messages), "path": path, "redacted": kinds,
+              "projectId": record.get("projectId"), "scope": scope_info}
 
     if capture_config.get("autoDistill") is True:
         transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)

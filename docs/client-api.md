@@ -95,6 +95,24 @@ curl -s -H "authorization: Bearer $KEY" -H "x-sg-mem-space: $SPACE" \
 | POST | `/api/v1/memory/soul/write` | 追加画像信息，服务器 agent 合并进 `SOUL.md` |
 | POST | `/api/v1/decision/solve` | 服务器端决策：检索记忆 + LLM 选择（只返回结论） |
 | POST | `/api/v1/capture` | 对话捕获上报（落到 `user/<uid>/captures/`） |
+| POST | `/api/v1/scope` | **只解析作用域**并回显（不读记忆、不写盘）；客户端用它在设置页显示"落在哪个项目/机器" |
+
+### 2.0 POST /api/v1/scope
+
+把请求体的作用域解析结果原样回显，供客户端显示"这条记忆会在哪个项目/机器、怎么算出来的"。
+与 `write`/`recall`/`capture` 用**同一份** `scope.from_payload`（`project_id` 显式优先，
+留空按 `project_hint` 推导），不读记忆、不写盘。
+
+```json
+{"project_hint":{"git_remote":"git@github.com:sg-mem/dsh-sg-mem-client.git"},"pwd":"/data/ai/sg-mem/dsh-sg-mem-client","server":"laptop"}
+```
+
+```json
+{"ok":true,"spaceId":"sp_...",
+ "scope":{"server":"laptop","pwd":"/data/ai/sg-mem/dsh-sg-mem-client",
+          "projectId":"github.com-sg-mem-dsh-sg-mem-client","source":"project_id",
+          "projectVia":"hint:git_remote"}}
+```
 
 ### 2.1 GET /health
 
@@ -198,7 +216,8 @@ X-SG-MEM-Space: sp_...
 | `layer` | 否 | `self`（默认）/ `space` |
 | `server` | 否 | 来源机器/实例标识，落 front-matter，供 `recall` 作用域过滤 |
 | `pwd` | 否 | 工作目录（归一后落 front-matter），供 `recall` 作用域过滤 |
-| `project_id` | 否 | 项目标识，落 front-matter `projectId` |
+| `project_id` | 否 | 项目标识，落 front-matter `projectId`；显式值优先 |
+| `project_hint` | 否 | `{git_remote?, git_dir?}` 原文；`project_id` 留空时由服务端归一化推导 |
 
 落盘目录：`preference/entity/event/experience` → `memories/<复数>/`；
 `note/resource` → `resources/notes/`；`wiki` → `resources/wiki/`。
@@ -337,6 +356,7 @@ POST /api/v1/memory/share
 ```json
 {"query":"sg-mem 部署","context":"当前工作目录",
  "server":"linux-dev","pwd":"/data/ai/sg-mem","project_id":"sg-mem",
+ "project_hint":{"git_remote":"git@github.com:sg-mem/dsh-sg-mem-client.git","git_dir":"dsh-sg-mem-client"},
  "limit":8,"maxChars":3000,"type":"preference","layer":"self","strict":false}
 ```
 
@@ -346,7 +366,8 @@ POST /api/v1/memory/share
 | `context` | 可选；会话标题 / cwd 等种子文本（`query` 为空时使用） |
 | `server` | 可选；来源机器/实例标识，只匹配带同 `server` 的条目 |
 | `pwd` | 可选；工作目录，归一后匹配（`D:\Work\Repo` 与 `D:/Work/Repo/` 等价） |
-| `project_id` | 可选；项目标识，优先级最高 |
+| `project_id` | 可选；项目标识，优先级最高。显式值直接用 |
+| `project_hint` | 可选；`{git_remote?, git_dir?}` 原文。`project_id` 留空时按 `git_remote` → `git_dir` 顺序**在服务端推导**（小写、非 `[a-z0-9.]` → `-`、折叠、去首尾；`git@github.com:sg-mem/x.git` → `github.com-sg-mem-x`），取不到就退回 `pwd`/`server` |
 | `strict` | 可选；`true` 时不做全局兜底 |
 | `soulLayer` | 可选；`self`（默认）/ `space`，取哪一层人物画像 |
 | `includeSoul` | 可选；`false` 时不返回画像（默认返回） |
@@ -366,7 +387,8 @@ POST /api/v1/memory/share
    "authorName":"dongasai","updated":"...","score":0.87,"snippet":"..."}],
  "text":"## 记忆召回（8 条）\n- [回复用中文](user/...) · preference · 个人 · …",
  "truncated":false,"fallback":false,
- "scope":{"server":"linux-dev","pwd":"/data/ai/sg-mem","projectId":"sg-mem","source":"project_id"},
+ "scope":{"server":"linux-dev","pwd":"/data/ai/sg-mem","projectId":"sg-mem","source":"project_id",
+          "projectVia":"project_id"},
  "soul":{"exists":true,"layer":"self","content":"# 人物画像\n\n语气直接…",
    "updated":"2026-12-12T22:00:00+08:00","charCount":42},
  "note":null,"spaceId":"sp_..."}
@@ -375,6 +397,8 @@ POST /api/v1/memory/share
 - `mode`：`keyword` / `hybrid`（有 `query`）/ `recent`（无 `query`）。
 - `text` 是可直接注入的 Markdown，受 `maxChars` 约束；`truncated` 表示预算截断。
 - `scope.source`：`project_id` / `pwd` / `server` / `global`；`fallback` 表示用了全局兜底。
+- `scope.projectVia`：`project_id`（显式）/ `hint:git_remote` / `hint:git_dir` / `null`（未推导）。
+  客户端据此显示"这条落在哪个项目、怎么算出来的"。
 - 只读 key 可调用；不写任何文件，也不需要服务器 agent。
 - 空库或作用域无命中返回 `entries:[]`、`text:""`，`note` 说明原因。
 - 写入时带 `server/pwd/project_id` 的条目才会被对应作用域召回；未带这些字段的条目

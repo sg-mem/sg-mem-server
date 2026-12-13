@@ -254,6 +254,31 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual({entry["title"] for entry in loose_body["entries"]},
                          {"项目 A 记忆", "全局记忆"})
 
+    def test_scope_endpoint_derives_from_hint(self) -> None:
+        """`/api/v1/scope` 回显解析结果：显式优先，留空按 project_hint 推导。"""
+        explicit = self.client.post("/api/v1/scope",
+                                    json={"project_id": "proj-a",
+                                          "project_hint": {"git_remote": "git@github.com:sg-mem/x.git"}},
+                                    headers=self._headers(self.read_key))
+        self.assertEqual(explicit.status_code, 200, explicit.text)
+        body = explicit.json()
+        self.assertEqual(body["scope"]["projectId"], "proj-a")
+        self.assertEqual(body["scope"]["projectVia"], "project_id")
+
+        derived = self.client.post("/api/v1/scope",
+                                   json={"project_hint": {"git_remote": "git@github.com:sg-mem/x.git"},
+                                         "pwd": "/data/ai/sg-mem/x", "server": "box-a"},
+                                   headers=self._headers(self.read_key))
+        info = derived.json()
+        self.assertEqual(info["scope"]["projectId"], "github.com-sg-mem-x")
+        self.assertEqual(info["scope"]["projectVia"], "hint:git_remote")
+        self.assertEqual(info["scope"]["source"], "project_id")
+        self.assertEqual(info["scope"]["pwd"], "/data/ai/sg-mem/x")
+        self.assertEqual(info["scope"]["server"], "box-a")
+
+        # 未鉴权不能读（客户端只用自己的 API key）
+        self.assertEqual(self.client.post("/api/v1/scope", json={}).status_code, 401)
+
     def test_recall_scope_pwd_and_server(self) -> None:
         self._write(self.self_key, "Windows 项目", project_id="proj-win",
                     pwd="D:\\Work\\Repo", server="win-box")
