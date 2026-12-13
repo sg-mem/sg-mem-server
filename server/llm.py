@@ -38,12 +38,17 @@ def chat(config: dict[str, Any], messages: list[dict[str, str]], timeout: float 
     """调一次 chat completions，返回 assistant 文本。"""
     base = str(config.get("baseURL") or "").rstrip("/")
     url = f"{base}/chat/completions"
-    body = json.dumps({
+    body_dict: dict[str, Any] = {
         "model": config.get("model"),
         "messages": messages,
-        "temperature": 0.2,
         "max_tokens": int(config.get("maxTokens") or 2048),
-    }, ensure_ascii=False).encode("utf-8")
+    }
+    temperature = config.get("temperature")
+    body_dict["temperature"] = 0.2 if temperature is None else float(temperature)
+    top_p = config.get("topP")
+    if top_p is not None:
+        body_dict["top_p"] = float(top_p)
+    body = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
     headers = {"content-type": "application/json"}
     api_key = resolve_api_key(config)
     if api_key:

@@ -58,6 +58,8 @@ const llmDraft = reactive<ModelProvider>({
   apiKey: '',
   apiKeyEnv: '',
   maxTokens: 2048,
+  temperature: 0.2,
+  topP: null,
 })
 const embDialog = ref(false)
 const embEditingIndex = ref(-1)
@@ -289,13 +291,26 @@ function openLlmCreate(): void {
     apiKey: '',
     apiKeyEnv: '',
     maxTokens: 2048,
+    temperature: 0.2,
+    topP: null,
   })
   llmDialog.value = true
 }
 
 function openLlmEdit(index: number): void {
   llmEditingIndex.value = index
-  Object.assign(llmDraft, clone(form.providers.llm[index]))
+  Object.assign(llmDraft, {
+    id: '',
+    name: '',
+    enabled: false,
+    baseURL: '',
+    model: '',
+    apiKey: '',
+    apiKeyEnv: '',
+    maxTokens: 2048,
+    temperature: 0.2,
+    topP: null,
+  }, clone(form.providers.llm[index]))
   llmDraft.apiKey = ''
   llmDialog.value = true
 }
@@ -705,6 +720,12 @@ onUnmounted(() => {
               </el-form-item>
               <el-form-item label="最大输出 token">
                 <el-input-number v-model="llmDraft.maxTokens" :min="1" :max="65536" />
+              </el-form-item>
+              <el-form-item label="temperature（留空则按默认 0.2）">
+                <el-input-number v-model="llmDraft.temperature" :min="0" :max="2" :step="0.1" :precision="2" clearable />
+              </el-form-item>
+              <el-form-item label="top_p（留空则不传）">
+                <el-input-number v-model="llmDraft.topP" :min="0" :max="1" :step="0.05" :precision="2" clearable />
               </el-form-item>
               <el-checkbox v-model="llmDraft.enabled">启用该服务商</el-checkbox>
             </el-form>

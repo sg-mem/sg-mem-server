@@ -59,6 +59,43 @@ class ProviderUnitTests(unittest.TestCase):
         self.assertTrue(view["hasApiKey"])
         self.assertEqual(view["apiKeyEnv"], "ENV")
 
+    def test_llm_request_params(self) -> None:
+        provider = providers.normalize_provider(
+            "llm", {"name": "x", "baseURL": "http://x", "model": "m",
+                    "temperature": 0.7, "topP": 0.9})
+        self.assertEqual(provider["temperature"], 0.7)
+        self.assertEqual(provider["topP"], 0.9)
+        defaults = providers.normalize_provider(
+            "llm", {"name": "y", "baseURL": "http://y", "model": "m"})
+        self.assertEqual(defaults["temperature"], 0.2)
+        self.assertIsNone(defaults["topP"])
+        with self.assertRaises(Exception):
+            providers.normalize_provider(
+                "llm", {"name": "z", "baseURL": "http://z", "model": "m", "temperature": "hot"})
+        cfg = providers.llm_config({"id": "l", "enabled": True, "baseURL": "http://x",
+                                    "model": "m", "temperature": 0.5, "topP": 0.8})
+        self.assertEqual(cfg["temperature"], 0.5)
+        self.assertEqual(cfg["topP"], 0.8)
+        plain = providers.llm_config({"id": "l2", "enabled": True, "baseURL": "http://x",
+                                      "model": "m", "temperature": None, "topP": None})
+        self.assertNotIn("temperature", plain)
+        self.assertNotIn("topP", plain)
+
+    def test_config_for_space_forwards_request_params_to_agent(self) -> None:
+        config = {
+            "providers": {"embedding": [], "llm": [
+                {"id": "l1", "name": "L1", "enabled": True, "baseURL": "http://a",
+                 "model": "m1", "temperature": 0.6, "topP": 0.3, "maxTokens": 4096},
+            ]},
+            "providerDefaults": {"embedding": "", "llm": "l1", "agent": "l1"},
+            "embedding": {}, "llm": {}, "agent": {"enabled": True, "maxTokens": 1024},
+        }
+        effective = providers.config_for_space({"providerPolicy": {}, "settings": {}}, config)
+        self.assertEqual(effective["agent"]["temperature"], 0.6)
+        self.assertEqual(effective["agent"]["topP"], 0.3)
+        # maxTokens 属于 agent 自身语义，不跟随服务商。
+        self.assertEqual(effective["agent"]["maxTokens"], 1024)
+
     def test_active_resolution(self) -> None:
         providers_cfg = {
             "embedding": [

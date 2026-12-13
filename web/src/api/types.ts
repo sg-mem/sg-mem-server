@@ -443,6 +443,8 @@ export interface ModelProvider {
   hasApiKey?: boolean
   dim?: number
   maxTokens?: number
+  temperature?: number | null
+  topP?: number | null
 }
 
 export interface ProviderSet {
