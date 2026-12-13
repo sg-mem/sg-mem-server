@@ -232,6 +232,21 @@ describe('系统设置分页', () => {
     expect(el.textContent).toContain('默认')
   })
 
+  it('向量服务商是只读列表，点编辑才出现表单', async () => {
+    const { el } = await boot('/admin/settings?tab=retrieval')
+    expect(el.textContent).toContain('BGE small')
+    expect(el.textContent).toContain('未配置')
+    expect(el.querySelectorAll('.provider-table input').length).toBe(0)
+    expect(el.querySelectorAll('.provider-table .el-select').length).toBe(0)
+    const edit = Array.from(el.querySelectorAll('#pane-retrieval .provider-table button')).find(
+      (node) => node.textContent?.trim() === '编辑',
+    ) as HTMLButtonElement | undefined
+    expect(edit).toBeTruthy()
+    edit?.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('编辑向量服务商')
+  })
+
   it('LLM 页签展示多服务商入口与 Agent 开关', async () => {
     const { el } = await boot('/admin/settings?tab=llm')
     expect(el.textContent).toContain('LLM 服务商（可多个，可设默认）')
@@ -261,7 +276,7 @@ describe('系统设置分页', () => {
     expect(el.textContent).toContain('DeepSeek')
     expect(el.textContent).toContain('已配置')
     expect(el.textContent).toContain('启用')
-    const edit = Array.from(el.querySelectorAll('button')).find(
+    const edit = Array.from(el.querySelectorAll('#pane-llm .provider-table button')).find(
       (node) => node.textContent?.trim() === '编辑',
     ) as HTMLButtonElement | undefined
     expect(edit).toBeTruthy()

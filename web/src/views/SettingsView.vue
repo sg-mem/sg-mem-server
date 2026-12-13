@@ -59,6 +59,19 @@ const llmDraft = reactive<ModelProvider>({
   apiKeyEnv: '',
   maxTokens: 2048,
 })
+const embDialog = ref(false)
+const embEditingIndex = ref(-1)
+const embDraft = reactive<ModelProvider>({
+  id: '',
+  name: '',
+  enabled: false,
+  type: 'local',
+  model: '',
+  baseURL: '',
+  apiKey: '',
+  apiKeyEnv: '',
+  hasApiKey: false,
+})
 const probeTarget = ref('')
 const probing = ref(false)
 const restarting = ref(false)
@@ -211,17 +224,58 @@ async function deleteModel(modelId: string): Promise<void> {
   }
 }
 
-function addEmbeddingProvider(): void {
-  form.providers.embedding.push({
+function openEmbCreate(): void {
+  embEditingIndex.value = -1
+  Object.assign(embDraft, {
     id: '',
     name: `向量服务 ${form.providers.embedding.length + 1}`,
     enabled: false,
     type: 'local',
     model: installedModels.value[0]?.id || '',
     baseURL: '',
+    apiKey: '',
     apiKeyEnv: '',
+    hasApiKey: false,
     modelDir: '',
   })
+  embDialog.value = true
+}
+
+function openEmbEdit(index: number): void {
+  embEditingIndex.value = index
+  Object.assign(embDraft, {
+    id: '',
+    name: '',
+    enabled: false,
+    type: 'local',
+    model: '',
+    baseURL: '',
+    apiKey: '',
+    apiKeyEnv: '',
+    hasApiKey: false,
+    modelDir: '',
+  }, clone(form.providers.embedding[index]))
+  embDraft.apiKey = ''
+  embDialog.value = true
+}
+
+function saveEmbDraft(): void {
+  if (!embDraft.name.trim() || !embDraft.model.trim()) {
+    ElMessage.warning('向量服务商需要名称与模型')
+    return
+  }
+  if (embDraft.type === 'remote' && !String(embDraft.baseURL || '').trim()) {
+    ElMessage.warning('远程向量服务必须填写端点 URL')
+    return
+  }
+  const payload = clone(embDraft)
+  if (embEditingIndex.value >= 0) {
+    form.providers.embedding[embEditingIndex.value] = payload
+  } else {
+    form.providers.embedding.push(payload)
+  }
+  embDialog.value = false
+  ElMessage.success('已加入列表，点「保存配置」后生效')
 }
 
 function openLlmCreate(): void {
@@ -451,7 +505,7 @@ onUnmounted(() => {
                 状态：{{ embedding?.ready ? `生效 · ${embedding.model}` : embedding?.reason || '未就绪' }}
               </p>
             </div>
-            <el-button type="primary" plain @click="addEmbeddingProvider">添加向量服务商</el-button>
+            <el-button type="primary" plain @click="openEmbCreate">添加向量服务商</el-button>
           </div>
 
           <p class="muted" style="margin: 0 0 8px">
@@ -464,50 +518,79 @@ onUnmounted(() => {
                 <el-button v-else text size="small" @click="setDefault('embedding', row)">设为默认</el-button>
               </template>
             </el-table-column>
-            <el-table-column label="名称" min-width="150">
-              <template #default="{ row }"><el-input v-model="row.name" /></template>
-            </el-table-column>
-            <el-table-column label="类型" width="120">
+            <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
+            <el-table-column label="类型" width="90">
               <template #default="{ row }">
-                <el-select v-model="row.type">
-                  <el-option label="本地" value="local" />
-                  <el-option label="远程" value="remote" />
-                </el-select>
+                <el-tag size="small" effect="plain">{{ row.type === 'remote' ? '远程' : '本地' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="模型" min-width="200">
+            <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
+            <el-table-column label="端点（远程）" min-width="210" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-select v-if="row.type === 'local'" v-model="row.model" placeholder="选择本地模型">
-                  <el-option v-for="model in installedModels" :key="model.id" :label="model.name" :value="model.id" />
-                </el-select>
-                <el-input v-else v-model="row.model" placeholder="如 bge-m3" />
-              </template>
-            </el-table-column>
-            <el-table-column label="端点（远程）" min-width="220">
-              <template #default="{ row }">
-                <el-input v-if="row.type === 'remote'" v-model="row.baseURL" placeholder="https://api.example.com/v1" />
+                <span v-if="row.type === 'remote'">{{ row.baseURL || '—' }}</span>
                 <span v-else class="muted">本地模型统一目录</span>
               </template>
             </el-table-column>
-            <el-table-column label="API Key" min-width="170">
+            <el-table-column label="API Key" width="110">
               <template #default="{ row }">
-                <el-input
-                  v-model="row.apiKey" type="password" show-password
-                  :placeholder="row.hasApiKey ? '已保存，留空不修改' : '可选'"
-                />
-                <el-input v-model="row.apiKeyEnv" placeholder="或环境变量名" size="small" />
+                <el-tag v-if="row.hasApiKey" size="small" type="success" effect="plain">已配置</el-tag>
+                <span v-else class="muted">未配置</span>
               </template>
             </el-table-column>
             <el-table-column label="启用" width="80">
-              <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
+              <template #default="{ row }">
+                <el-tag v-if="row.enabled" size="small" type="success">启用</el-tag>
+                <span v-else class="muted">停用</span>
+              </template>
             </el-table-column>
-            <el-table-column label="操作" width="150" fixed="right">
+            <el-table-column label="操作" width="200" fixed="right">
               <template #default="{ row, $index }">
-                <el-button text type="primary" :loading="probing" @click="probeProvider('embedding', row)">检测</el-button>
+                <el-button text type="primary" @click="openEmbEdit($index)">编辑</el-button>
+                <el-button text :loading="probing" @click="probeProvider('embedding', row)">检测</el-button>
                 <el-button text type="danger" @click="removeProvider('embedding', $index)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
+
+          <el-dialog v-model="embDialog" :title="embEditingIndex >= 0 ? '编辑向量服务商' : '添加向量服务商'" width="560px">
+            <el-form label-position="top">
+              <el-form-item label="名称">
+                <el-input v-model="embDraft.name" placeholder="例如 BGE-M3" />
+              </el-form-item>
+              <el-form-item label="类型">
+                <el-select v-model="embDraft.type" style="width: 100%">
+                  <el-option label="本地" value="local" />
+                  <el-option label="远程" value="remote" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="模型">
+                <el-select
+                  v-if="embDraft.type === 'local'" v-model="embDraft.model"
+                  placeholder="选择已下载的本地模型" style="width: 100%"
+                >
+                  <el-option v-for="model in installedModels" :key="model.id" :label="model.name" :value="model.id" />
+                </el-select>
+                <el-input v-else v-model="embDraft.model" placeholder="如 bge-m3" />
+              </el-form-item>
+              <el-form-item v-if="embDraft.type === 'remote'" label="端点 URL">
+                <el-input v-model="embDraft.baseURL" placeholder="https://api.example.com/v1" />
+              </el-form-item>
+              <el-form-item label="API Key（留空表示保留原 Key）">
+                <el-input
+                  v-model="embDraft.apiKey" type="password" show-password
+                  :placeholder="embDraft.hasApiKey ? '已保存，留空不修改' : '可选'"
+                />
+              </el-form-item>
+              <el-form-item label="或使用环境变量名">
+                <el-input v-model="embDraft.apiKeyEnv" placeholder="例如 OPENAI_API_KEY" />
+              </el-form-item>
+              <el-checkbox v-model="embDraft.enabled">启用该服务商</el-checkbox>
+            </el-form>
+            <template #footer>
+              <el-button @click="embDialog = false">取消</el-button>
+              <el-button type="primary" @click="saveEmbDraft">确定</el-button>
+            </template>
+          </el-dialog>
 
           <p v-if="probeResult" class="muted" style="margin: 10px 0 0">
             {{ probeTarget }}：{{ probeResult.ok ? `可用 ${probeResult.dimensions ?? ''} 维 ${probeResult.ms ?? ''}ms` : probeResult.message }}
