@@ -443,8 +443,8 @@ export interface ModelProvider {
   hasApiKey?: boolean
   dim?: number
   maxTokens?: number
-  temperature?: number | null
-  topP?: number | null
+  /** LLM 请求参数覆盖：与默认请求体合并，同名键覆盖（messages/stream 禁止）。 */
+  params?: Record<string, unknown> | null
 }
 
 export interface ProviderSet {

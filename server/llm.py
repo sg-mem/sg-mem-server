@@ -42,12 +42,12 @@ def chat(config: dict[str, Any], messages: list[dict[str, str]], timeout: float 
         "model": config.get("model"),
         "messages": messages,
         "max_tokens": int(config.get("maxTokens") or 2048),
+        # 默认保持旧行为；服务商的请求参数 JSON 会按同名键覆盖它。
+        "temperature": 0.2,
     }
-    temperature = config.get("temperature")
-    body_dict["temperature"] = 0.2 if temperature is None else float(temperature)
-    top_p = config.get("topP")
-    if top_p is not None:
-        body_dict["top_p"] = float(top_p)
+    params = config.get("params")
+    if isinstance(params, dict):
+        body_dict.update(params)
     body = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
     headers = {"content-type": "application/json"}
     api_key = resolve_api_key(config)

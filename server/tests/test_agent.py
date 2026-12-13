@@ -142,6 +142,15 @@ class AgentTests(unittest.TestCase):
         self.assertIn("语气直接", stored["content"])
         self.assertNotIn("```", stored["content"])
 
+    def test_resolve_agent_config_params_fallback(self) -> None:
+        merged = agent.resolve_agent_config({"agent": {}, "llm": {"params": {"top_p": 0.5}}})
+        self.assertEqual(merged["params"], {"top_p": 0.5})
+        explicit = agent.resolve_agent_config({
+            "agent": {"params": {"temperature": 0.9}},
+            "llm": {"params": {"top_p": 0.5}},
+        })
+        self.assertEqual(explicit["params"], {"temperature": 0.9})
+
     def test_merge_soul_requires_agent(self) -> None:
         result = agent.merge_soul(self.space, "self", "u1", "补充", {**self.config, "agent": {}})
         self.assertFalse(result["ok"])

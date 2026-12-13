@@ -1,4 +1,4 @@
-"""LLM 请求体：temperature / top_p 按配置发送，未配置时保持旧行为。"""
+"""LLM 请求体：服务商「请求参数」JSON 覆盖默认请求体（messages/stream 除外）。"""
 
 from __future__ import annotations
 
@@ -41,20 +41,32 @@ class LlmChatRequestTests(unittest.TestCase):
         self.assertEqual(reply, "ok")
         return captured["body"]
 
-    def test_request_body_carries_configured_params(self) -> None:
-        body = self._capture({"baseURL": "http://x/v1", "model": "m",
-                              "maxTokens": 512, "temperature": 0.7, "topP": 0.9})
-        self.assertEqual(body["model"], "m")
-        self.assertEqual(body["max_tokens"], 512)
-        self.assertEqual(body["temperature"], 0.7)
-        self.assertEqual(body["top_p"], 0.9)
-
-    def test_defaults_keep_old_behavior(self) -> None:
+    def test_default_body_keeps_old_behavior(self) -> None:
         body = self._capture({"baseURL": "http://x/v1", "model": "m"})
-        # temperature 未配置时沿用旧默认 0.2；top_p 未配置时不出现在请求体。
+        self.assertEqual(body["model"], "m")
+        self.assertEqual(body["messages"], [{"role": "user", "content": "hi"}])
+        self.assertEqual(body["max_tokens"], 2048)
         self.assertEqual(body["temperature"], 0.2)
         self.assertNotIn("top_p", body)
-        self.assertEqual(body["max_tokens"], 2048)
+
+    def test_params_override_same_keys(self) -> None:
+        body = self._capture({
+            "baseURL": "http://x/v1", "model": "m", "maxTokens": 512,
+            "params": {"temperature": 0.7, "top_p": 0.9, "max_tokens": 256,
+                       "response_format": {"type": "json_object"}},
+        })
+        self.assertEqual(body["temperature"], 0.7)
+        self.assertEqual(body["top_p"], 0.9)
+        self.assertEqual(body["max_tokens"], 256)
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        # 模型与消息不受请求参数覆盖（保存时已禁止 messages/stream）。
+        self.assertEqual(body["model"], "m")
+        self.assertEqual(body["messages"], [{"role": "user", "content": "hi"}])
+
+    def test_non_dict_params_ignored(self) -> None:
+        body = self._capture({"baseURL": "http://x/v1", "model": "m", "params": ["x"]})
+        self.assertEqual(body["temperature"], 0.2)
+        self.assertNotIn("top_p", body)
 
 
 if __name__ == "__main__":

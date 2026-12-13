@@ -43,8 +43,7 @@ DEFAULTS = {
     "maxEvidence": 6,
     "timeout": 60,
     "maxTokens": 1024,
-    "temperature": None,
-    "topP": None,
+    "params": {},
 }
 
 SYSTEM_PROMPT = (
@@ -73,9 +72,8 @@ def resolve_agent_config(config: dict[str, Any]) -> dict[str, Any]:
         if not str(merged.get(key) or "").strip() and str(llm_cfg.get(key) or "").strip():
             merged[key] = llm_cfg[key]
     # 请求参数：agent 段未显式配置时回退到 LLM 服务商（maxTokens 保持 agent 自身默认）。
-    for key in ("temperature", "topP"):
-        if key not in section and llm_cfg.get(key) is not None:
-            merged[key] = llm_cfg[key]
+    if "params" not in section and isinstance(llm_cfg.get("params"), dict):
+        merged["params"] = dict(llm_cfg["params"])
     if not merged.get("enabled") and section.get("enabled") is not True:
         merged["enabled"] = bool(section.get("enabled"))
     return merged

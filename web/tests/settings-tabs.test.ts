@@ -283,6 +283,8 @@ describe('系统设置分页', () => {
     edit?.click()
     await flushPromises()
     expect(document.body.textContent).toContain('编辑 LLM 服务商')
+    expect(document.body.textContent).toContain('请求参数（JSON')
+    expect(document.body.querySelector('textarea')).toBeTruthy()
   })
 
   it('服务页展示版本、配置路径与独立重启按钮', async () => {

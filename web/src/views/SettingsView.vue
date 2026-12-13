@@ -58,9 +58,9 @@ const llmDraft = reactive<ModelProvider>({
   apiKey: '',
   apiKeyEnv: '',
   maxTokens: 2048,
-  temperature: 0.2,
-  topP: null,
+  params: {},
 })
+const llmParamsText = ref('')
 const embDialog = ref(false)
 const embEditingIndex = ref(-1)
 const embDraft = reactive<ModelProvider>({
@@ -291,9 +291,9 @@ function openLlmCreate(): void {
     apiKey: '',
     apiKeyEnv: '',
     maxTokens: 2048,
-    temperature: 0.2,
-    topP: null,
+    params: {},
   })
+  llmParamsText.value = ''
   llmDialog.value = true
 }
 
@@ -308,10 +308,11 @@ function openLlmEdit(index: number): void {
     apiKey: '',
     apiKeyEnv: '',
     maxTokens: 2048,
-    temperature: 0.2,
-    topP: null,
+    params: {},
   }, clone(form.providers.llm[index]))
   llmDraft.apiKey = ''
+  const params = llmDraft.params || {}
+  llmParamsText.value = Object.keys(params).length ? JSON.stringify(params, null, 2) : ''
   llmDialog.value = true
 }
 
@@ -324,7 +325,29 @@ function saveLlmDraft(): void {
     ElMessage.warning('启用服务商必须填写端点 URL')
     return
   }
+  const rawParams = llmParamsText.value.trim()
+  let params: Record<string, unknown> = {}
+  if (rawParams) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(rawParams)
+    } catch {
+      ElMessage.warning('请求参数不是合法 JSON，例如 {"temperature": 0.7, "top_p": 0.9}')
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      ElMessage.warning('请求参数必须是 JSON 对象')
+      return
+    }
+    const blocked = ['messages', 'stream'].filter((key) => key in (parsed as Record<string, unknown>))
+    if (blocked.length) {
+      ElMessage.warning(`请求参数不能覆盖 ${blocked.join(' / ')}`)
+      return
+    }
+    params = parsed as Record<string, unknown>
+  }
   const payload = clone(llmDraft)
+  payload.params = params
   if (llmEditingIndex.value >= 0) {
     form.providers.llm[llmEditingIndex.value] = payload
   } else {
@@ -721,11 +744,14 @@ onUnmounted(() => {
               <el-form-item label="最大输出 token">
                 <el-input-number v-model="llmDraft.maxTokens" :min="1" :max="65536" />
               </el-form-item>
-              <el-form-item label="temperature（留空则按默认 0.2）">
-                <el-input-number v-model="llmDraft.temperature" :min="0" :max="2" :step="0.1" :precision="2" clearable />
-              </el-form-item>
-              <el-form-item label="top_p（留空则不传）">
-                <el-input-number v-model="llmDraft.topP" :min="0" :max="1" :step="0.05" :precision="2" clearable />
+              <el-form-item label="请求参数（JSON，可选）">
+                <el-input
+                  v-model="llmParamsText" type="textarea" :rows="6" class="params-input"
+                  placeholder="{&#10;  &quot;temperature&quot;: 0.7,&#10;  &quot;top_p&quot;: 0.9&#10;}"
+                />
+                <p class="muted" style="margin: 6px 0 0">
+                  与默认请求体（model / messages / max_tokens / temperature=0.2）合并，同名键覆盖；不能写 messages、stream。
+                </p>
               </el-form-item>
               <el-checkbox v-model="llmDraft.enabled">启用该服务商</el-checkbox>
             </el-form>
@@ -789,6 +815,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.params-input :deep(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
 .settings-tabs :deep(.el-tabs__header) {
   margin-bottom: 18px;
 }

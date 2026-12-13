@@ -60,39 +60,39 @@ class ProviderUnitTests(unittest.TestCase):
         self.assertEqual(view["apiKeyEnv"], "ENV")
 
     def test_llm_request_params(self) -> None:
+        params = {"temperature": 0.7, "response_format": {"type": "json_object"}}
         provider = providers.normalize_provider(
-            "llm", {"name": "x", "baseURL": "http://x", "model": "m",
-                    "temperature": 0.7, "topP": 0.9})
-        self.assertEqual(provider["temperature"], 0.7)
-        self.assertEqual(provider["topP"], 0.9)
-        defaults = providers.normalize_provider(
+            "llm", {"name": "x", "baseURL": "http://x", "model": "m", "params": params})
+        self.assertEqual(provider["params"], params)
+        empty = providers.normalize_provider(
             "llm", {"name": "y", "baseURL": "http://y", "model": "m"})
-        self.assertEqual(defaults["temperature"], 0.2)
-        self.assertIsNone(defaults["topP"])
+        self.assertEqual(empty["params"], {})
         with self.assertRaises(Exception):
             providers.normalize_provider(
-                "llm", {"name": "z", "baseURL": "http://z", "model": "m", "temperature": "hot"})
+                "llm", {"name": "z", "baseURL": "http://z", "model": "m",
+                        "params": "temperature=0.7"})
+        with self.assertRaises(Exception):
+            providers.normalize_provider(
+                "llm", {"name": "z", "baseURL": "http://z", "model": "m",
+                        "params": {"messages": []}})
         cfg = providers.llm_config({"id": "l", "enabled": True, "baseURL": "http://x",
-                                    "model": "m", "temperature": 0.5, "topP": 0.8})
-        self.assertEqual(cfg["temperature"], 0.5)
-        self.assertEqual(cfg["topP"], 0.8)
+                                    "model": "m", "params": {"top_p": 0.8}})
+        self.assertEqual(cfg["params"], {"top_p": 0.8})
         plain = providers.llm_config({"id": "l2", "enabled": True, "baseURL": "http://x",
-                                      "model": "m", "temperature": None, "topP": None})
-        self.assertNotIn("temperature", plain)
-        self.assertNotIn("topP", plain)
+                                      "model": "m"})
+        self.assertEqual(plain["params"], {})
 
-    def test_config_for_space_forwards_request_params_to_agent(self) -> None:
+    def test_config_for_space_forwards_params_to_agent(self) -> None:
         config = {
             "providers": {"embedding": [], "llm": [
                 {"id": "l1", "name": "L1", "enabled": True, "baseURL": "http://a",
-                 "model": "m1", "temperature": 0.6, "topP": 0.3, "maxTokens": 4096},
+                 "model": "m1", "params": {"temperature": 0.6}, "maxTokens": 4096},
             ]},
             "providerDefaults": {"embedding": "", "llm": "l1", "agent": "l1"},
             "embedding": {}, "llm": {}, "agent": {"enabled": True, "maxTokens": 1024},
         }
         effective = providers.config_for_space({"providerPolicy": {}, "settings": {}}, config)
-        self.assertEqual(effective["agent"]["temperature"], 0.6)
-        self.assertEqual(effective["agent"]["topP"], 0.3)
+        self.assertEqual(effective["agent"]["params"], {"temperature": 0.6})
         # maxTokens 属于 agent 自身语义，不跟随服务商。
         self.assertEqual(effective["agent"]["maxTokens"], 1024)
 
@@ -153,7 +153,8 @@ class ProviderApiTests(unittest.TestCase):
                 ],
                 "llm": [
                     {"name": "DeepSeek", "baseURL": "http://127.0.0.1:9/v1",
-                     "model": "deepseek-chat", "apiKey": "sk-llm", "enabled": True},
+                     "model": "deepseek-chat", "apiKey": "sk-llm", "enabled": True,
+                     "params": {"temperature": 0.7, "top_p": 0.9}},
                 ],
             },
             "providerDefaults": {"embedding": "emb_bge", "llm": "llm_deepseek"},
@@ -172,6 +173,9 @@ class ProviderApiTests(unittest.TestCase):
         self.assertNotIn("sk-llm", raw)
         self.assertTrue(body["providers"]["embedding"][1]["hasApiKey"])
         self.assertEqual(body["providerDefaults"]["embedding"], "emb_bge")
+        # 请求参数 JSON 原样往返，不丢键。
+        self.assertEqual(body["providers"]["llm"][0]["params"],
+                         {"temperature": 0.7, "top_p": 0.9})
 
     def test_space_policy_and_active_selection(self) -> None:
         self._save_providers()

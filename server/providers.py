@@ -51,13 +51,19 @@ def _absolute_or_empty(value: Any) -> str:
     return os.path.abspath(os.path.expanduser(text))
 
 
-def _opt_float(raw: dict[str, Any], key: str, default: float | None) -> float | None:
-    if key not in raw or raw.get(key) is None or raw.get(key) == "":
-        return default
-    value = raw.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise invalid_argument(f"{key} 必须是数字")
-    return float(value)
+def _request_params(raw: Any) -> dict[str, Any]:
+    """请求参数覆盖：必须是 JSON 对象；不能覆盖 messages/stream。"""
+    if raw is None or raw == "":
+        return {}
+    if not isinstance(raw, dict):
+        raise invalid_argument("请求参数必须是 JSON 对象")
+    for key in raw:
+        if not isinstance(key, str):
+            raise invalid_argument("请求参数的键必须是字符串")
+    for reserved in ("messages", "stream"):
+        if reserved in raw:
+            raise invalid_argument(f"请求参数不能覆盖 {reserved}")
+    return dict(raw)
 
 
 def normalize_provider(kind: str, raw: dict[str, Any], *, existing: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -104,8 +110,7 @@ def normalize_provider(kind: str, raw: dict[str, Any], *, existing: dict[str, An
             "apiKey": _clean_key(raw.get("apiKey")),
             "apiKeyEnv": _clean_key(raw.get("apiKeyEnv")),
             "maxTokens": int(raw.get("maxTokens") or 2048),
-            "temperature": _opt_float(raw, "temperature", 0.2),
-            "topP": _opt_float(raw, "topP", None),
+            "params": _request_params(raw.get("params")),
         }
         if enabled and not provider["baseURL"]:
             raise invalid_argument(f"{name} 必须填 baseURL")
@@ -203,8 +208,7 @@ def legacy_sections(file_cfg: dict[str, Any]) -> tuple[dict[str, list[dict[str, 
             "apiKey": str(merged_llm.get("apiKey") or ""),
             "apiKeyEnv": str(merged_llm.get("apiKeyEnv") or ""),
             "maxTokens": int(merged_llm.get("maxTokens") or 2048),
-            "temperature": 0.2 if merged_llm.get("temperature") is None else float(merged_llm.get("temperature")),
-            "topP": None if merged_llm.get("topP") in (None, "") else float(merged_llm.get("topP")),
+            "params": dict(merged_llm.get("params")) if isinstance(merged_llm.get("params"), dict) else {},
         })
     providers = {"embedding": embedding_providers, "llm": llm_provider}
     defaults = {
@@ -291,10 +295,7 @@ def llm_config(provider: dict[str, Any] | None) -> dict[str, Any]:
         "apiKeyEnv": str(provider.get("apiKeyEnv") or ""),
         "maxTokens": int(provider.get("maxTokens") or 2048),
     }
-    if provider.get("temperature") is not None and provider.get("temperature") != "":
-        config["temperature"] = float(provider["temperature"])
-    if provider.get("topP") is not None and provider.get("topP") != "":
-        config["topP"] = float(provider["topP"])
+    config["params"] = dict(provider.get("params")) if isinstance(provider.get("params"), dict) else {}
     return config
 
 
@@ -314,9 +315,8 @@ def config_for_space(space: dict[str, Any], config: dict[str, Any]) -> dict[str,
         if llm_cfg.get("apiKeyEnv"):
             agent_cfg["apiKeyEnv"] = llm_cfg["apiKeyEnv"]
         # 请求参数跟随所选 LLM 服务商；maxTokens 保持 agent 自身默认/配置。
-        for key in ("temperature", "topP"):
-            if llm_cfg.get(key) is not None:
-                agent_cfg[key] = llm_cfg[key]
+        if isinstance(llm_cfg.get("params"), dict):
+            agent_cfg["params"] = dict(llm_cfg["params"])
     result = dict(config)
     result["embedding"] = embedding_config(emb, config)
     result["llm"] = llm_cfg
