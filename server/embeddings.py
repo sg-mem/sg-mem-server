@@ -14,11 +14,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any
 
 import local_embed
+import observability
 
 
 def provider_of(config: dict[str, Any]) -> str:
@@ -52,11 +54,34 @@ def embedding_ready(config: dict[str, Any], data_dir: str | None = None) -> tupl
 
 
 def embed_texts(config: dict[str, Any], texts: list[str],
-                data_dir: str | None = None) -> list[list[float]]:
-    """按 provider 分派：本地 ONNX 推理或远程 HTTP 调用。"""
-    if provider_of(config) == "local":
-        return local_embed.embed_texts(config, texts, data_dir)
-    return remote_embed_texts(config, texts)
+                data_dir: str | None = None, *, scope: str = "search",
+                space_dir: str | None = None) -> list[list[float]]:
+    """按 provider 分派：本地 ONNX 推理或远程 HTTP 调用。
+
+    ``scope`` / ``space_dir`` 只用于运行观测日志（embed_calls 表）。
+    """
+    started = time.monotonic()
+    status, error_text = "ok", None
+    vectors: list[list[float]] = []
+    try:
+        with observability.track("embed"):
+            if provider_of(config) == "local":
+                vectors = local_embed.embed_texts(config, texts, data_dir)
+            else:
+                vectors = remote_embed_texts(config, texts)
+        return vectors
+    except Exception as error:  # noqa: BLE001 - 记录失败原因后原样抛出
+        status = "error"
+        error_text = str(error) or error.__class__.__name__
+        raise
+    finally:
+        observability.record_embed_call(
+            config=config, scope=scope, kind=provider_of(config),
+            space_dir=space_dir or data_dir, status=status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            inputs=len(texts), chars=sum(len(str(text)) for text in texts),
+            dims=len(vectors[0]) if vectors else None, error=error_text,
+        )
 
 
 def resolve_api_key(config: dict[str, Any]) -> str | None:

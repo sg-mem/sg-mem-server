@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import auth
 import db
+import observability
 import scheduler
 import webui
 from errors import ApiError
@@ -51,6 +52,7 @@ def _legacy_guard(config: dict[str, Any]) -> None:
 def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = None) -> FastAPI:
     os.makedirs(config["data_dir"], exist_ok=True)
     db.init_db(config["data_dir"])
+    observability.configure(config["data_dir"])
     _legacy_guard(config)
 
     mcp_server = create_mcp_server()

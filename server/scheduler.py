@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime
 import logging
 import threading
+from typing import Any
 
 import cron
 import db
@@ -27,6 +28,19 @@ import storage
 log = logging.getLogger("sg-mem.scheduler")
 
 TICK_SECONDS = 60
+
+# 供「运行观测」读取：只记录最近一次 tick 的时间与错误，不保存历史。
+_STATE: dict[str, Any] = {
+    "enabled": False,
+    "intervalSeconds": TICK_SECONDS,
+    "startedAt": None,
+    "lastTick": None,
+    "lastError": None,
+}
+
+
+def state() -> dict[str, Any]:
+    return dict(_STATE)
 
 
 def cron_matches(expr: str, moment: datetime.datetime | None = None) -> bool:
@@ -113,12 +127,18 @@ def run_once(config: dict, now: datetime.datetime | None = None) -> dict:
 def start(app_state, interval: int = TICK_SECONDS) -> threading.Event:
     """启动后台线程；返回 stop event。"""
     stop = threading.Event()
+    _STATE.update({"enabled": True, "intervalSeconds": interval,
+                   "startedAt": db.iso_now(), "lastError": None})
 
     def _loop() -> None:
         while not stop.wait(interval):
             try:
                 run_once(app_state.config)
+                _STATE["lastTick"] = db.iso_now()
+                _STATE["lastError"] = None
             except Exception as error:  # noqa: BLE001 - 调度线程不能死
+                _STATE["lastTick"] = db.iso_now()
+                _STATE["lastError"] = str(error)[:300]
                 log.warning("调度轮询失败：%s", error)
 
     threading.Thread(target=_loop, daemon=True, name="sg-mem-scheduler").start()

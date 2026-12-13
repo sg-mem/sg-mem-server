@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 DB_NAME = "runtime.db"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # 单进程内串行化写事务，避免自动重启窗口/多线程下 BEGIN IMMEDIATE 互相等待。
 _WRITE_LOCK = threading.RLock()
@@ -104,6 +104,43 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_events(ts);
 CREATE INDEX IF NOT EXISTS idx_audit_space ON audit_events(space_id, ts)
 """
+SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts            TEXT NOT NULL,
+  scope         TEXT,
+  space_id      TEXT,
+  model         TEXT,
+  endpoint      TEXT,
+  status        TEXT NOT NULL CHECK (status IN ('ok','error')),
+  http_status   INTEGER,
+  duration_ms   INTEGER NOT NULL DEFAULT 0,
+  prompt_chars  INTEGER,
+  output_chars  INTEGER,
+  params_json   TEXT,
+  error         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_ts ON llm_calls(ts);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_space ON llm_calls(space_id, ts);
+
+CREATE TABLE IF NOT EXISTS embed_calls (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts            TEXT NOT NULL,
+  scope         TEXT,
+  space_id      TEXT,
+  kind          TEXT,
+  model         TEXT,
+  status        TEXT NOT NULL CHECK (status IN ('ok','error')),
+  duration_ms   INTEGER NOT NULL DEFAULT 0,
+  inputs        INTEGER,
+  chars         INTEGER,
+  dims          INTEGER,
+  error         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_embed_calls_ts ON embed_calls(ts);
+CREATE INDEX IF NOT EXISTS idx_embed_calls_space ON embed_calls(space_id, ts)
+"""
+
 
 
 def iso_now() -> str:
@@ -194,6 +231,11 @@ def init_db(data_root: str) -> dict[str, Any]:
             conn.execute(
                 "ALTER TABLE spaces ADD COLUMN provider_policy_json TEXT NOT NULL DEFAULT '{}'")
             set_meta(conn, "schema_version", "2")
+            current = 2
+        if current < 3:
+            for statement in _statements(SCHEMA_V3):
+                conn.execute(statement)
+            set_meta(conn, "schema_version", "3")
     return {"created": created, "version": SCHEMA_VERSION, "path": db_path(data_root)}
 
 

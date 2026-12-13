@@ -31,6 +31,7 @@ from typing import Any
 
 import llm
 import memory_store
+import observability
 import search_store
 import soul
 
@@ -141,7 +142,9 @@ def memory_reflect(space_dir: str, payload: dict[str, Any], config: dict[str, An
         return {**base, "mode": "retrieval", "answer": None, "note": reason, "searchMode": searched.get("mode")}
     agent = resolve_agent_config(config)
     try:
-        text = llm.chat(agent, _prompt(question, evidence), timeout=float(agent.get("timeout") or 60))
+        with observability.calling("agent", space_dir=space_dir):
+            text = llm.chat(agent, _prompt(question, evidence),
+                            timeout=float(agent.get("timeout") or 60))
     except Exception as exc:  # noqa: BLE001 - 降级为检索结果
         return {**base, "mode": "retrieval", "answer": None,
                 "note": f"服务器 agent 调用失败，已降级为检索：{exc}", "searchMode": searched.get("mode")}
@@ -234,7 +237,8 @@ def merge_soul(space_dir: str, layer: str, user_id: str, content: Any,
                                                    ensure_ascii=False, indent=2)},
         ]
         try:
-            raw = llm.chat(agent, prompt, timeout=float(agent.get("timeout") or 60))
+            with observability.calling("soul", space_dir=space_dir):
+                raw = llm.chat(agent, prompt, timeout=float(agent.get("timeout") or 60))
         except Exception as exc:  # noqa: BLE001 - 不写脏画像
             return {"ok": False, "message": f"画像合并失败：{exc}"}
         merged, error = soul.normalize(_strip_code_fence(raw))
@@ -287,7 +291,9 @@ def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
         }, ensure_ascii=False, indent=2)},
     ]
     try:
-        text = llm.chat(agent, prompt, timeout=float(payload.get("timeout") or agent.get("timeout") or 60))
+        with observability.calling("decision", space_dir=space_dir):
+            text = llm.chat(agent, prompt,
+                            timeout=float(payload.get("timeout") or agent.get("timeout") or 60))
         parsed = _extract_json_object(text)
     except Exception as exc:  # noqa: BLE001 - 明确报错，不写脏记录
         return {"ok": False, "message": f"服务器决策失败：{exc}"}

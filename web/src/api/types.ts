@@ -468,3 +468,90 @@ export interface SpaceProviderState {
   canManagePolicy: boolean
   canSelect: boolean
 }
+
+// ---- 运行观测 ----
+
+export interface LlmCallRow {
+  id: number
+  ts: string
+  scope?: string | null
+  spaceId?: string | null
+  model?: string | null
+  endpoint?: string | null
+  status: 'ok' | 'error'
+  httpStatus?: number | null
+  durationMs: number
+  promptChars?: number | null
+  outputChars?: number | null
+  params?: Record<string, unknown> | null
+  error?: string | null
+}
+
+export interface EmbedCallRow {
+  id: number
+  ts: string
+  scope?: string | null
+  spaceId?: string | null
+  kind?: string | null
+  model?: string | null
+  status: 'ok' | 'error'
+  durationMs: number
+  inputs?: number | null
+  chars?: number | null
+  dims?: number | null
+  error?: string | null
+}
+
+export interface CallStats {
+  total: number
+  errors: number
+  avgMs: number
+  lastTs?: string | null
+}
+
+export interface ObservabilitySummary {
+  ok: boolean
+  generatedAt: string
+  windowHours: number
+  llm: CallStats
+  embed: CallStats
+  inflight: Record<string, number>
+}
+
+export interface SchedulerState {
+  enabled: boolean
+  intervalSeconds: number
+  startedAt?: string | null
+  lastTick?: string | null
+  lastError?: string | null
+}
+
+export interface QueueSpaceRow {
+  spaceId: string
+  name?: string | null
+  distillEnabled: boolean
+  schedule?: string | null
+  autoPublishHours: number
+  lastRun?: string | null
+  nextRun?: string | null
+  pendingDrafts: number
+  unpublishedDrafts: number
+  oldestDraftAt?: string | null
+}
+
+export interface DownloadItem {
+  modelId: string
+  state: string
+  done: number
+  total: number
+  message: string
+}
+
+export interface ObservabilityQueues {
+  ok: boolean
+  generatedAt: string
+  scheduler: SchedulerState
+  inflight: Record<string, number>
+  spaces: QueueSpaceRow[]
+  downloads: DownloadItem[]
+}

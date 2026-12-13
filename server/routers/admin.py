@@ -19,6 +19,7 @@ import agent
 import embeddings
 import local_embed
 import memory_store
+import observability
 import providers
 import registry
 import search_store
@@ -384,6 +385,51 @@ async def admin_audit(request: Request, limit: int = 100, spaceId: str | None = 
     return JSONResponse({"ok": True,
                          "events": registry.list_audit(_data_root(request), limit=limit,
                                                        space_id=spaceId)})
+
+
+# ---------------------------------------------------------------------------
+# 运行观测：LLM 请求 / 嵌入处理 / 队列（系统管理员）
+# ---------------------------------------------------------------------------
+
+
+def _downloads_snapshot() -> list[dict[str, Any]]:
+    with _DOWNLOAD_LOCK:
+        return [{"modelId": model_id, **state}
+                for model_id, state in sorted(_DOWNLOADS.items())]
+
+
+@router.get("/api/observability/summary")
+async def observability_summary(request: Request, hours: int = 24,
+                                _session: SessionContext = Depends(require_system_admin)) -> Any:
+    return JSONResponse({"ok": True, **observability.summary(_data_root(request), hours=hours)})
+
+
+@router.get("/api/observability/llm")
+async def observability_llm(request: Request, limit: int = 100, offset: int = 0,
+                            status: str | None = None, scope: str | None = None,
+                            spaceId: str | None = None,
+                            _session: SessionContext = Depends(require_system_admin)) -> Any:
+    calls = observability.list_llm_calls(_data_root(request), limit=limit, offset=offset,
+                                         status=status, scope=scope, space_id=spaceId)
+    return JSONResponse({"ok": True, "calls": calls})
+
+
+@router.get("/api/observability/embed")
+async def observability_embed(request: Request, limit: int = 100, offset: int = 0,
+                              status: str | None = None, scope: str | None = None,
+                              spaceId: str | None = None,
+                              _session: SessionContext = Depends(require_system_admin)) -> Any:
+    calls = observability.list_embed_calls(_data_root(request), limit=limit, offset=offset,
+                                           status=status, scope=scope, space_id=spaceId)
+    return JSONResponse({"ok": True, "calls": calls})
+
+
+@router.get("/api/observability/queues")
+async def observability_queues(request: Request,
+                               _session: SessionContext = Depends(require_system_admin)) -> Any:
+    snapshot = observability.queue_snapshot(_config(request))
+    snapshot["downloads"] = _downloads_snapshot()
+    return JSONResponse({"ok": True, **snapshot})
 
 
 # ---------------------------------------------------------------------------

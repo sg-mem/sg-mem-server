@@ -107,6 +107,12 @@ const router = createRouter({
           meta: { title: '审计日志', requiresAdmin: true, shell: 'platform' },
         },
         {
+          path: 'observability',
+          name: 'platform-observability',
+          component: () => import('@/views/ObservabilityView.vue'),
+          meta: { title: '运行观测', requiresAdmin: true, shell: 'platform' },
+        },
+        {
           path: 'settings',
           name: 'platform-settings',
           component: () => import('@/views/SettingsView.vue'),

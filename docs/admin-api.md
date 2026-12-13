@@ -113,6 +113,7 @@
 | POST | `/admin/api/memory/search\|list\|read\|edit\|forget\|share\|overview\|tree\|query` | 当前空间记忆 |
 | POST | `/admin/api/decision/solve` | 服务端 agent 决策 |
 | GET | `/admin/api/health`、`/admin/api/stats`、`/admin/api/audit` | 运行数据 |
+| GET | `/admin/api/observability/summary\|llm\|embed\|queues` | 运行观测：LLM/嵌入日志、调度与待审批队列（系统管理员） |
 
 > 记忆类接口的「当前空间」：请求头 `X-SG-MEM-Space` 或 `?space=`；都没有时，如果用户只属于
 > 1 个空间就自动用它，属于多个返回 400 `space_required`（前端空间选择器负责带）。
@@ -175,6 +176,32 @@ PUT /admin/api/spaces/sp_9c1e.../rules/experience
 {"content":"# 经验条目模板…"}
 → {"ok":true,"rule":{"name":"experience","sha256":"...","bytes":1234}}
 ```
+
+### 运行观测
+
+```http
+GET /admin/api/observability/summary?hours=24
+→ {"ok":true,"llm":{"total":12,"errors":1,"avgMs":820,"lastTs":"…"},
+   "embed":{"total":40,"errors":0,"avgMs":9,"lastTs":"…"},
+   "inflight":{"llm":0,"embed":1}}
+
+GET /admin/api/observability/llm?limit=100&status=error&scope=distill&spaceId=sp_9c1e...
+→ {"ok":true,"calls":[{"ts":"…","scope":"distill","spaceId":"sp_9c1e…",
+   "model":"deepseek-chat","status":"error","httpStatus":500,"durationMs":230,
+   "promptChars":1200,"outputChars":0,"params":{"temperature":0.7},"error":"LLM 接口 500：…"}]}
+
+GET /admin/api/observability/queues
+→ {"ok":true,"scheduler":{"enabled":true,"intervalSeconds":60,"lastTick":"…","lastError":null},
+   "inflight":{"llm":0,"embed":0},
+   "spaces":[{"spaceId":"sp_9c1e…","schedule":"0 3 * * *","lastRun":"2026-12-13T03:00",
+              "nextRun":"2026-12-14T03:00","pendingDrafts":2,"autoPublishHours":24}],
+   "downloads":[{"modelId":"bge-m3","state":"downloading","done":123,"total":586778000}]}
+```
+
+- 日志落 `runtime.db` 的 `llm_calls` / `embed_calls`，**只存元信息**（模型、端点、耗时、
+  字符数、状态、错误摘要），不存 prompt/回答正文，也不存 key；
+- 单表保留最近 5000 条，超出按 id 截断；`scope` 取值 `distill / agent / decision / soul / search`；
+- 在途计数是进程内数字，重启归零；队列快照按 5 秒缓存。
 
 ## 3. 错误码
 

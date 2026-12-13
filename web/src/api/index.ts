@@ -37,6 +37,10 @@ import type {
   SoulSaveResult,
   SoulVersionDetail,
   TrashList,
+  EmbedCallRow,
+  LlmCallRow,
+  ObservabilityQueues,
+  ObservabilitySummary,
 } from './types'
 
 // ---- 会话 ----
@@ -449,5 +453,47 @@ export async function saveSpaceProviderActive(
   payload: { embedding?: string; llm?: string; agent?: string },
 ): Promise<SpaceProviderState> {
   const { data } = await http.patch<SpaceProviderState>(`/spaces/${spaceId}/providers/active`, payload)
+  return data
+}
+
+// ---- 运行观测 ----
+
+export interface CallQuery {
+  limit?: number
+  offset?: number
+  status?: string
+  scope?: string
+  spaceId?: string
+}
+
+function callParams(query: CallQuery): Record<string, string | number> {
+  const params: Record<string, string | number> = { limit: query.limit ?? 100, offset: query.offset ?? 0 }
+  if (query.status) params.status = query.status
+  if (query.scope) params.scope = query.scope
+  if (query.spaceId) params.spaceId = query.spaceId
+  return params
+}
+
+export async function fetchObservabilitySummary(hours = 24): Promise<ObservabilitySummary> {
+  const { data } = await http.get<ObservabilitySummary>('/observability/summary', { params: { hours } })
+  return data
+}
+
+export async function fetchLlmCalls(query: CallQuery = {}): Promise<LlmCallRow[]> {
+  const { data } = await http.get<{ ok: boolean; calls: LlmCallRow[] }>('/observability/llm', {
+    params: callParams(query),
+  })
+  return data.calls
+}
+
+export async function fetchEmbedCalls(query: CallQuery = {}): Promise<EmbedCallRow[]> {
+  const { data } = await http.get<{ ok: boolean; calls: EmbedCallRow[] }>('/observability/embed', {
+    params: callParams(query),
+  })
+  return data.calls
+}
+
+export async function fetchQueues(): Promise<ObservabilityQueues> {
+  const { data } = await http.get<ObservabilityQueues>('/observability/queues')
   return data
 }

@@ -15,6 +15,7 @@ import re
 
 import llm
 import memory_store
+import observability
 
 MAX_ENTRIES = 8
 MAX_TEXT = 12000
@@ -76,7 +77,8 @@ def distill(text: str, config: dict, source: str | None = None, max_entries: int
     if str(text or "").strip() == "":
         return {"ok": False, "drafted": [], "written": [], "dropped": [], "note": "原文为空"}
 
-    output = llm.chat(config, build_prompt(text, source))
+    with observability.calling("distill"):
+        output = llm.chat(config, build_prompt(text, source))
     try:
         items = llm.extract_json_array(output)
     except RuntimeError as error:
@@ -206,10 +208,11 @@ def distill_space(space_dir: str, config: dict, *, actor: str,
     source_text, by_uri = gather_space_input(space_dir)
     if not source_text.strip():
         return {"ok": False, "drafts": [], "dropped": [], "note": "空间里还没有可蒸馏的记忆"}
-    output = llm.chat(config, [
-        {"role": "system", "content": SPACE_SYSTEM_PROMPT},
-        {"role": "user", "content": f"输入记忆：\n\n{source_text}"},
-    ])
+    with observability.calling("distill", space_dir=space_dir):
+        output = llm.chat(config, [
+            {"role": "system", "content": SPACE_SYSTEM_PROMPT},
+            {"role": "user", "content": f"输入记忆：\n\n{source_text}"},
+        ])
     try:
         items = llm.extract_json_array(output)
     except RuntimeError as error:

@@ -5,6 +5,7 @@ import {
   DataAnalysis,
   Delete,
   Document,
+  Monitor,
   Setting,
   SwitchButton,
   User,
@@ -24,6 +25,7 @@ const items = [
   { path: '/platform/users', label: '用户管理', icon: User },
   { path: '/platform/trash', label: '回收站', icon: Delete },
   { path: '/platform/audit', label: '审计日志', icon: Document },
+  { path: '/platform/observability', label: '运行观测', icon: Monitor },
   { path: '/platform/settings', label: '系统设置', icon: Setting },
 ]
 
