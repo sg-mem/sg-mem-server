@@ -239,7 +239,7 @@ class ClientApiTests(unittest.TestCase):
         self._write(self.self_key, "项目 B 记忆", project_id="proj-b")
         self._write(self.self_key, "全局记忆")
         strict = self.client.post("/api/v1/memory/recall",
-                                  json={"project_id": "proj-a", "strict": True},
+                                  json={"project_id": "proj-a", "scopeMode": "workspace"},
                                   headers=self._headers(self.read_key))
         self.assertEqual(strict.status_code, 200, strict.text)
         body = strict.json()
@@ -253,6 +253,56 @@ class ClientApiTests(unittest.TestCase):
         self.assertTrue(loose_body["fallback"], loose_body)
         self.assertEqual({entry["title"] for entry in loose_body["entries"]},
                          {"项目 A 记忆", "全局记忆"})
+
+    def test_recall_scope_mode_three_levels(self) -> None:
+        """三档找回组织策略：只本工作区 / 本工作区+少量本机与用户级 / 三层取满。"""
+        self._write(self.self_key, "项目 A 记忆", project_id="proj-a", server="box-a")
+        self._write(self.self_key, "项目 B 记忆", project_id="proj-b", server="box-a")
+        self._write(self.self_key, "本机记忆", server="box-a")
+        self._write(self.self_key, "别机记忆", server="other-box")
+        self._write(self.self_key, "用户级记忆")
+        headers = self._headers(self.read_key)
+        scope = {"project_id": "proj-a", "server": "box-a", "limit": 8}
+
+        only = self.client.post("/api/v1/memory/recall",
+                                json={**scope, "scopeMode": "workspace"},
+                                headers=headers).json()
+        self.assertFalse(only["fallback"], only)
+        self.assertEqual(only["scopeMode"], "workspace")
+        self.assertEqual([row["title"] for row in only["entries"]], ["项目 A 记忆"])
+
+        mixed = self.client.post("/api/v1/memory/recall",
+                                 json={**scope, "scopeMode": "mixed"},
+                                 headers=headers).json()
+        self.assertTrue(mixed["fallback"], mixed)
+        titles = [row["title"] for row in mixed["entries"]]
+        self.assertEqual(titles[0], "项目 A 记忆")  # 本工作区永远排第一
+        self.assertIn("本机记忆", titles)  # 少量本机兜底
+        self.assertIn("用户级记忆", titles)  # 少量用户级兜底
+        self.assertNotIn("项目 B 记忆", titles)  # 别的工作区永不混入
+        self.assertNotIn("别机记忆", titles)  # 别的机器也不混入
+
+        full = self.client.post("/api/v1/memory/recall",
+                                json={**scope, "scopeMode": "full"},
+                                headers=headers).json()
+        self.assertFalse(full["fallback"], full)
+        full_titles = [row["title"] for row in full["entries"]]
+        self.assertEqual(full_titles[0], "项目 A 记忆")
+        self.assertIn("本机记忆", full_titles)
+        self.assertIn("用户级记忆", full_titles)
+
+        # 没有任何作用域 + workspace 档：返回空并说明原因，不偷偷给别的层。
+        naked = self.client.post("/api/v1/memory/recall",
+                                 json={"scopeMode": "workspace"},
+                                 headers=headers).json()
+        self.assertEqual(naked["entries"], [])
+        self.assertIn("没有可用作用域", naked["note"])
+
+        bad = self.client.post("/api/v1/memory/recall",
+                               json={"scopeMode": "nope"},
+                               headers=headers)
+        self.assertEqual(bad.status_code, 400)
+        self.assertFalse(bad.json()["ok"])
 
     def test_scope_endpoint_derives_from_hint(self) -> None:
         """`/api/v1/scope` 回显解析结果：显式优先，留空按 project_hint 推导。"""

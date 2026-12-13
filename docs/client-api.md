@@ -357,7 +357,7 @@ POST /api/v1/memory/share
 {"query":"sg-mem 部署","context":"当前工作目录",
  "server":"linux-dev","pwd":"/data/ai/sg-mem","project_id":"sg-mem",
  "project_hint":{"git_remote":"git@github.com:sg-mem/dsh-sg-mem-client.git","git_dir":"dsh-sg-mem-client"},
- "limit":8,"maxChars":3000,"type":"preference","layer":"self","strict":false}
+ "limit":8,"maxChars":3000,"type":"preference","layer":"self","scopeMode":"mixed"}
 ```
 
 | 字段 | 说明 |
@@ -368,15 +368,24 @@ POST /api/v1/memory/share
 | `pwd` | 可选；工作目录，归一后匹配（`D:\Work\Repo` 与 `D:/Work/Repo/` 等价） |
 | `project_id` | 可选；项目标识，优先级最高。显式值直接用 |
 | `project_hint` | 可选；`{git_remote?, git_dir?}` 原文。`project_id` 留空时按 `git_remote` → `git_dir` 顺序**在服务端推导**（小写、非 `[a-z0-9.]` → `-`、折叠、去首尾；`git@github.com:sg-mem/x.git` → `github.com-sg-mem-x`），取不到就退回 `pwd`/`server` |
-| `strict` | 可选；`true` 时不做全局兜底 |
+| `scopeMode` | 可选；三档找回组织策略，见下：`workspace` / `mixed`（默认）/ `full` |
 | `soulLayer` | 可选；`self`（默认）/ `space`，取哪一层人物画像 |
 | `includeSoul` | 可选；`false` 时不返回画像（默认返回） |
 | `limit` | 1–30，默认 8 |
 | `maxChars` | `text` 预算 200–10000，默认 3000 |
 | `type` / `layer` | 可选过滤 |
 
-作用域优先级：`project_id` > `pwd` > `server` > 全局。命中不足时默认用**未标注作用域**的
-条目兜底（不会混入其他项目），`strict:true` 关闭兜底。
+作用域优先级：`project_id` > `pwd` > `server` > 全局。
+
+**三档找回组织策略**（`scopeMode`，服务端策略，客户端只选档）：
+
+| 档 | 取哪些条目 | 说明 |
+|---|---|---|
+| `workspace` | 只有本工作区（`projectId` 命中；没配 project 时看 `pwd`） | 不拿本机/用户级兜底；没有可用作用域时返回空并给 `note` |
+| `mixed`（默认） | 本工作区尽量取满 + 本机 ≤ `max(1, limit//4)` + 用户级 ≤ 同额 | 少量兜底，防止新项目召回为空 |
+| `full` | 工作区 + 本机 + 用户级按层拼接，取满 `limit` | 三层都要，靠层排序保证本工作区在前 |
+
+三档**都不含其他工作区 / 其他机器的条目**（`tier_of` 先把别层条目剔除）。
 
 返回：
 
@@ -386,7 +395,7 @@ POST /api/v1/memory/share
    "title":"回复用中文","tags":[],"layer":"self","author":"u-123",
    "authorName":"dongasai","updated":"...","score":0.87,"snippet":"..."}],
  "text":"## 记忆召回（8 条）\n- [回复用中文](user/...) · preference · 个人 · …",
- "truncated":false,"fallback":false,
+ "truncated":false,"fallback":false,"scopeMode":"mixed",
  "scope":{"server":"linux-dev","pwd":"/data/ai/sg-mem","projectId":"sg-mem","source":"project_id",
           "projectVia":"project_id"},
  "soul":{"exists":true,"layer":"self","content":"# 人物画像\n\n语气直接…",
@@ -397,6 +406,7 @@ POST /api/v1/memory/share
 - `mode`：`keyword` / `hybrid`（有 `query`）/ `recent`（无 `query`）。
 - `text` 是可直接注入的 Markdown，受 `maxChars` 约束；`truncated` 表示预算截断。
 - `scope.source`：`project_id` / `pwd` / `server` / `global`；`fallback` 表示用了全局兜底。
+- `scopeMode`：本次生效的组织策略；`fallback:true` 表示用了本机/用户级兜底。
 - `scope.projectVia`：`project_id`（显式）/ `hint:git_remote` / `hint:git_dir` / `null`（未推导）。
   客户端据此显示"这条落在哪个项目、怎么算出来的"。
 - 只读 key 可调用；不写任何文件，也不需要服务器 agent。

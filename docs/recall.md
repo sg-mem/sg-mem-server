@@ -92,7 +92,7 @@
 | `server` | 记忆来源机器/服务实例的逻辑标识（如 `linux-dev`、`win-work`） | 去空白 |
 | `pwd` | 会话工作目录 | `\`→`/`、Windows 路径整体小写、去尾斜杠、折叠重复 `/` |
 | `project_id` | 显式项目标识（推荐） | 去空白 |
-| `strict` | 是否禁止全局兜底 | 布尔 |
+| `scopeMode` | 找回组织策略：`workspace` 只本工作区 / `mixed` 本工作区+少量本机与用户级（默认）/ `full` 三层取满 | 枚举 |
 
 优先级：`project_id` > `pwd` > `server` > 全局。只按一个维度过滤，避免「项目对但机器不同」
 被误杀。
@@ -100,7 +100,9 @@
 ### 4.2 归一原则（对齐 dsh-prime-memory ADR-0009）
 
 - **纯字符串**：不碰文件系统、不调 git、不抛；`pwd` 归一失败就按空处理。
-- **fail-open**：没有作用域 → 全局召回；作用域命中不足 → 用未标注作用域的条目兜底。
+- **按档组织**：`workspace` 只本工作区（没有可用作用域时返回空 + note，不偷偷给全局）；
+  `mixed` 本工作区优先、本机与用户级各一小份兜底；`full` 三层按层拼接取满。
+  三档都不含其他工作区/其他机器的条目。
 - **不解析符号链接**：同一目录两种拼写可能过度隔离，但不会串项目。
 - **写入侧也归一**：`memory/write` 收到 `pwd` 后按同一规则归一，避免「写得进、召不回」。
 
@@ -140,7 +142,8 @@ projects(
 2. **取候选**：
    - 有 `query/context`：`search_store.search`，候选数 `min(50, limit*3)`；
    - 无 query：`scan_entries`，按 `类型优先级 + updatedAt` 排序。
-3. **作用域过滤**：`scope.filter_entries`；命中不足且非 `strict` 时补未标注条目。
+3. **作用域分层 + 组织策略**：`scope.tier_of` 先分层（workspace/machine/user），再由
+   `scope.STRATEGIES[mode]` 取条（`workspace`/`mixed`/`full`，默认 `mixed`）。
 4. **排序**（P1）：
    - 相关性（关键词/向量）+ 时间衰减 `max(0.5, 0.5^(天数/30))`；
    - 类型配额：preferences 3、entities 5、events 5、experiences 3、decisions 2、其余补位；
@@ -206,7 +209,7 @@ sg-mem 的设计：
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| P0（已完成） | `memory/recall` + `server/pwd/project_id/strict`；写入落 front-matter；作用域过滤 + 全局兜底；`maxChars` 预算；只读可用 | 单测：作用域命中/兜底/strict/空库；本地延迟 <50ms |
+| P0（已完成） | `memory/recall` + `server/pwd/project_id/scopeMode`；写入落 front-matter；分层组织策略；`maxChars` 预算；只读可用 | 单测：三档策略/分层/空库；本地延迟 <50ms |
 | P1 | 项目注册表（pwd→project_id）；类型配额；URI 降级；`tags/tags_match`；`maxTokens`；recall 日志与 explain | 同项目召回率提升；跨项目 0 泄漏；日志可回放 |
 | P2 | git-common 身份（读 `.git`，不调子进程）；压缩后增强召回；客户端 pre-step 注入 + 去重 + 超时；管理台召回调试页 | 端到端：会话开始自动注入；关闭开关行为不变 |
 

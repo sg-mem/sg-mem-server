@@ -210,6 +210,9 @@ async def memory_reflect(request: Request, ctx=Depends(require_client)) -> Any:
 async def memory_recall(request: Request, ctx=Depends(require_client)) -> Any:
     """会话开始召回：记忆片段 + 人物画像（soul）；不调 LLM。"""
     body = await json_body(request)
+    if scope.normalize_mode(body.get("scopeMode")) is None:
+        return result_response({"ok": False,
+                                "message": f"scopeMode 只能是 {' / '.join(scope.SCOPE_MODES)}"})
     soul_layer = str(body.get("soulLayer") or "self")
     if soul_layer not in soul.LAYERS:
         return result_response({"ok": False, "message": "soulLayer 只能是 self 或 space"})

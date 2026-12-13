@@ -227,7 +227,7 @@ def recall(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
     layer = payload.get("layer")
     layer = layer if layer in ("self", "space") else None
     scope_info = scope_utils.from_payload(payload)
-    strict = payload.get("strict") is True
+    scope_mode = scope_utils.normalize_mode(payload.get("scopeMode")) or scope_utils.DEFAULT_SCOPE_MODE
 
     from memory_store import scan_entries
 
@@ -247,7 +247,7 @@ def recall(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
         if layer:
             candidates = [row for row in candidates if row.get("layer") == layer]
         candidates, fallback = scope_utils.filter_entries(candidates, scope_info,
-                                                         limit=limit, strict=strict)
+                                                          limit=limit, mode=scope_mode)
         total = len(candidates)
         rows = [{
             "uri": row["uri"], "type": row["type"], "title": row["title"],
@@ -262,11 +262,11 @@ def recall(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
             entries = [entry for entry in entries if entry["type"] == entry_type]
         if layer:
             entries = [entry for entry in entries if entry.get("layer") == layer]
-        entries, fallback = scope_utils.filter_entries(entries, scope_info,
-                                                       limit=limit, strict=strict)
-        entries.sort(key=lambda entry: (0 if scope_utils.matches(entry, scope_info) else 1,
-                                        RECALL_PRIORITY.get(entry["type"], 9),
+        # 先按类型优先级 + 最近更新排好，再由策略按层分组（组内保持这个顺序）。
+        entries.sort(key=lambda entry: (RECALL_PRIORITY.get(entry["type"], 9),
                                         -float(entry.get("updatedAt") or 0)))
+        entries, fallback = scope_utils.filter_entries(entries, scope_info,
+                                                       limit=limit, mode=scope_mode)
         total = len(entries)
         rows = [{
             "uri": entry["uri"], "type": entry["type"], "title": entry["title"],
@@ -298,11 +298,16 @@ def recall(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
         used += len(line) + 1
     text = (f"## 记忆召回（{len(included)} 条）\n" + "\n".join(lines)) if included else ""
     if not rows:
-        note = note or ("当前作用域没有可召回的条目" if scope_info["source"] != "global"
-                        else "当前空间还没有可召回的条目")
+        if scope_mode == "workspace" and scope_info["source"] == "global":
+            note = "只取本工作区，但当前没有可用作用域（project_id / pwd / server 都为空）；先配 project.id 或在工作区内运行。"
+        elif scope_mode == "workspace":
+            note = "本工作区没有可召回的条目（scopeMode=workspace 不做本机/用户级兜底）。"
+        else:
+            note = note or ("当前作用域没有可召回的条目" if scope_info["source"] != "global"
+                            else "当前空间还没有可召回的条目")
     elif truncated:
         note = "；".join(filter(None, [note, f"超出 {max_chars} 字预算，已截断"]))
     return {"ok": True, "mode": mode, "query": query, "total": total,
             "count": len(included), "entries": included, "text": text,
             "truncated": truncated, "fallback": fallback,
-            "scope": scope_info, "note": note}
+            "scopeMode": scope_mode, "scope": scope_info, "note": note}
