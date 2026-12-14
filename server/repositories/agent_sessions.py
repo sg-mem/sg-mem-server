@@ -44,19 +44,41 @@ def _session_dict(row: Any) -> dict[str, Any]:
     return item
 
 
-def list_sessions(data_root: str, space_id: str, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+def list_sessions(data_root: str, space_id: str, user_id: str, limit: int = 50,
+                  offset: int = 0, query: str | None = None) -> list[dict[str, Any]]:
     limit = max(1, min(200, int(limit)))
+    offset = max(0, int(offset))
+    where = "s.space_id = ? AND s.user_id = ?"
+    args: list[Any] = [space_id, user_id]
+    value = str(query or "").strip()
+    if value:
+        where += " AND s.title LIKE ?"
+        args.append(f"%{value}%")
     with db.connection(data_root) as conn:
         rows = conn.execute(
-            """SELECT s.*, (SELECT COUNT(*) FROM agent_messages m WHERE m.session_id = s.id)
-                      AS message_count
-               FROM agent_sessions s
-               WHERE s.space_id = ? AND s.user_id = ?
-               ORDER BY s.updated_at DESC, s.id DESC
-               LIMIT ?""",
-            (space_id, user_id, limit),
+            f"""SELECT s.*, (SELECT COUNT(*) FROM agent_messages m WHERE m.session_id = s.id)
+                       AS message_count
+                FROM agent_sessions s
+                WHERE {where}
+                ORDER BY s.updated_at DESC, s.id DESC
+                LIMIT ? OFFSET ?""",
+            (*args, limit, offset),
         ).fetchall()
     return [_session_dict(row) for row in rows]
+
+
+def count_sessions(data_root: str, space_id: str, user_id: str,
+                   query: str | None = None) -> int:
+    where = "space_id = ? AND user_id = ?"
+    args: list[Any] = [space_id, user_id]
+    value = str(query or "").strip()
+    if value:
+        where += " AND title LIKE ?"
+        args.append(f"%{value}%")
+    with db.connection(data_root) as conn:
+        row = conn.execute(f"SELECT COUNT(*) AS n FROM agent_sessions WHERE {where}",
+                           args).fetchone()
+    return int(row["n"] or 0)
 
 
 def create_session(data_root: str, space_id: str, user_id: str,

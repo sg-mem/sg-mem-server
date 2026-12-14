@@ -294,9 +294,11 @@ async def admin_agent_chat(request: Request,
 
 
 @router.get("/api/agent/sessions")
-async def admin_agent_sessions(request: Request,
+async def admin_agent_sessions(request: Request, q: str | None = None, limit: int = 50,
+                               offset: int = 0,
                                ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
-    return result_response(agent_service.list_sessions(data_root=_data_root(request), ctx=ctx))
+    return result_response(agent_service.list_sessions(
+        data_root=_data_root(request), ctx=ctx, limit=limit, offset=offset, query=q))
 
 
 @router.post("/api/agent/sessions")

@@ -120,9 +120,11 @@ async def agent_chat_stream(request: Request, ctx=Depends(require_client)) -> An
 
 
 @router.get("/agent/sessions")
-async def agent_sessions(request: Request, ctx=Depends(require_client)) -> Any:
+async def agent_sessions(request: Request, q: str | None = None, limit: int = 50,
+                         offset: int = 0, ctx=Depends(require_client)) -> Any:
     return result_response(agent_service.list_sessions(
-        data_root=request.app.state.config["data_dir"], ctx=ctx))
+        data_root=request.app.state.config["data_dir"], ctx=ctx,
+        limit=limit, offset=offset, query=q))
 
 
 @router.post("/agent/sessions")

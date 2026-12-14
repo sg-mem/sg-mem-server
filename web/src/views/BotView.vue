@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ChatDotRound,
   Close,
@@ -70,6 +70,10 @@ interface ChatMessage {
 const space = useSpaceStore()
 
 const sessions = ref<AgentSessionSummary[]>([])
+const sessionQuery = ref('')
+const sessionTotal = ref(0)
+const SESSION_PAGE = 30
+let sessionSearchTimer: number | undefined
 const sessionsOpen = ref(true)
 const activeId = ref('')
 const loadingSessions = ref(false)
@@ -152,15 +156,35 @@ function errorText(error: unknown): string {
 async function loadSessions(): Promise<void> {
   loadingSessions.value = true
   try {
-    const result = await listAgentSessions()
+    const result = await listAgentSessions({
+      q: sessionQuery.value.trim() || undefined,
+      limit: SESSION_PAGE,
+      offset: 0,
+    })
     sessions.value = result.sessions
-    if (sessions.value.length > 0 && !sessions.value.some((item) => item.id === activeId.value)) {
+    sessionTotal.value = result.total ?? result.sessions.length
+    if (!activeId.value && sessions.value.length > 0) {
       await activateSession(sessions.value[0].id)
     }
   } catch (error) {
     ElMessage.error(errorText(error))
   } finally {
     loadingSessions.value = false
+  }
+}
+
+async function loadMoreSessions(): Promise<void> {
+  if (sessions.value.length >= sessionTotal.value) return
+  try {
+    const result = await listAgentSessions({
+      q: sessionQuery.value.trim() || undefined,
+      limit: SESSION_PAGE,
+      offset: sessions.value.length,
+    })
+    sessions.value = [...sessions.value, ...result.sessions]
+    sessionTotal.value = result.total ?? sessions.value.length
+  } catch (error) {
+    ElMessage.error(errorText(error))
   }
 }
 
@@ -293,12 +317,25 @@ async function renameSession(session: AgentSessionSummary): Promise<void> {
 
 async function refreshSessionList(): Promise<void> {
   try {
-    const result = await listAgentSessions()
+    const result = await listAgentSessions({
+      q: sessionQuery.value.trim() || undefined,
+      limit: Math.max(SESSION_PAGE, sessions.value.length),
+      offset: 0,
+    })
     sessions.value = result.sessions
+    sessionTotal.value = result.total ?? result.sessions.length
   } catch {
     // 列表刷新失败不影响当前回答。
   }
 }
+
+watch(sessionQuery, () => {
+  if (sessionSearchTimer !== undefined) window.clearTimeout(sessionSearchTimer)
+  sessionSearchTimer = window.setTimeout(() => {
+    sessionSearchTimer = undefined
+    void loadSessions()
+  }, 300)
+})
 
 function historyTurns(): ChatTurn[] {
   return messages.value
@@ -632,6 +669,9 @@ onBeforeUnmount(() => {
           <span>对话记录</span>
           <el-button link type="primary" :disabled="sending" @click="newConversation">新建</el-button>
         </div>
+        <div class="sessions-search">
+          <el-input v-model="sessionQuery" size="small" placeholder="搜索对话" clearable />
+        </div>
         <div v-loading="loadingSessions" class="session-list">
           <div
             v-for="session in sessions"
@@ -657,8 +697,17 @@ onBeforeUnmount(() => {
             </el-icon>
           </div>
           <div v-if="!loadingSessions && sessions.length === 0" class="muted sessions-empty">
-            还没有对话记录
+            {{ sessionQuery ? '没有匹配的对话' : '还没有对话记录' }}
           </div>
+          <el-button
+            v-if="sessions.length < sessionTotal"
+            link
+            size="small"
+            class="sessions-more"
+            @click="loadMoreSessions"
+          >
+            加载更多（共 {{ sessionTotal }} 条）
+          </el-button>
         </div>
       </aside>
 
@@ -1456,6 +1505,14 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   border-bottom: 1px solid var(--sgm-line);
+}
+
+.sessions-search {
+  padding: 0 10px 8px;
+}
+
+.sessions-more {
+  margin-top: 6px;
 }
 
 .session-list {

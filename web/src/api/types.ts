@@ -547,6 +547,8 @@ export interface LlmCallRow {
   params?: Record<string, unknown> | null
   error?: string | null
   hasPayload?: boolean
+  promptTokens?: number | null
+  completionTokens?: number | null
 }
 
 export interface LlmCallDetail {

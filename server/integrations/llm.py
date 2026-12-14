@@ -73,12 +73,19 @@ def chat_message(config: dict[str, Any], messages: list[dict[str, Any]], timeout
     started = time.monotonic()
     status, http_status, error_text, content = "ok", None, None, ""
     response_payload: dict[str, Any] | None = None
+    prompt_tokens = completion_tokens = None
     prompt_chars = sum(len(str(item.get("content") or "")) for item in messages)
     with observability.track("llm"):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 http_status = getattr(response, "status", None)
                 payload = json.loads(response.read().decode("utf-8"))
+            usage = payload.get("usage") if isinstance(payload, dict) else None
+            if isinstance(usage, dict):
+                if isinstance(usage.get("prompt_tokens"), int):
+                    prompt_tokens = usage["prompt_tokens"]
+                if isinstance(usage.get("completion_tokens"), int):
+                    completion_tokens = usage["completion_tokens"]
             choices = payload.get("choices") if isinstance(payload, dict) else None
             if not isinstance(choices, list) or not choices:
                 raise RuntimeError("LLM 返回没有 choices")
@@ -105,9 +112,11 @@ def chat_message(config: dict[str, Any], messages: list[dict[str, Any]], timeout
             if not isinstance(reasoning, str):
                 reasoning = message.get("reasoning") if isinstance(message, dict) else None
             response_payload = {"content": content, "tool_calls": tool_calls,
-                                "reasoning": reasoning if isinstance(reasoning, str) else ""}
+                                "reasoning": reasoning if isinstance(reasoning, str) else "",
+                                "usage": usage if isinstance(usage, dict) else None}
             return {"content": content, "tool_calls": tool_calls,
                     "reasoning": reasoning if isinstance(reasoning, str) else "",
+                    "usage": usage if isinstance(usage, dict) else None,
                     "model": str(config.get("model") or "")}
         except urllib.error.HTTPError as error:
             status, http_status = "error", error.code
@@ -131,6 +140,7 @@ def chat_message(config: dict[str, Any], messages: list[dict[str, Any]], timeout
                 output_chars=len(content) if content else None,
                 error=error_text,
                 request=body_dict, response=response_payload,
+                prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
             )
 
 
@@ -188,6 +198,7 @@ def chat_stream(config: dict[str, Any], messages: list[dict[str, Any]], timeout:
     started = time.monotonic()
     status, http_status, error_text = "ok", None, None
     response_payload: dict[str, Any] | None = None
+    usage_info: dict[str, Any] | None = None
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     calls: dict[int, dict[str, str]] = {}
@@ -208,6 +219,9 @@ def chat_stream(config: dict[str, Any], messages: list[dict[str, Any]], timeout:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
+                    usage = chunk.get("usage") if isinstance(chunk, dict) else None
+                    if isinstance(usage, dict):
+                        usage_info = usage
                     choices = chunk.get("choices") if isinstance(chunk, dict) else None
                     if not isinstance(choices, list) or not choices:
                         continue
@@ -253,6 +267,7 @@ def chat_stream(config: dict[str, Any], messages: list[dict[str, Any]], timeout:
                 "content": "".join(content_parts),
                 "reasoning": "".join(reasoning_parts),
                 "tool_calls": tool_calls,
+                "usage": usage_info,
             }
             yield {
                 "type": "end",
@@ -260,6 +275,7 @@ def chat_stream(config: dict[str, Any], messages: list[dict[str, Any]], timeout:
                     "content": "".join(content_parts),
                     "reasoning": "".join(reasoning_parts),
                     "tool_calls": tool_calls,
+                    "usage": usage_info,
                     "model": str(config.get("model") or ""),
                 },
             }
@@ -288,6 +304,8 @@ def chat_stream(config: dict[str, Any], messages: list[dict[str, Any]], timeout:
                 output_chars=len("".join(content_parts)) or None,
                 error=error_text,
                 request=body_dict, response=response_payload,
+                prompt_tokens=(usage_info or {}).get("prompt_tokens"),
+                completion_tokens=(usage_info or {}).get("completion_tokens"),
             )
 
 

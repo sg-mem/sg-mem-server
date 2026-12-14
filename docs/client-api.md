@@ -92,7 +92,7 @@ curl -s -H "authorization: Bearer $KEY" -H "x-sg-mem-space: $SPACE" \
 | POST | `/api/v1/memory/reflect` | 服务器端检索 +（可选）LLM 综合回答；`history` 传多轮上下文 |
 | POST | `/api/v1/agent/chat` | 服务器端 agent 工具循环：LLM 自行检索/读记忆后回答，返回 `steps/citations` |
 | POST | `/api/v1/agent/chat/stream` | 同上，SSE 流式：`reasoning/content/step/done` 事件 |
-| GET/POST/PATCH/DELETE | `/api/v1/agent/sessions…` | agent 会话列表/新建/改名/删除（按空间+用户隔离） |
+| GET/POST/PATCH/DELETE | `/api/v1/agent/sessions…` | agent 会话列表（`q/limit/offset`）/新建/改名/删除（按空间+用户隔离） |
 | GET | `/api/v1/agent/sessions/{id}/messages` | 会话消息（含 steps/citations/interrupted） |
 | POST | `/api/v1/agent/sessions/{id}/truncate` | 回滚尾部消息（编辑/重新生成前用） |
 | POST | `/api/v1/memory/recall` | 会话开始召回：预算内条目 + 可注入文本 + 人物画像（支持 server/pwd/project_id） |

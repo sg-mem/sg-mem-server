@@ -145,12 +145,16 @@ def record_llm_call(*, scope: str, status: str, duration_ms: int,
                     output_chars: int | None = None,
                     error: str | None = None,
                     request: dict[str, Any] | None = None,
-                    response: dict[str, Any] | None = None) -> None:
+                    response: dict[str, Any] | None = None,
+                    prompt_tokens: int | None = None,
+                    completion_tokens: int | None = None) -> None:
     """记一条 LLM 调用；写失败只告警，绝不影响调用本身。"""
     root = _DATA_ROOT
     if not root or not os.path.isdir(root):
         return
     config = config or {}
+    prompt_tokens = prompt_tokens if isinstance(prompt_tokens, int) else None
+    completion_tokens = completion_tokens if isinstance(completion_tokens, int) else None
     params = config.get("params") if isinstance(config.get("params"), dict) else {}
     params_json = None
     if params:
@@ -163,14 +167,15 @@ def record_llm_call(*, scope: str, status: str, duration_ms: int,
             conn.execute(
                 "INSERT INTO llm_calls(ts, scope, space_id, model, endpoint, status,"
                 " http_status, duration_ms, prompt_chars, output_chars, params_json, error,"
-                " request_json, response_json)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " request_json, response_json, prompt_tokens, completion_tokens)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (db.iso_now(), scope, space_id or space_id_from_dir(space_dir),
                  str(config.get("model") or "") or None,
                  str(config.get("baseURL") or "") or None,
                  "error" if status != "ok" else "ok", http_status,
                  max(0, int(duration_ms)), prompt_chars, output_chars,
-                 params_json, _clip(error), _json_clip(request), _json_clip(response)),
+                 params_json, _clip(error), _json_clip(request), _json_clip(response),
+                 prompt_tokens, completion_tokens),
             )
             _maybe_prune(conn, "llm_calls")
     except Exception as exc:  # noqa: BLE001 - 观测不能反过来打断调用
@@ -221,6 +226,9 @@ def _llm_row(row: Any) -> dict[str, Any]:
         "durationMs": row["duration_ms"], "promptChars": row["prompt_chars"],
         "outputChars": row["output_chars"], "params": params, "error": row["error"],
         "hasPayload": bool(row["request_json"] or row["response_json"]),
+        "promptTokens": row["prompt_tokens"] if isinstance(row["prompt_tokens"], int) else None,
+        "completionTokens": (row["completion_tokens"]
+                             if isinstance(row["completion_tokens"], int) else None),
     }
 
 

@@ -349,7 +349,7 @@ upsert 到 vfs_nodes
 
 ### Phase 1：DB 索引双写
 
-- `runtime.db` 加 `vfs_nodes`（schema v4）。
+- `runtime.db` 加 `vfs_nodes`（届时新增 schema 版本）。
 - `write/edit/rm/share` 双写文件+DB。
 - `read/list/stat/overview` 优先读 DB，miss 回填。
 

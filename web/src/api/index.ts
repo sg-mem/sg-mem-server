@@ -265,8 +265,16 @@ export async function agentChat(
   return data
 }
 
-export async function listAgentSessions(): Promise<{ ok: boolean; sessions: AgentSessionSummary[] }> {
-  const { data } = await http.get<{ ok: boolean; sessions: AgentSessionSummary[] }>('/agent/sessions')
+export async function listAgentSessions(params: {
+  q?: string
+  limit?: number
+  offset?: number
+} = {}): Promise<{ ok: boolean; sessions: AgentSessionSummary[]; total: number }> {
+  const { data } = await http.get<{
+    ok: boolean
+    sessions: AgentSessionSummary[]
+    total: number
+  }>('/agent/sessions', { params })
   return data
 }
 

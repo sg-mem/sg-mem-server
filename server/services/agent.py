@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import threading
+import time
+
 from server.core.errors import ApiError
 from server.domain import access
 from server.domain import agent as agent_mod
@@ -39,44 +42,93 @@ def chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentit
     """工具循环对话：LLM 自行调用记忆工具检索后回答（agent 未启用则降级为检索）。"""
     config = effective_config(app_config, ctx.space)
     libraries = access.libraries(ctx.space_dir, ctx)
-    result = agent_loop.chat(ctx.space_dir, body, config, libraries,
-                             vectors_path(data_root, ctx.space_id), identity=ctx)
-    result["spaceId"] = ctx.space_id
     session_id = str(body.get("sessionId") or "").strip()
     if session_id:
-        session = agent_sessions.get_session(data_root, session_id, ctx.space_id, ctx.user_id)
-        if session is None:
+        if agent_sessions.get_session(data_root, session_id, ctx.space_id, ctx.user_id) is None:
             raise ApiError("not_found", "会话不存在或不属于当前空间")
-        agent_sessions.append_message(data_root, session_id, ctx.space_id, ctx.user_id,
-                                      role="user", content=str(body.get("message") or "")[:4000])
-        agent_sessions.append_message(
-            data_root, session_id, ctx.space_id, ctx.user_id, role="assistant",
-            content=str(result.get("answer") or ""),
-            steps=result.get("steps") or [], citations=result.get("citations") or [],
-            evidence=result.get("evidence") or [], note=result.get("note"),
-            interrupted=False)
-    return result
+        if not _acquire_session(session_id):
+            raise ApiError("conflict", "这个会话正在生成回答，请等上一轮结束或开新对话")
+    try:
+        result = agent_loop.chat(ctx.space_dir, body, config, libraries,
+                                 vectors_path(data_root, ctx.space_id), identity=ctx)
+        result["spaceId"] = ctx.space_id
+        if session_id:
+            agent_sessions.append_message(data_root, session_id, ctx.space_id, ctx.user_id,
+                                          role="user",
+                                          content=str(body.get("message") or "")[:4000])
+            agent_sessions.append_message(
+                data_root, session_id, ctx.space_id, ctx.user_id, role="assistant",
+                content=str(result.get("answer") or ""),
+                steps=result.get("steps") or [], citations=result.get("citations") or [],
+                evidence=result.get("evidence") or [], note=result.get("note"),
+                interrupted=False)
+        return result
+    finally:
+        if session_id:
+            _release_session(session_id)
 
 
 def stream_chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentity,
                 body: dict[str, Any]):
     """工具循环的流式版本：返回 SSE 事件生成器；带 sessionId 时把这一轮落库。"""
     session_id = str(body.get("sessionId") or "").strip()
-    if session_id and agent_sessions.get_session(data_root, session_id, ctx.space_id,
-                                                 ctx.user_id) is None:
-        raise ApiError("not_found", "会话不存在或不属于当前空间")
+    if session_id:
+        if agent_sessions.get_session(data_root, session_id, ctx.space_id,
+                                      ctx.user_id) is None:
+            raise ApiError("not_found", "会话不存在或不属于当前空间")
+        if not _acquire_session(session_id):
+            raise ApiError("conflict", "这个会话正在生成回答，请等上一轮结束或开新对话")
     config = effective_config(app_config, ctx.space)
     libraries = access.libraries(ctx.space_dir, ctx)
     events = agent_loop.stream_chat(ctx.space_dir, body, config, libraries,
                                     vectors_path(data_root, ctx.space_id), identity=ctx)
     if not session_id:
         return events
-    return _persist_stream(events, data_root, session_id, ctx,
-                           str(body.get("message") or ""))
+    return _guarded_stream(
+        _persist_stream(events, data_root, session_id, ctx, str(body.get("message") or "")),
+        session_id)
 
 
-def list_sessions(*, data_root: str, ctx: access.SpaceIdentity) -> dict[str, Any]:
-    return {"ok": True, "sessions": agent_sessions.list_sessions(data_root, ctx.space_id, ctx.user_id)}
+_SESSION_ACTIVE: dict[str, float] = {}
+_SESSION_LOCK = threading.Lock()
+SESSION_GUARD_SECONDS = 15 * 60
+
+
+def _prune_active(now: float) -> None:
+    for key, started in list(_SESSION_ACTIVE.items()):
+        if now - started > SESSION_GUARD_SECONDS:
+            _SESSION_ACTIVE.pop(key, None)
+
+
+def _acquire_session(session_id: str) -> bool:
+    now = time.monotonic()
+    with _SESSION_LOCK:
+        _prune_active(now)
+        if session_id in _SESSION_ACTIVE:
+            return False
+        _SESSION_ACTIVE[session_id] = now
+        return True
+
+
+def _release_session(session_id: str) -> None:
+    with _SESSION_LOCK:
+        _SESSION_ACTIVE.pop(session_id, None)
+
+
+def _guarded_stream(events, session_id: str):
+    """包一层：生成结束/断开时释放会话锁。"""
+    try:
+        yield from events
+    finally:
+        _release_session(session_id)
+
+
+def list_sessions(*, data_root: str, ctx: access.SpaceIdentity, limit: int = 50,
+                  offset: int = 0, query: str | None = None) -> dict[str, Any]:
+    return {"ok": True,
+            "total": agent_sessions.count_sessions(data_root, ctx.space_id, ctx.user_id, query),
+            "sessions": agent_sessions.list_sessions(data_root, ctx.space_id, ctx.user_id,
+                                                     limit=limit, offset=offset, query=query)}
 
 
 def create_session(*, data_root: str, ctx: access.SpaceIdentity, body: dict[str, Any]) -> dict[str, Any]:

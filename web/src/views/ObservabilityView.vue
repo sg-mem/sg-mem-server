@@ -114,6 +114,11 @@ function timeLabel(value?: string | null): string {
   return value.replace('T', ' ').slice(0, 19)
 }
 
+function tokensLabel(prompt?: number | null, completion?: number | null): string {
+  if (prompt === null || prompt === undefined) return '—'
+  return `${prompt} → ${completion ?? 0}`
+}
+
 function msLabel(value?: number | null): string {
   return value === null || value === undefined ? '—' : `${value} ms`
 }
@@ -216,6 +221,9 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
           </el-table-column>
           <el-table-column label="字符 入→出" width="120">
             <template #default="{ row }">{{ charsLabel(row.promptChars, row.outputChars) }}</template>
+          </el-table-column>
+          <el-table-column label="tokens 入→出" width="120">
+            <template #default="{ row }">{{ tokensLabel(row.promptTokens, row.completionTokens) }}</template>
           </el-table-column>
           <el-table-column label="请求参数" min-width="160">
             <template #default="{ row }">
@@ -341,7 +349,8 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
       <template v-else-if="detail">
         <div class="detail-meta muted">
           {{ timeLabel(detail.call.ts) }} · {{ detail.call.scope }} ·
-          {{ detail.call.model }} · {{ detail.call.spaceId || '—' }}
+          {{ detail.call.model }} · {{ detail.call.spaceId || '—' }} ·
+          tokens {{ tokensLabel(detail.call.promptTokens, detail.call.completionTokens) }}
         </div>
         <h3 class="payload-title">请求</h3>
         <pre class="block payload">{{ pretty(detail.call.request) }}</pre>

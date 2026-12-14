@@ -34,7 +34,8 @@ class _StubLLM(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        payload = {"choices": [{"message": {"content": "ok"}}]}
+        payload = {"choices": [{"message": {"content": "ok"}}],
+                   "usage": {"prompt_tokens": 10, "completion_tokens": 3}}
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("content-type", "application/json")
@@ -58,6 +59,13 @@ class ObservabilityUnitTests(unittest.TestCase):
         self.server.shutdown()
         observability.configure("")
         self.tmp.cleanup()
+
+    def test_llm_call_stores_token_usage(self) -> None:
+        llm.chat({"baseURL": self.base, "model": "m"}, [{"role": "user", "content": "hi"}],
+                 timeout=5)
+        rows = observability.list_llm_calls(self.data)
+        self.assertEqual(rows[0]["promptTokens"], 10)
+        self.assertEqual(rows[0]["completionTokens"], 3)
 
     def test_record_and_list_llm_calls(self) -> None:
         config = {"model": "m1", "baseURL": "http://x/v1",

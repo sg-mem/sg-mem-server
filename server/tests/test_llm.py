@@ -24,6 +24,20 @@ class _FakeResponse:
         return False
 
 
+class _FakeStreamResponse:
+    def __init__(self, lines: list[bytes]) -> None:
+        self._lines = lines
+
+    def __iter__(self):
+        return iter(self._lines)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> bool:
+        return False
+
+
 class LlmChatRequestTests(unittest.TestCase):
     def _capture(self, config: dict) -> dict:
         captured: dict = {}
@@ -64,6 +78,25 @@ class LlmChatRequestTests(unittest.TestCase):
         body = self._capture({"baseURL": "http://x/v1", "model": "m", "params": ["x"]})
         self.assertEqual(body["temperature"], 0.2)
         self.assertNotIn("top_p", body)
+
+
+class LlmStreamUsageTests(unittest.TestCase):
+    def test_stream_end_includes_usage(self) -> None:
+        lines = [
+            b'data: {"choices":[{"delta":{"content":"\u4f60\u597d"}}]}\n\n',
+            b'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n',
+            b"data: [DONE]\n\n",
+        ]
+
+        def fake_urlopen(request, timeout=None):
+            return _FakeStreamResponse(lines)
+
+        with mock.patch("server.integrations.llm.urllib.request.urlopen", fake_urlopen):
+            chunks = list(llm.chat_stream({"baseURL": "http://x/v1", "model": "m"},
+                                          [{"role": "user", "content": "hi"}]))
+        end = [chunk for chunk in chunks if chunk["type"] == "end"][0]
+        self.assertEqual(end["message"]["content"], "你好")
+        self.assertEqual(end["message"]["usage"]["prompt_tokens"], 5)
 
 
 if __name__ == "__main__":

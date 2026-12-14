@@ -18,7 +18,8 @@ class AgentSessionsTests(unittest.TestCase):
         self.data = os.path.join(self.tmp.name, "data")
         os.makedirs(self.data, exist_ok=True)
         db.init_db(self.data)
-        self.ctx = SimpleNamespace(space_id="sp1", user_id="u1")
+        self.ctx = SimpleNamespace(space_id="sp1", user_id="u1", space={},
+                                   space_dir=os.path.join(self.data, "spaces", "sp1"))
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -56,6 +57,16 @@ class AgentSessionsTests(unittest.TestCase):
 
         self.assertTrue(agent_sessions.delete_session(self.data, session["id"], "sp1", "u1"))
         self.assertEqual(agent_sessions.list_sessions(self.data, "sp1", "u1"), [])
+
+    def test_list_sessions_search_and_pagination(self) -> None:
+        first = agent_sessions.create_session(self.data, "sp1", "u1", "部署讨论")
+        agent_sessions.create_session(self.data, "sp1", "u1", "前端问题")
+        listed = agent_sessions.list_sessions(self.data, "sp1", "u1", limit=1, offset=0)
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(agent_sessions.count_sessions(self.data, "sp1", "u1"), 2)
+        matched = agent_sessions.list_sessions(self.data, "sp1", "u1", query="部署")
+        self.assertEqual([item["id"] for item in matched], [first["id"]])
+        self.assertEqual(agent_sessions.count_sessions(self.data, "sp1", "u1", "部署"), 1)
 
     def test_stream_persists_user_and_assistant(self) -> None:
         session = agent_sessions.create_session(self.data, "sp1", "u1")
@@ -112,6 +123,31 @@ class AgentSessionsTests(unittest.TestCase):
         messages = agent_sessions.list_messages(self.data, session["id"], "sp1", "u1")
         self.assertEqual([item["role"] for item in messages], ["user", "assistant"])
         self.assertEqual(messages[1]["content"], "a2")
+
+    def test_concurrent_generation_is_rejected(self) -> None:
+        from unittest import mock
+
+        from server.core.errors import ApiError
+
+        session = agent_sessions.create_session(self.data, "sp1", "u1")
+
+        def events(*_args, **_kwargs):
+            return iter([{"event": "done", "data": {"ok": True, "mode": "agent",
+                                                    "answer": "a"}}])
+
+        with mock.patch("server.services.agent.effective_config", return_value={}), \
+                mock.patch("server.services.agent.access.libraries", return_value=[]), \
+                mock.patch("server.services.agent.agent_loop.stream_chat", side_effect=events):
+            first = agent_service.stream_chat(data_root=self.data, app_config={}, ctx=self.ctx,
+                                              body={"message": "q", "sessionId": session["id"]})
+            with self.assertRaises(ApiError) as raised:
+                agent_service.stream_chat(data_root=self.data, app_config={}, ctx=self.ctx,
+                                          body={"message": "q2", "sessionId": session["id"]})
+            self.assertEqual(raised.exception.code, "conflict")
+            list(first)  # 结束并释放会话锁
+            second = agent_service.stream_chat(data_root=self.data, app_config={}, ctx=self.ctx,
+                                               body={"message": "q3", "sessionId": session["id"]})
+            self.assertTrue(list(second))
 
     def test_append_to_missing_session_returns_none(self) -> None:
         self.assertIsNone(agent_sessions.append_message(
