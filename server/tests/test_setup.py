@@ -12,6 +12,8 @@ import unittest
 from fastapi.testclient import TestClient
 
 from server.app import create_app
+from server.repositories import db
+from server.repositories import observability
 from server.repositories import registry
 from server.services import setup
 from server.tests.support import bootstrap, make_config
@@ -67,21 +69,37 @@ class SetupFunctionTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(result["dataDir"]))
 
     def test_embedding_and_llm_probe(self) -> None:
-        server, base = start_stub("embedding")
+        os.makedirs(self.dir, exist_ok=True)
+        db.init_db(self.dir)
+        observability.configure(self.dir)
         try:
-            result = setup.probe("embedding",
-                                 {"embedding": {"provider": "remote", "baseURL": base,
-                                                "model": "bge-m3"}}, self.config)
-            self.assertTrue(result["ok"], result)
-            self.assertEqual(result["dimensions"], 3)
+            server, base = start_stub("embedding")
+            try:
+                result = setup.probe("embedding",
+                                     {"embedding": {"provider": "remote", "baseURL": base,
+                                                    "model": "bge-m3"}}, self.config)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["dimensions"], 3)
+            finally:
+                server.shutdown()
+            embed_rows = observability.list_embed_calls(self.dir, scope="probe")
+            self.assertEqual(len(embed_rows), 1)
+            self.assertEqual(embed_rows[0]["status"], "ok")
+            self.assertEqual(embed_rows[0]["model"], "bge-m3")
+
+            server, base = start_stub("llm")
+            try:
+                result = setup.probe("llm", {"llm": {"baseURL": base, "model": "stub"}}, self.config)
+                self.assertTrue(result["ok"], result)
+            finally:
+                server.shutdown()
+            llm_rows = observability.list_llm_calls(self.dir, scope="probe")
+            self.assertEqual(len(llm_rows), 1)
+            self.assertEqual(llm_rows[0]["status"], "ok")
+            self.assertEqual(llm_rows[0]["model"], "stub")
+            self.assertEqual(llm_rows[0]["scope"], "probe")
         finally:
-            server.shutdown()
-        server, base = start_stub("llm")
-        try:
-            result = setup.probe("llm", {"llm": {"baseURL": base, "model": "stub"}}, self.config)
-            self.assertTrue(result["ok"], result)
-        finally:
-            server.shutdown()
+            observability.configure("")
 
     def test_apply_preserves_unknown_and_marks_complete(self) -> None:
         os.makedirs(self.dir, exist_ok=True)

@@ -26,7 +26,7 @@ from .members import (  # noqa: F401
     add_member, list_members, member_of, remove_member, transfer_owner, update_member,
 )
 from .keys import (  # noqa: F401
-    create_key, list_keys, rename_key, revoke_key, rotate_key, touch_key, verify_key,
+    create_key, list_keys, rename_key, revoke_key, rotate_key, touch_key, update_key_grants, verify_key,
 )
 
 __all__ = [
@@ -79,5 +79,6 @@ __all__ = [
     "revoke_key",
     "rotate_key",
     "touch_key",
+    "update_key_grants",
     "verify_key",
 ]

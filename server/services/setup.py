@@ -11,13 +11,12 @@ import datetime
 import json
 import os
 import tempfile
-import urllib.error
-import urllib.request
 from typing import Any
 
 from server.core import providers as providers_mod
 from server.domain import agent
 from server.integrations import embeddings
+from server.integrations import llm
 from server.integrations import local_embed
 from server.repositories import db
 from server.repositories import registry
@@ -142,21 +141,6 @@ def status(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _probe_json(url: str, payload: dict[str, Any], headers: dict[str, str],
-                timeout: float = 10.0) -> dict[str, Any]:
-    request = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                                     headers={"content-type": "application/json", **headers},
-                                     method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:150]
-        raise RuntimeError(f"HTTP {error.code}：{detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"不可达：{error.reason}") from error
-
-
 def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     """检测一类配置；成功 ``{ok:true,...}``，失败 ``{ok:false,message}``。"""
     try:
@@ -178,15 +162,13 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
                 result = local_embed.smoke_test(section, payload.get("dataDir") or config["data_dir"])
                 result["model"] = model["name"]
                 return result
-            base = str(section.get("baseURL") or DEFAULT_EMBEDDING.get("baseURL") or "").rstrip("/")
             model = str(section.get("model") or DEFAULT_EMBEDDING["model"])
-            api_key = str(section.get("apiKey") or "").strip()
-            headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-            result = _probe_json(f"{base}/embeddings",
-                                 {"model": model, "input": ["sg-mem setup check"]}, headers)
-            vector = (result.get("data") or [{}])[0].get("embedding") if isinstance(result, dict) else None
+            probe_config = {**section, "model": model}
+            vectors = embeddings.embed_texts(probe_config, ["sg-mem setup check"],
+                                             config["data_dir"], scope="probe")
+            vector = vectors[0] if vectors else None
             if not isinstance(vector, list) or not vector:
-                return {"ok": False, "message": "嵌入服务返回里没有 data[0].embedding"}
+                return {"ok": False, "message": "嵌入服务返回里没有向量"}
             return {"ok": True, "model": model, "dimensions": len(vector)}
         if kind in ("llm", "agent"):
             if isinstance(payload.get("provider"), dict):
@@ -198,18 +180,9 @@ def probe(kind: str, payload: dict[str, Any], config: dict[str, Any]) -> dict[st
             model = str(section.get("model") or "")
             if not base or not model:
                 return {"ok": False, "message": "缺少 baseURL 或 model"}
-            api_key = str(section.get("apiKey") or "").strip()
-            if not api_key:
-                env_name = str(section.get("apiKeyEnv") or "").strip()
-                api_key = os.environ.get(env_name, "") if env_name else ""
-            headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
-            result = _probe_json(f"{base}/chat/completions",
-                                 {"model": model,
-                                  "messages": [{"role": "user", "content": "只回复 OK"}],
-                                  "max_tokens": 8}, headers)
-            choices = result.get("choices") if isinstance(result, dict) else None
-            if not isinstance(choices, list) or not choices:
-                return {"ok": False, "message": "LLM 返回没有 choices（检查地址/模型/密钥）"}
+            probe_config = {**section, "baseURL": base, "model": model, "maxTokens": 8}
+            llm.chat(probe_config, [{"role": "user", "content": "只回复 OK"}],
+                     timeout=10.0, scope="probe")
             return {"ok": True, "model": model}
     except Exception as exc:  # noqa: BLE001 - 检测失败按结果返回
         return {"ok": False, "message": str(exc)}

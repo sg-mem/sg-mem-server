@@ -45,11 +45,7 @@ def _key_view(conn: sqlite3.Connection, row: sqlite3.Row, *,
     return view
 
 
-def create_key(data_root: str, owner_id: str, name: str, grants: list[dict[str, Any]],
-               expires_at: str | None = None, *,
-               actor_user_id: str | None = None) -> dict[str, Any]:
-    """建 key：必须至少 1 个 grant；权限不得超过 owner 在该空间的角色能力。"""
-    name = str(name or "").strip() or "未命名密钥"
+def _normalize_grants(grants: list[dict[str, Any]]) -> dict[str, str]:
     if not isinstance(grants, list) or not grants:
         raise ApiError("grants_required", "新建 key 必须至少关联一个空间")
     seen: dict[str, str] = {}
@@ -65,6 +61,32 @@ def create_key(data_root: str, owner_id: str, name: str, grants: list[dict[str, 
         if space_id in seen:
             raise invalid_argument(f"重复的空间授权：{space_id}")
         seen[space_id] = permission
+    return seen
+
+
+def _validate_grants(conn: sqlite3.Connection, owner_id: str, seen: dict[str, str]) -> None:
+    if _get_user_row(conn, owner_id) is None:
+        raise not_found(f"用户不存在：{owner_id}")
+    for space_id, permission in seen.items():
+        space = conn.execute("SELECT * FROM spaces WHERE id = ?", (space_id,)).fetchone()
+        if space is None or space["status"] == "trashed":
+            raise space_not_found(f"空间不存在：{space_id}")
+        member = conn.execute("SELECT * FROM space_members WHERE space_id=? AND user_id=?",
+                              (space_id, owner_id)).fetchone()
+        if member is None:
+            raise forbidden(f"你不在空间 {space['name']} 里，不能给 key 授权")
+        if permission == "write" and not role_can_write(member["role"]):
+            raise forbidden(f"你在空间 {space['name']} 是 {member['role']}，不能创建 write key")
+        if space["status"] == "migrating" and permission == "write":
+            raise ApiError("space_not_writable", "空间正在迁移存储，暂不能新建 write key")
+
+
+def create_key(data_root: str, owner_id: str, name: str, grants: list[dict[str, Any]],
+               expires_at: str | None = None, *,
+               actor_user_id: str | None = None) -> dict[str, Any]:
+    """建 key：必须至少 1 个 grant；权限不得超过 owner 在该空间的角色能力。"""
+    name = str(name or "").strip() or "未命名密钥"
+    seen = _normalize_grants(grants)
     if expires_at:
         try:
             expires = datetime.datetime.fromisoformat(str(expires_at))
@@ -77,20 +99,7 @@ def create_key(data_root: str, owner_id: str, name: str, grants: list[dict[str, 
         expires_at = expires.isoformat(timespec="seconds")
 
     with db.write_tx(data_root) as conn:
-        if _get_user_row(conn, owner_id) is None:
-            raise not_found(f"用户不存在：{owner_id}")
-        for space_id, permission in seen.items():
-            space = conn.execute("SELECT * FROM spaces WHERE id = ?", (space_id,)).fetchone()
-            if space is None or space["status"] == "trashed":
-                raise space_not_found(f"空间不存在：{space_id}")
-            member = conn.execute("SELECT * FROM space_members WHERE space_id=? AND user_id=?",
-                                  (space_id, owner_id)).fetchone()
-            if member is None:
-                raise forbidden(f"你不在空间 {space['name']} 里，不能给 key 授权")
-            if permission == "write" and not role_can_write(member["role"]):
-                raise forbidden(f"你在空间 {space['name']} 是 {member['role']}，不能创建 write key")
-            if space["status"] == "migrating" and permission == "write":
-                raise ApiError("space_not_writable", "空间正在迁移存储，暂不能新建 write key")
+        _validate_grants(conn, owner_id, seen)
         key_id = new_key_id()
         while conn.execute("SELECT 1 FROM api_keys WHERE id = ?", (key_id,)).fetchone():
             key_id = new_key_id()
@@ -168,6 +177,31 @@ def rotate_key(data_root: str, key_id: str, *,
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
           action="key.rotate", target=key_id)
     return {"ok": True, "token": token, "key": view}
+
+
+def update_key_grants(data_root: str, key_id: str, grants: list[dict[str, Any]], *,
+                      actor_user_id: str | None = None) -> dict[str, Any]:
+    """更新 key 的空间授权；不改变 secret / 过期时间。"""
+    seen = _normalize_grants(grants)
+    with db.write_tx(data_root) as conn:
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        if row is None:
+            raise not_found("key 不存在")
+        if row["status"] != "active":
+            raise ApiError("conflict", "已撤销的 key 不能修改授权")
+        _validate_grants(conn, row["owner_user_id"], seen)
+        conn.execute("DELETE FROM api_key_grants WHERE key_id = ?", (key_id,))
+        now = iso_now()
+        for space_id, permission in seen.items():
+            conn.execute(
+                "INSERT INTO api_key_grants(key_id, space_id, permission, created_at) "
+                "VALUES(?,?,?,?)", (key_id, space_id, permission, now))
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        view = _key_view(conn, row, include_owner=True)
+    audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
+          action="key.grants.update", target=key_id,
+          detail={"spaceIds": list(seen)})
+    return {"ok": True, "key": view}
 
 
 def revoke_key(data_root: str, key_id: str, *,

@@ -55,11 +55,19 @@ def patch_key(*, data_root: str, session, key_id: str, body: dict[str, Any]) -> 
     key = _get_key_or_404(data_root, key_id)
     if not _can_manage(session, key):
         raise forbidden("无权管理这把 key")
-    if "grants" in body or "expiresAt" in body or "expires_at" in body:
-        raise ApiError("key_grants_locked", "key 授权与过期时间在创建后不可修改，请新建 key")
-    if "name" not in body:
-        raise invalid_argument("只允许修改 name")
-    return registry.rename_key(data_root, key_id, str(body.get("name") or ""), actor_user_id=session.user_id)
+    if "expiresAt" in body or "expires_at" in body:
+        raise ApiError("key_expires_locked", "key 过期时间在创建后不可修改，请新建 key")
+    if "name" not in body and "grants" not in body:
+        raise invalid_argument("只允许修改 name 或 grants")
+    result: dict[str, Any] | None = None
+    if "name" in body:
+        result = registry.rename_key(data_root, key_id, str(body.get("name") or ""), actor_user_id=session.user_id)
+    if "grants" in body:
+        grants = body.get("grants")
+        if not isinstance(grants, list):
+            raise invalid_argument("grants 必须是数组")
+        result = registry.update_key_grants(data_root, key_id, grants, actor_user_id=session.user_id)
+    return result  # type: ignore[return-value]
 
 
 def rotate_key(*, data_root: str, session, key_id: str) -> dict[str, Any]:

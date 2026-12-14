@@ -236,15 +236,37 @@ class KeysApiTests(unittest.TestCase):
         renamed = self.client.patch(f"/admin/api/keys/{created['key']['id']}",
                                     json={"name": "改名"}).json()
         self.assertEqual(renamed["key"]["name"], "改名")
+        updated = self.client.patch(f"/admin/api/keys/{created['key']['id']}",
+                                    json={"grants": [{"spaceId": self.space_id,
+                                                      "permission": "read"}]})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["key"]["grants"][0]["permission"], "read")
         locked = self.client.patch(f"/admin/api/keys/{created['key']['id']}",
-                                   json={"grants": [{"spaceId": self.space_id,
-                                                     "permission": "read"}]})
+                                   json={"expiresAt": "2030-01-01T00:00:00+08:00"})
         self.assertEqual(locked.status_code, 409)
-        self.assertEqual(locked.json()["error"], "key_grants_locked")
+        self.assertEqual(locked.json()["error"], "key_expires_locked")
         revoked = self.client.post(f"/admin/api/keys/{created['key']['id']}/revoke").json()
         self.assertEqual(revoked["status"], "revoked")
         # 撤销后旧 secret 必须立即失效
         self.assertIsNone(registry.verify_key(self.config["data_dir"], rotated["token"]))
+
+    def test_purge_space_removes_agent_sessions(self) -> None:
+        from server.repositories import agent_sessions
+        from server.repositories import db
+
+        session = agent_sessions.create_session(self.config["data_dir"], self.space_id,
+                                                self.admin["id"])
+        agent_sessions.append_message(self.config["data_dir"], session["id"], self.space_id,
+                                      self.admin["id"], role="user", content="hi")
+        registry.mark_trashed(self.config["data_dir"], self.space_id, from_path="trash/sp_1")
+        registry.purge_space(self.config["data_dir"], self.space_id,
+                             actor_user_id=self.admin["id"])
+        self.assertEqual(agent_sessions.list_sessions(self.config["data_dir"], self.space_id,
+                                                      self.admin["id"]), [])
+        with db.connection(self.config["data_dir"]) as conn:
+            count = conn.execute("SELECT COUNT(*) AS n FROM agent_messages WHERE session_id = ?",
+                                 (session["id"],)).fetchone()["n"]
+        self.assertEqual(count, 0)
 
     def test_reader_cannot_create_write_key(self) -> None:
         member = create_user_with_member(self.config, "reader", self.space_id,

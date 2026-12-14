@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { createKey, fetchKeys, renameKey, revokeKey, rotateKey } from '@/api'
+import { createKey, fetchKeys, renameKey, revokeKey, rotateKey, updateKeyGrants } from '@/api'
 import type { ApiKeyRecord } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
 import { useSpaceStore } from '@/stores/space'
@@ -18,6 +18,11 @@ const dialogVisible = ref(false)
 const creating = ref(false)
 const form = reactive({ name: '', expiresAt: '', permissions: {} as Record<string, 'read' | 'write' | ''> })
 
+const grantDialogVisible = ref(false)
+const grantEditingKey = ref<ApiKeyRecord | null>(null)
+const grantSaving = ref(false)
+const grantForm = reactive({ permissions: {} as Record<string, 'read' | 'write' | ''> })
+
 const tokenVisible = ref(false)
 const token = ref('')
 const tokenTitle = ref('')
@@ -28,6 +33,11 @@ const visibleKeys = computed(() =>
 )
 const grants = computed(() =>
   Object.entries(form.permissions)
+    .filter(([, permission]) => permission)
+    .map(([spaceId, permission]) => ({ spaceId, permission: permission as 'read' | 'write' })),
+)
+const editingGrants = computed(() =>
+  Object.entries(grantForm.permissions)
     .filter(([, permission]) => permission)
     .map(([spaceId, permission]) => ({ spaceId, permission: permission as 'read' | 'write' })),
 )
@@ -92,6 +102,37 @@ async function doRename(key: ApiKeyRecord): Promise<void> {
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+function openEditGrants(key: ApiKeyRecord): void {
+  grantEditingKey.value = key
+  grantForm.permissions = {}
+  for (const space of spaceStore.spaces) grantForm.permissions[space.id] = ''
+  for (const grant of key.grants || []) {
+    if (grant.permission === 'read' || grant.permission === 'write') {
+      grantForm.permissions[grant.spaceId] = grant.permission
+    }
+  }
+  grantDialogVisible.value = true
+}
+
+async function submitEditGrants(): Promise<void> {
+  if (!grantEditingKey.value) return
+  if (editingGrants.value.length === 0) {
+    ElMessage.warning('至少选择一个空间授权')
+    return
+  }
+  grantSaving.value = true
+  try {
+    await updateKeyGrants(grantEditingKey.value.id, editingGrants.value)
+    ElMessage.success('授权已更新')
+    grantDialogVisible.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '更新失败')
+  } finally {
+    grantSaving.value = false
   }
 }
 
@@ -177,9 +218,10 @@ onMounted(async () => {
       </el-table-column>
       <el-table-column prop="expiresAt" label="过期" min-width="160" />
       <el-table-column prop="revokedAt" label="撤销时间" min-width="170" />
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="280" fixed="right">
         <template #default="{ row }">
           <el-button text @click="doRename(row)">改名</el-button>
+          <el-button v-if="row.status === 'active'" text @click="openEditGrants(row)">授权</el-button>
           <el-button v-if="row.status === 'active'" text type="primary" @click="doRotate(row)">轮换</el-button>
           <el-button v-if="row.status === 'active'" text type="danger" @click="doRevoke(row)">撤销</el-button>
           <span v-else class="muted">已撤销</span>
@@ -213,6 +255,29 @@ onMounted(async () => {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="creating" @click="submitCreate">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="grantDialogVisible" :title="`修改授权：${grantEditingKey?.name || ''}`" width="560px">
+      <el-form label-position="top">
+        <el-form-item label="空间授权（至少一个）">
+          <el-table :data="spaceStore.spaces" size="small">
+            <el-table-column prop="name" label="空间" />
+            <el-table-column label="权限" width="180">
+              <template #default="{ row }">
+                <el-select v-model="grantForm.permissions[row.id]" size="small" placeholder="不授权">
+                  <el-option label="不授权" value="" />
+                  <el-option label="只读 read" value="read" />
+                  <el-option label="读写 write" value="write" />
+                </el-select>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="grantDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="grantSaving" @click="submitEditGrants">保存</el-button>
       </template>
     </el-dialog>
 
