@@ -186,21 +186,33 @@ def record_embed_call(*, scope: str, kind: str, status: str, duration_ms: int,
                       config: dict[str, Any] | None = None,
                       space_dir: str | None = None, space_id: str | None = None,
                       inputs: int | None = None, chars: int | None = None,
-                      dims: int | None = None, error: str | None = None) -> None:
+                      dims: int | None = None, error: str | None = None,
+                      texts: list[str] | None = None) -> None:
     root = _DATA_ROOT
     if not root or not os.path.isdir(root):
         return
     config = config or {}
+    request_payload = {
+        "provider": kind,
+        "model": config.get("model"),
+        "endpoint": config.get("baseURL"),
+        "scope": scope,
+        "inputs": inputs,
+        "chars": chars,
+        "texts": [str(text) for text in (texts or [])],
+    }
+    response_payload = {"dims": dims, "count": inputs}
     try:
         with db.write_tx(root) as conn:
             conn.execute(
                 "INSERT INTO embed_calls(ts, scope, space_id, kind, model, status,"
-                " duration_ms, inputs, chars, dims, error)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                " duration_ms, inputs, chars, dims, error, request_json, response_json)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (db.iso_now(), scope, space_id or space_id_from_dir(space_dir),
                  kind, str(config.get("model") or "") or None,
                  "error" if status != "ok" else "ok",
-                 max(0, int(duration_ms)), inputs, chars, dims, _clip(error)),
+                 max(0, int(duration_ms)), inputs, chars, dims, _clip(error),
+                 _json_clip(request_payload), _json_clip(response_payload)),
             )
             _maybe_prune(conn, "embed_calls")
     except Exception as exc:  # noqa: BLE001
@@ -239,6 +251,7 @@ def _embed_row(row: Any) -> dict[str, Any]:
         "status": row["status"], "durationMs": row["duration_ms"],
         "inputs": row["inputs"], "chars": row["chars"], "dims": row["dims"],
         "error": row["error"],
+        "hasPayload": bool(row["request_json"] or row["response_json"]),
     }
 
 
@@ -282,6 +295,27 @@ def get_llm_call(data_root: str, call_id: int) -> dict[str, Any] | None:
             return raw
 
     item = _llm_row(row)
+    item["request"] = _load(row["request_json"])
+    item["response"] = _load(row["response_json"])
+    return item
+
+
+def get_embed_call(data_root: str, call_id: int) -> dict[str, Any] | None:
+    with db.connection(data_root) as conn:
+        row = conn.execute("SELECT * FROM embed_calls WHERE id = ?",
+                           (int(call_id),)).fetchone()
+    if row is None:
+        return None
+
+    def _load(raw: Any) -> Any:
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return raw
+
+    item = _embed_row(row)
     item["request"] = _load(row["request_json"])
     item["response"] = _load(row["response_json"])
     return item

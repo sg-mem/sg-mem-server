@@ -91,12 +91,18 @@ class ObservabilityUnitTests(unittest.TestCase):
     def test_record_and_list_embed_calls(self) -> None:
         observability.record_embed_call(config={"model": "bge-m3"}, scope="search",
                                         kind="local", status="ok", duration_ms=8,
-                                        inputs=4, chars=120, dims=1024,
-                                        space_dir="/data/spaces/s2")
+                                        inputs=2, chars=12, dims=1024,
+                                        space_dir="/data/spaces/s2",
+                                        texts=["hello", "记忆文本"])
         rows = observability.list_embed_calls(self.data)
         self.assertEqual(rows[0]["kind"], "local")
         self.assertEqual(rows[0]["dims"], 1024)
         self.assertEqual(rows[0]["spaceId"], "s2")
+        self.assertTrue(rows[0]["hasPayload"])
+        detail = observability.get_embed_call(self.data, rows[0]["id"])
+        self.assertEqual(detail["request"]["texts"], ["hello", "记忆文本"])
+        self.assertEqual(detail["request"]["model"], "bge-m3")
+        self.assertEqual(detail["response"]["dims"], 1024)
 
     def test_summary_counts(self) -> None:
         for status in ("ok", "ok", "error"):
@@ -207,6 +213,10 @@ class ObservabilityApiTests(unittest.TestCase):
 
         embeds = self.client.get("/admin/api/observability/embed").json()
         self.assertEqual(embeds["calls"][0]["dims"], 512)
+        embed_detail = self.client.get(
+            f"/admin/api/observability/embed/{embeds['calls'][0]['id']}").json()
+        self.assertTrue(embed_detail["ok"])
+        self.assertIn("response", embed_detail["call"])
 
         queues = self.client.get("/admin/api/observability/queues").json()
         self.assertTrue(queues["ok"])

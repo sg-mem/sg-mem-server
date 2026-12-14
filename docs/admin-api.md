@@ -219,8 +219,8 @@ GET /admin/api/observability/queues
 
 - 日志落 `runtime.db`：
   - `llm_calls` 存元信息 + 请求/返回内容（各截断 20k 字符，不含 key），可在运行观测展开详情；
-  - `embed_calls` **只存元信息**（模型、耗时、条数、字符数、维度、状态、错误摘要），
-    不保存被嵌入的文本，因此没有内容详情；
+  - `embed_calls` 存元信息 + 本次输入文本与维度（各截断 20k 字符，不含 key），
+    可在运行观测展开详情；
 - 单表保留最近 5000 条，超出按 id 截断；`scope` 取值 `distill / agent / decision / soul / search`；
 - 在途计数是进程内数字，重启归零；队列快照按 5 秒缓存。
 

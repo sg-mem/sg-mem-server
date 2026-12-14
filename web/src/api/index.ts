@@ -45,6 +45,7 @@ import type {
   SoulSaveResult,
   SoulVersionDetail,
   TrashList,
+  EmbedCallDetail,
   EmbedCallRow,
   LlmCallDetail,
   LlmCallRow,
@@ -727,6 +728,11 @@ export async function fetchLlmCalls(query: CallQuery = {}): Promise<LlmCallRow[]
 
 export async function fetchLlmCall(id: number): Promise<LlmCallDetail> {
   const { data } = await http.get<LlmCallDetail>(`/observability/llm/${id}`)
+  return data
+}
+
+export async function fetchEmbedCall(id: number): Promise<EmbedCallDetail> {
+  const { data } = await http.get<EmbedCallDetail>(`/observability/embed/${id}`)
   return data
 }
 

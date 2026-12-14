@@ -200,6 +200,13 @@ async def observability_llm_detail(request: Request, call_id: int,
                                                                call_id=call_id))
 
 
+@router.get("/api/observability/embed/{call_id}")
+async def observability_embed_detail(request: Request, call_id: int,
+                                     _session: SessionContext = Depends(require_system_admin)) -> Any:
+    return JSONResponse(admin_service.observability_embed_detail(data_root=_data_root(request),
+                                                                 call_id=call_id))
+
+
 @router.get("/api/observability/embed")
 async def observability_embed(request: Request, limit: int = 100, offset: int = 0, status: str | None = None,
                               scope: str | None = None, spaceId: str | None = None,

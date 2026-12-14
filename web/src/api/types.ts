@@ -618,6 +618,15 @@ export interface EmbedCallRow {
   chars?: number | null
   dims?: number | null
   error?: string | null
+  hasPayload?: boolean
+}
+
+export interface EmbedCallDetail {
+  ok: boolean
+  call: EmbedCallRow & {
+    request?: unknown
+    response?: unknown
+  }
 }
 
 export interface CallStats {

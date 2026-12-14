@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   fetchObservabilitySummary: vi.fn(),
   fetchLlmCalls: vi.fn(),
   fetchLlmCall: vi.fn(),
+  fetchEmbedCall: vi.fn(),
   fetchEmbedCalls: vi.fn(),
   fetchQueues: vi.fn(),
 }))
@@ -15,6 +16,7 @@ vi.mock('@/api', () => ({
   fetchObservabilitySummary: mocks.fetchObservabilitySummary,
   fetchLlmCalls: mocks.fetchLlmCalls,
   fetchLlmCall: mocks.fetchLlmCall,
+  fetchEmbedCall: mocks.fetchEmbedCall,
   fetchEmbedCalls: mocks.fetchEmbedCalls,
   fetchQueues: mocks.fetchQueues,
 }))
@@ -109,6 +111,15 @@ async function boot(): Promise<HTMLElement> {
 beforeEach(() => {
   mocks.fetchObservabilitySummary.mockResolvedValue(summary)
   mocks.fetchLlmCalls.mockResolvedValue(llmCalls)
+  mocks.fetchEmbedCall.mockResolvedValue({
+    ok: true,
+    call: {
+      ...embedCalls[0],
+      hasPayload: true,
+      request: { provider: 'local', model: 'bge-m3', texts: ['记忆文本'] },
+      response: { dims: 1024, count: 1 },
+    },
+  })
   mocks.fetchLlmCall.mockResolvedValue({
     ok: true,
     call: {
@@ -162,7 +173,16 @@ describe('运行观测', () => {
   })
 
   it('旧记录没有请求内容时给出说明', async () => {
-    mocks.fetchLlmCall.mockResolvedValue({
+    mocks.fetchEmbedCall.mockResolvedValue({
+    ok: true,
+    call: {
+      ...embedCalls[0],
+      hasPayload: true,
+      request: { provider: 'local', model: 'bge-m3', texts: ['记忆文本'] },
+      response: { dims: 1024, count: 1 },
+    },
+  })
+  mocks.fetchLlmCall.mockResolvedValue({
       ok: true,
       call: { ...llmCalls[0], request: null, response: null },
     })
@@ -174,6 +194,30 @@ describe('运行观测', () => {
     await flushPromises()
 
     expect(document.body.textContent).toContain('没有保存请求/返回内容')
+  })
+
+  it('嵌入处理可查看输入文本', async () => {
+    const el = await boot()
+    const embedTab = Array.from(el.querySelectorAll('.el-tabs__item')).find(
+      (node) => node.textContent?.trim() === '嵌入处理',
+    ) as HTMLElement | undefined
+    embedTab?.click()
+    await flushPromises()
+
+    const pane = Array.from(document.querySelectorAll('.el-tab-pane')).find(
+      (node) => (node as HTMLElement).style.display !== 'none'
+        && node.textContent?.includes('嵌入处理记录本次输入文本'),
+    ) as HTMLElement | undefined
+    const view = Array.from(pane?.querySelectorAll('button') ?? []).find(
+      (node) => node.textContent?.trim() === '查看',
+    ) as HTMLButtonElement | undefined
+    expect(view).toBeTruthy()
+    view?.click()
+    await flushPromises()
+
+    expect(mocks.fetchEmbedCall).toHaveBeenCalledWith(1)
+    expect(document.body.textContent).toContain('嵌入处理详情')
+    expect(document.body.textContent).toContain('记忆文本')
   })
 
   it('队列页展示调度器、空间蒸馏计划与待审批草稿', async () => {

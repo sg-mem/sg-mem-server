@@ -81,6 +81,7 @@ def embed_texts(config: dict[str, Any], texts: list[str],
             duration_ms=int((time.monotonic() - started) * 1000),
             inputs=len(texts), chars=sum(len(str(text)) for text in texts),
             dims=len(vectors[0]) if vectors else None, error=error_text,
+            texts=texts,
         )
 
 

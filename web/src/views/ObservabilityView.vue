@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
-import { fetchEmbedCalls, fetchLlmCall, fetchLlmCalls, fetchObservabilitySummary, fetchQueues } from '@/api'
+import {
+  fetchEmbedCall,
+  fetchEmbedCalls,
+  fetchLlmCall,
+  fetchLlmCalls,
+  fetchObservabilitySummary,
+  fetchQueues,
+} from '@/api'
 import type {
+  EmbedCallDetail,
   EmbedCallRow,
   LlmCallDetail,
   LlmCallRow,
@@ -27,6 +35,11 @@ let timer: number | null = null
 
 const inflight = computed(() => summary.value?.inflight ?? {})
 
+const embedDetailVisible = ref(false)
+const embedDetailLoading = ref(false)
+const embedDetailError = ref('')
+const embedDetail = ref<EmbedCallDetail | null>(null)
+
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -43,6 +56,20 @@ async function openDetail(row: LlmCallRow): Promise<void> {
     detailError.value = err instanceof Error ? err.message : '加载失败'
   } finally {
     detailLoading.value = false
+  }
+}
+
+async function openEmbedDetail(row: EmbedCallRow): Promise<void> {
+  embedDetailVisible.value = true
+  embedDetailLoading.value = true
+  embedDetailError.value = ''
+  embedDetail.value = null
+  try {
+    embedDetail.value = await fetchEmbedCall(row.id)
+  } catch (err) {
+    embedDetailError.value = err instanceof Error ? err.message : '加载失败'
+  } finally {
+    embedDetailLoading.value = false
   }
 }
 
@@ -143,7 +170,7 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
       <div>
         <h2>运行观测</h2>
         <p class="muted">
-          LLM 请求保留请求/返回内容（截断，不含密钥）；嵌入处理只记元信息，不保存被嵌入的文本。
+          LLM 与嵌入处理都会保留本次请求/返回内容（超长截断，不含密钥），可点行或「查看」展开；
           另有调度、草稿审批队列与在途调用。
         </p>
       </div>
@@ -255,10 +282,17 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
         <el-alert
           type="info"
           :closable="false"
-          title="嵌入处理只记录元信息（条数、字符数、维度、耗时、模型、错误），不保存被嵌入的文本，因此没有内容详情。"
+          title="嵌入处理记录本次输入文本与维度（超长会截断），可点「查看」展开；不会记录密钥。"
           style="margin-bottom: 10px"
         />
-        <el-table v-loading="loading" :data="embedCalls" class="table" empty-text="还没有嵌入处理记录">
+        <el-table
+          v-loading="loading"
+          :data="embedCalls"
+          class="table"
+          empty-text="还没有嵌入处理记录"
+          row-class-name="clickable-row"
+          @row-click="openEmbedDetail"
+        >
           <el-table-column label="时间" width="170">
             <template #default="{ row }">{{ timeLabel(row.ts) }}</template>
           </el-table-column>
@@ -289,6 +323,13 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
             <template #default="{ row }">
               <span v-if="row.error" class="error-text">{{ row.error }}</span>
               <span v-else class="muted">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="内容" width="90" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click.stop="openEmbedDetail(row)">
+                查看
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -354,6 +395,34 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
         </el-table>
       </el-tab-pane>
     </el-tabs>
+
+    <el-drawer
+      v-model="embedDetailVisible"
+      title="嵌入处理详情"
+      size="min(760px, 94vw)"
+      append-to-body
+    >
+      <div v-if="embedDetailLoading" class="muted">加载中…</div>
+      <el-alert v-else-if="embedDetailError" type="error" :closable="false" :title="embedDetailError" />
+      <template v-else-if="embedDetail">
+        <div class="detail-meta muted">
+          {{ timeLabel(embedDetail.call.ts) }} · {{ embedDetail.call.kind }} ·
+          {{ embedDetail.call.model }} · {{ embedDetail.call.spaceId || '—' }} ·
+          {{ embedDetail.call.inputs ?? 0 }} 条 / {{ embedDetail.call.chars ?? 0 }} 字符 ·
+          维度 {{ embedDetail.call.dims ?? '—' }} · {{ msLabel(embedDetail.call.durationMs) }}
+        </div>
+        <el-alert
+          v-if="embedDetail.call.request == null && embedDetail.call.response == null"
+          type="info"
+          :closable="false"
+          title="这条记录产生于嵌入内容记录上线之前，没有保存输入文本。"
+        />
+        <h3 class="payload-title">请求</h3>
+        <pre class="block payload">{{ pretty(embedDetail.call.request) }}</pre>
+        <h3 class="payload-title">返回</h3>
+        <pre class="block payload">{{ pretty(embedDetail.call.response) }}</pre>
+      </template>
+    </el-drawer>
 
     <el-drawer
       v-model="detailVisible"
