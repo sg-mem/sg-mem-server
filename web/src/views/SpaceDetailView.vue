@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   addMember,
   approveDistillDraft,
+  createSpaceBackup,
   deleteSpace,
   fetchDistillDrafts,
   rejectDistillDraft,
@@ -19,6 +20,7 @@ import {
   listCaptures,
   fetchSpaceProviders,
   listMembers,
+  listSpaceBackups,
   patchMember,
   patchSpace,
   removeMember,
@@ -27,6 +29,7 @@ import {
   saveSoul,
   saveSpaceProviderActive,
   saveSpaceProviderPolicy,
+  restoreSpaceBackup,
 } from '@/api'
 import type {
   CaptureEntry,
@@ -35,6 +38,7 @@ import type {
   ModelProvider,
   RuleFile,
   SoulInfo,
+  SpaceBackup,
   SoulVersion,
   SpaceDetail,
   SpaceProviderState,
@@ -84,6 +88,12 @@ const soulHistoryDialog = ref(false)
 const soulHistory = ref<SoulVersion[]>([])
 const soulHistoryLoading = ref(false)
 const soulPreview = ref('')
+
+const backups = ref<SpaceBackup[]>([])
+const backupLoading = ref(false)
+const backupCreating = ref(false)
+const backupDialog = ref(false)
+const backupRestoring = ref('')
 
 const captures = ref<CaptureEntry[]>([])
 const captureLoading = ref(false)
@@ -299,6 +309,62 @@ async function dropMember(member: MemberRecord): Promise<void> {
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
   }
+}
+
+function formatBytes(value: number): string {
+  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${value} B`
+}
+
+async function loadBackups(): Promise<void> {
+  backupLoading.value = true
+  try {
+    const result = await listSpaceBackups(spaceId.value)
+    backups.value = result.backups
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取备份失败')
+  } finally {
+    backupLoading.value = false
+  }
+}
+
+async function createBackup(): Promise<void> {
+  backupCreating.value = true
+  try {
+    const result = await createSpaceBackup(spaceId.value)
+    ElMessage.success(`备份完成：${result.name}`)
+    await loadBackups()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '备份失败')
+  } finally {
+    backupCreating.value = false
+  }
+}
+
+async function restoreBackup(row: SpaceBackup): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `用备份「${row.name}」覆盖当前空间？恢复前会自动再做一次安全备份。`,
+      '恢复备份',
+      { type: 'warning' },
+    )
+    backupRestoring.value = row.name
+    const result = await restoreSpaceBackup(spaceId.value, row.name)
+    ElMessage.success(`已恢复；安全备份：${result.safetyBackup}`)
+    backupDialog.value = false
+    await load()
+    await loadBackups()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  } finally {
+    backupRestoring.value = ''
+  }
+}
+
+async function openBackups(): Promise<void> {
+  backupDialog.value = true
+  await loadBackups()
 }
 
 async function loadCaptures(): Promise<void> {
@@ -518,6 +584,7 @@ watch(tab, (value) => {
   }
   if (value === 'soul' && space.value) void loadSoul()
   if (value === 'captures' && space.value) void loadCaptures()
+  if (value === 'settings' && space.value) void loadBackups()
 })
 
 watch(spaceId, async (id) => {
@@ -525,6 +592,7 @@ watch(spaceId, async (id) => {
   if (spaceStore.currentId !== id) spaceStore.select(id)
   await load()
   if (tab.value === 'captures') void loadCaptures()
+  if (tab.value === 'settings') void loadBackups()
 })
 
 onMounted(async () => {
@@ -533,6 +601,7 @@ onMounted(async () => {
   }
   await load()
   if (tab.value === 'captures') void loadCaptures()
+  if (tab.value === 'settings') void loadBackups()
 })
 </script>
 
@@ -699,6 +768,20 @@ onMounted(async () => {
           </el-form-item>
           <el-button type="primary" :loading="savingSettings" @click="saveSettings">保存设置</el-button>
         </el-form>
+
+        <el-divider />
+        <div class="backup-zone">
+          <div class="toolbar" style="justify-content: space-between">
+            <h3>空间备份</h3>
+            <div>
+              <el-button :loading="backupCreating" @click="createBackup">立即备份</el-button>
+              <el-button @click="openBackups">备份列表（{{ backups.length }}）</el-button>
+            </div>
+          </div>
+          <p class="muted">
+            备份保存在数据目录 backups/ 下，按空间设置保留最近若干份；恢复前会自动再做一次安全备份。
+          </p>
+        </div>
 
         <template v-if="space.role === 'owner'">
           <el-divider />
@@ -887,6 +970,30 @@ onMounted(async () => {
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog v-model="backupDialog" title="空间备份" width="700px">
+      <el-table v-loading="backupLoading" :data="backups">
+        <el-table-column prop="name" label="备份" min-width="160" />
+        <el-table-column prop="createdAt" label="时间" min-width="180" />
+        <el-table-column prop="files" label="文件" width="80" />
+        <el-table-column label="大小" width="100">
+          <template #default="{ row }">{{ formatBytes(row.bytes) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template #default="{ row }">
+            <el-button
+              text
+              type="danger"
+              :loading="backupRestoring === row.name"
+              @click="restoreBackup(row)"
+            >
+              恢复
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!backupLoading && backups.length === 0" description="还没有备份" />
+    </el-dialog>
 
     <el-dialog v-model="soulHistoryDialog" title="人物画像历史" width="760px">
       <el-table v-loading="soulHistoryLoading" :data="soulHistory">

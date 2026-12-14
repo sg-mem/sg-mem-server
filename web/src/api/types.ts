@@ -356,6 +356,13 @@ export interface CaptureEntry {
   messages: CaptureMessage[]
 }
 
+export interface SpaceBackup {
+  name: string
+  createdAt: string
+  files: number
+  bytes: number
+}
+
 export interface KeyGrant {
   spaceId: string
   spaceName?: string | null

@@ -65,6 +65,23 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(response.json()["results"]), 2)
 
+    def test_memory_settings_redact_and_max_bytes(self) -> None:
+        patched = self.client.patch(f"/admin/api/spaces/{self.space_id}",
+                                    json={"settings": {"memory": {"maxEntryBytes": 1024,
+                                                                  "redactSecrets": True}}})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        written = self._write(self.self_key, "机密", content="我的 key 是 sk-abcdefghijklmnopqrst")
+        read = self.client.post("/api/v1/memory/read", json={"uri": written["uri"]},
+                                headers=self._headers(self.self_key))
+        self.assertIn("[REDACTED:SK]", read.json()["content"])
+
+        response = self.client.post("/api/v1/memory/write",
+                                    json={"type": "note", "title": "太大",
+                                          "content": "x" * 2000},
+                                    headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.json()["error"], "entry_too_large")
+
     def test_space_quota_blocks_write(self) -> None:
         patched = self.client.patch(f"/admin/api/spaces/{self.space_id}",
                                     json={"settings": {"quota": {"maxEntries": 1}}})

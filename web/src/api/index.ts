@@ -35,6 +35,7 @@ import type {
   MemberRecord,
   RuleDetail,
   RuleFile,
+  SpaceBackup,
   SpaceDetail,
   SpaceList,
   SpaceProviderState,
@@ -225,6 +226,31 @@ export interface SearchPayload {
 
 export async function searchMemory(payload: SearchPayload): Promise<SearchResult> {
   const { data } = await http.post<SearchResult>('/memory/search', payload)
+  return data
+}
+
+export async function listSpaceBackups(
+  spaceId: string,
+): Promise<{ ok: boolean; backups: SpaceBackup[]; keep: number }> {
+  const { data } = await http.get<{ ok: boolean; backups: SpaceBackup[]; keep: number }>(
+    `/spaces/${spaceId}/backups`,
+  )
+  return data
+}
+
+export async function createSpaceBackup(spaceId: string): Promise<{ ok: boolean; name: string }> {
+  const { data } = await http.post<{ ok: boolean; name: string }>(`/spaces/${spaceId}/backups`)
+  return data
+}
+
+export async function restoreSpaceBackup(
+  spaceId: string,
+  name: string,
+): Promise<{ ok: boolean; restoredFrom: string; safetyBackup: string }> {
+  const { data } = await http.post<{ ok: boolean; restoredFrom: string; safetyBackup: string }>(
+    `/spaces/${spaceId}/backups/${encodeURIComponent(name)}/restore`,
+    { confirm: true },
+  )
   return data
 }
 

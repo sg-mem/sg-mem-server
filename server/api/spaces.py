@@ -213,6 +213,31 @@ async def rule_history(request: Request, space_id: str, name: str, session: Sess
     return spaces_service.rule_history(data_root=_root(request), identity=identity, name=name)
 
 
+@router.get("/spaces/{space_id}/backups")
+async def list_space_backups(request: Request, space_id: str,
+                             session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    return spaces_service.list_space_backups(data_root=_root(request), identity=identity,
+                                             config=_cfg(request))
+
+
+@router.post("/spaces/{space_id}/backups")
+async def create_space_backup(request: Request, space_id: str,
+                              session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    return spaces_service.create_space_backup(data_root=_root(request), identity=identity,
+                                              config=_cfg(request))
+
+
+@router.post("/spaces/{space_id}/backups/{name}/restore")
+async def restore_space_backup(request: Request, space_id: str, name: str,
+                               session: SessionContext = Depends(require_session)) -> Any:
+    identity = resolve_space_scope(request, space_id)
+    return spaces_service.restore_space_backup(data_root=_root(request), identity=identity,
+                                               name=name,
+                                               body=await json_body(request, allow_empty=True))
+
+
 @router.post("/spaces/{space_id}/captures")
 async def list_captures(request: Request, space_id: str,
                         session: SessionContext = Depends(require_session)) -> Any:

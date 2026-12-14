@@ -124,7 +124,11 @@
 > 空间 `settings.retrieval`（`mode` / `topK` / `minScore` / `keywordWeight` / `vectorWeight`）
 > 已作用于 `memory/search` 和 agent 的 `memory_search`：`topK` 是未显式传 `limit` 时的默认条数。
 > `settings.quota`（`maxEntries` / `maxBytes`）已生效：写入前按空间全量统计校验，超限返回
-> 409 `quota_exceeded`；`settings.backup` 仍是预留字段，不会自动执行。
+> 409 `quota_exceeded`。
+> `settings.memory.redactSecrets` / `maxEntryBytes` 已生效：写入时脱敏常见密钥、单条正文超限
+> 返回 400 `entry_too_large`。
+> `settings.backup.enabled` / `keep` 已生效：空间可手动备份/恢复，保留最近 `keep` 份，
+> 恢复前会自动再做一次安全备份。
 
 ## 2. 关键示例
 

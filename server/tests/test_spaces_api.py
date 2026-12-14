@@ -303,6 +303,59 @@ class KeysApiTests(unittest.TestCase):
         self.assertEqual(len(keys), 1)
         self.assertEqual(keys[0]["ownerUserId"], member["user"]["id"])
 
+    def test_capture_list_api(self) -> None:
+        token = make_key(self.config, self.space_id, self.admin["id"], "write")["token"]
+        written = self.client.post("/api/v1/capture", json={
+            "sessionId": "api-capture", "title": "自测",
+            "messages": [{"role": "user", "content": "你好"}],
+        }, headers={"authorization": f"Bearer {token}",
+                    "x-sg-mem-space": self.space_id})
+        self.assertEqual(written.status_code, 200, written.text)
+
+        listed = self.client.post(f"/admin/api/spaces/{self.space_id}/captures",
+                                  json={"limit": 10})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        payload = listed.json()
+        self.assertTrue(payload["ok"], payload)
+        self.assertEqual(payload["entries"][0]["sessionId"], "api-capture")
+        self.assertEqual(payload["entries"][0]["messages"][0]["content"], "你好")
+
+    def test_default_memory_access_applies_to_new_member(self) -> None:
+        self.config["spaces"]["defaultMemoryAccess"] = "all"
+        user = registry.create_user(self.config["data_dir"], "default-access-2", "user",
+                                    password="pass-123456", with_space=False)["user"]
+        response = self.client.post(f"/admin/api/spaces/{self.space_id}/members",
+                                    json={"userId": user["id"], "role": "writer"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["member"]["memoryAccess"], "all")
+
+    def test_space_backup_create_restore_api(self) -> None:
+        token = make_key(self.config, self.space_id, self.admin["id"], "write")["token"]
+        headers = {"authorization": f"Bearer {token}", "x-sg-mem-space": self.space_id}
+        first = self.client.post("/api/v1/memory/write", json={
+            "type": "note", "title": "备份前", "content": "before"}, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+
+        created = self.client.post(f"/admin/api/spaces/{self.space_id}/backups")
+        self.assertEqual(created.status_code, 200, created.text)
+        name = created.json()["name"]
+
+        second = self.client.post("/api/v1/memory/write", json={
+            "type": "note", "title": "备份后", "content": "after"}, headers=headers)
+        self.assertEqual(second.status_code, 200, second.text)
+
+        restored = self.client.post(f"/admin/api/spaces/{self.space_id}/backups/{name}/restore",
+                                    json={"confirm": True})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        listed = self.client.post("/api/v1/memory/list", json={}, headers=headers)
+        titles = [item["title"] for item in listed.json()["entries"]]
+        self.assertIn("备份前", titles)
+        self.assertNotIn("备份后", titles)
+
+        backups = self.client.get(f"/admin/api/spaces/{self.space_id}/backups")
+        self.assertEqual(backups.status_code, 200, backups.text)
+        self.assertGreaterEqual(len(backups.json()["backups"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -492,6 +492,48 @@ def rule_history(*, data_root: str, identity: access.SpaceIdentity, name: str) -
     return {"ok": True, "versions": rows, "current": current}
 
 
+def _space_settings(identity: access.SpaceIdentity, config: dict[str, Any]) -> dict[str, Any]:
+    from server.core import settings as settings_mod
+    return settings_mod.resolve_space_settings(identity.space, config)
+
+
+def list_space_backups(*, data_root: str, identity: access.SpaceIdentity,
+                       config: dict[str, Any]) -> dict[str, Any]:
+    _manager(identity)
+    backups = storage.list_space_backups(data_root, identity.space_id)
+    settings = _space_settings(identity, config)
+    return {"ok": True, "backups": backups,
+            "keep": int((settings.get("backup") or {}).get("keep") or 7)}
+
+
+def create_space_backup(*, data_root: str, identity: access.SpaceIdentity,
+                        config: dict[str, Any]) -> dict[str, Any]:
+    _manager(identity)
+    settings = _space_settings(identity, config)
+    backup_cfg = settings.get("backup") or {}
+    if backup_cfg.get("enabled") is False:
+        raise ApiError("conflict", "空间备份已关闭（settings.backup.enabled=false）")
+    keep = int(backup_cfg.get("keep") or 7)
+    result = storage.create_space_backup(identity.space_dir, data_root, identity.space_id,
+                                         keep=keep)
+    registry.audit(data_root, actor_kind="admin_session", actor_user_id=identity.user_id,
+                   action="space.backup", target=identity.space_id,
+                   detail={"name": result["name"], "bytes": result["bytes"]})
+    return {"ok": True, **result}
+
+
+def restore_space_backup(*, data_root: str, identity: access.SpaceIdentity, name: str,
+                         body: dict[str, Any]) -> dict[str, Any]:
+    _manager(identity)
+    if body.get("confirm") is not True:
+        raise invalid_argument("恢复备份需要 confirm: true")
+    result = storage.restore_space_backup(identity.space_dir, data_root, identity.space_id, name)
+    registry.audit(data_root, actor_kind="admin_session", actor_user_id=identity.user_id,
+                   action="space.restore", target=identity.space_id,
+                   detail={"name": name, "safety": result.get("safetyBackup")})
+    return result
+
+
 def list_captures(*, data_root: str, identity: Any, body: dict[str, Any]) -> dict[str, Any]:
     from server.domain import access
     from server.domain import capture as capture_mod

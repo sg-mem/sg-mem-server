@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -225,3 +226,92 @@ def directory_stats(path: str) -> dict[str, Any]:
             except OSError:
                 continue
     return {"files": files, "bytes": total}
+
+
+# ---------------------------------------------------------------------------
+# 空间备份：<data_root>/backups/<space_id>/<YYYYmmdd-HHMMSS>/
+# ---------------------------------------------------------------------------
+
+_BACKUP_NAME = re.compile(r"^\d{8}-\d{6}(?:-\d{1,3})?$")
+
+
+def _tree_stats(path: str) -> tuple[int, int]:
+    files = 0
+    total = 0
+    for directory, _dirs, names in os.walk(path):
+        for name in names:
+            full = os.path.join(directory, name)
+            files += 1
+            try:
+                total += os.path.getsize(full)
+            except OSError:
+                pass
+    return files, total
+
+
+def _backup_root(data_root: str, space_id: str) -> str:
+    return os.path.join(_root(data_root), "backups", str(space_id))
+
+
+def create_space_backup(space_dir: str, data_root: str, space_id: str, *,
+                        keep: int = 7) -> dict[str, Any]:
+    """复制整个空间目录到 backups/<space_id>/<时间>，并按 keep 清理旧备份。"""
+    source = os.path.realpath(os.path.abspath(space_dir))
+    if not os.path.isdir(source):
+        raise ApiError("not_found", "空间目录不存在，无法备份")
+    root = _backup_root(data_root, space_id)
+    os.makedirs(root, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = stamp
+    suffix = 1
+    while os.path.exists(os.path.join(root, name)):
+        name = f"{stamp}-{suffix}"
+        suffix += 1
+    target = os.path.join(root, name)
+    shutil.copytree(source, target)
+    files, size = _tree_stats(target)
+    if keep > 0:
+        for old in sorted(os.listdir(root), reverse=True)[keep:]:
+            full = os.path.join(root, old)
+            if _BACKUP_NAME.match(old) and os.path.isdir(full):
+                shutil.rmtree(full, ignore_errors=True)
+    return {"name": name, "createdAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "files": files, "bytes": size}
+
+
+def list_space_backups(data_root: str, space_id: str) -> list[dict[str, Any]]:
+    root = _backup_root(data_root, space_id)
+    if not os.path.isdir(root):
+        return []
+    rows = []
+    for name in sorted(os.listdir(root), reverse=True):
+        full = os.path.join(root, name)
+        if not (_BACKUP_NAME.match(name) and os.path.isdir(full)):
+            continue
+        files, size = _tree_stats(full)
+        created_at = datetime.datetime.fromtimestamp(
+            os.path.getmtime(full)).astimezone().isoformat(timespec="seconds")
+        rows.append({"name": name, "createdAt": created_at, "files": files, "bytes": size})
+    return rows
+
+
+def restore_space_backup(space_dir: str, data_root: str, space_id: str,
+                         name: str) -> dict[str, Any]:
+    """先给当前状态做安全备份，再用指定备份覆盖空间目录。"""
+    if not _BACKUP_NAME.match(str(name or "")):
+        raise ApiError("invalid_argument", "备份名不合法")
+    root = _backup_root(data_root, space_id)
+    source = os.path.join(root, name)
+    if not os.path.isdir(source):
+        raise ApiError("not_found", "备份不存在")
+    space_dir = os.path.realpath(os.path.abspath(space_dir))
+    os.makedirs(space_dir, exist_ok=True)
+    safety = create_space_backup(space_dir, data_root, space_id, keep=0)
+    for child in os.listdir(space_dir):
+        full = os.path.join(space_dir, child)
+        if os.path.isdir(full) and not os.path.islink(full):
+            shutil.rmtree(full)
+        else:
+            os.unlink(full)
+    shutil.copytree(source, space_dir, dirs_exist_ok=True)
+    return {"ok": True, "restoredFrom": name, "safetyBackup": safety["name"]}

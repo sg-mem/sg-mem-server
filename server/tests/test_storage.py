@@ -50,6 +50,33 @@ class StorageTests(unittest.TestCase):
                                                    "storagePath": rel, "name": "空间 A"}],
                                           space_id=other["id"])
 
+    def test_space_backup_create_list_restore(self) -> None:
+        space_dir = storage.ensure_space_dir(self.space, self.dir)
+        with open(os.path.join(space_dir, "a.md"), "w", encoding="utf-8") as handle:
+            handle.write("v1")
+        created = storage.create_space_backup(space_dir, self.dir, self.space["id"], keep=5)
+        self.assertTrue(created["name"])
+        listed = storage.list_space_backups(self.dir, self.space["id"])
+        self.assertEqual([item["name"] for item in listed], [created["name"]])
+
+        with open(os.path.join(space_dir, "a.md"), "w", encoding="utf-8") as handle:
+            handle.write("v2")
+        with open(os.path.join(space_dir, "b.md"), "w", encoding="utf-8") as handle:
+            handle.write("new")
+        restored = storage.restore_space_backup(space_dir, self.dir, self.space["id"],
+                                                created["name"])
+        self.assertTrue(restored["ok"])
+        self.assertTrue(restored["safetyBackup"])
+        with open(os.path.join(space_dir, "a.md"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "v1")
+        self.assertFalse(os.path.exists(os.path.join(space_dir, "b.md")))
+        self.assertEqual(len(storage.list_space_backups(self.dir, self.space["id"])), 2)
+
+    def test_backup_rejects_bad_name(self) -> None:
+        space_dir = storage.ensure_space_dir(self.space, self.dir)
+        with self.assertRaises(ApiError):
+            storage.restore_space_backup(space_dir, self.dir, self.space["id"], "../x")
+
     def test_ensure_layout_and_member(self) -> None:
         space_dir = storage.ensure_space_dir(self.space, self.dir)
         for name in ("README.md", "AGENTS.md", "RESOURCE_POLICY.md",

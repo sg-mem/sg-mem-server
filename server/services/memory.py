@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.errors import invalid_argument
+from server.core.errors import ApiError, invalid_argument
 from server.domain import access
 from server.domain import quota as quota_rules
+from server.core import redact as redact_mod
 from server.domain import agent
 from server.domain import scope
 from server.domain import soul
@@ -48,6 +49,17 @@ def write_memory(*, ctx: access.SpaceIdentity, body: dict[str, Any]) -> dict[str
     access.require_write(ctx)
     layer = access.write_layer(ctx, body.get("layer"))
     settings = ctx.space.get("settings") if isinstance(ctx.space.get("settings"), dict) else {}
+    memory_settings = settings.get("memory") if isinstance(settings, dict) else None
+    if isinstance(memory_settings, dict):
+        max_bytes = memory_settings.get("maxEntryBytes")
+        if isinstance(max_bytes, (int, float)) and int(max_bytes) > 0:
+            if len(str(body.get("content") or "").encode("utf-8")) > int(max_bytes):
+                raise ApiError("entry_too_large",
+                               f"正文超过单条上限（{int(max_bytes)} 字节）")
+        if memory_settings.get("redactSecrets") is True:
+            safe, kinds = redact_mod.redact(str(body.get("content") or ""))
+            if kinds:
+                body = {**body, "content": safe}
     quota_rules.enforce_write_quota(
         ctx.space_dir, settings, access.libraries(ctx.space_dir, ctx),
         incoming_bytes=len(str(body.get("title") or "").encode("utf-8"))

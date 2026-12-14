@@ -344,7 +344,21 @@ def _tool_memory_write(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
         "content": str(args.get("content") or ""),
         "tags": args.get("tags") if isinstance(args.get("tags"), list) else [],
     }
-    settings = (ctx.identity.space or {}).get("settings") if isinstance(ctx.identity.space, dict) else None
+    space_settings = (ctx.identity.space or {}).get("settings")
+    settings = space_settings if isinstance(space_settings, dict) else None
+    memory_settings = (settings or {}).get("memory") if isinstance(settings, dict) else None
+    if isinstance(memory_settings, dict):
+        max_bytes = memory_settings.get("maxEntryBytes")
+        if isinstance(max_bytes, (int, float)) and int(max_bytes) > 0:
+            if len(payload["content"].encode("utf-8")) > int(max_bytes):
+                return {"ok": False,
+                        "error": f"正文超过单条上限（{int(max_bytes)} 字节）"}
+        if memory_settings.get("redactSecrets") is True:
+            from server.core import redact as redact_mod
+            safe, kinds = redact_mod.redact(payload["content"])
+            if kinds:
+                payload["content"] = safe
+                payload.setdefault("_redacted", kinds)
     quota_rules.enforce_write_quota(
         ctx.space_dir, settings, ctx.libraries,
         incoming_bytes=len(payload["title"].encode("utf-8"))
