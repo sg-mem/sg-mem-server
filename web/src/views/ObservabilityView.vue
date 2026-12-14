@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
-import { fetchEmbedCalls, fetchLlmCalls, fetchObservabilitySummary, fetchQueues } from '@/api'
+import { fetchEmbedCalls, fetchLlmCall, fetchLlmCalls, fetchObservabilitySummary, fetchQueues } from '@/api'
 import type {
   EmbedCallRow,
+  LlmCallDetail,
   LlmCallRow,
   ObservabilityQueues,
   ObservabilitySummary,
@@ -25,6 +26,39 @@ const autoRefresh = ref(true)
 let timer: number | null = null
 
 const inflight = computed(() => summary.value?.inflight ?? {})
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailError = ref('')
+const detail = ref<LlmCallDetail | null>(null)
+
+async function openDetail(row: LlmCallRow): Promise<void> {
+  detailVisible.value = true
+  detailLoading.value = true
+  detailError.value = ''
+  detail.value = null
+  if (!row.hasPayload) {
+    detailLoading.value = false
+    return
+  }
+  try {
+    detail.value = await fetchLlmCall(row.id)
+  } catch (err) {
+    detailError.value = err instanceof Error ? err.message : '加载失败'
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function pretty(value: unknown): string {
+  if (value === null || value === undefined) return '—'
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -189,6 +223,11 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
+          <el-table-column label="内容" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">查看</el-button>
+            </template>
+          </el-table-column>
           <el-table-column label="错误" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.error" class="error-text">{{ row.error }}</span>
@@ -295,10 +334,41 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
         </el-table>
       </el-tab-pane>
     </el-tabs>
+
+    <el-drawer v-model="detailVisible" title="LLM 请求详情" size="min(760px, 94vw)">
+      <div v-if="detailLoading" class="muted">加载中…</div>
+      <el-alert v-else-if="detailError" type="error" :closable="false" :title="detailError" />
+      <template v-else-if="detail">
+        <div class="detail-meta muted">
+          {{ timeLabel(detail.call.ts) }} · {{ detail.call.scope }} ·
+          {{ detail.call.model }} · {{ detail.call.spaceId || '—' }}
+        </div>
+        <h3 class="payload-title">请求</h3>
+        <pre class="block payload">{{ pretty(detail.call.request) }}</pre>
+        <h3 class="payload-title">返回</h3>
+        <pre class="block payload">{{ pretty(detail.call.response) }}</pre>
+      </template>
+      <div v-else class="muted">这条记录没有保存请求/返回内容（旧记录或写入失败）。</div>
+    </el-drawer>
   </div>
 </template>
 
 <style scoped>
+.detail-meta {
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.payload-title {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+
+.payload {
+  max-height: 340px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
 .page-head {
   display: flex;
   align-items: flex-start;

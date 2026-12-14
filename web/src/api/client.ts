@@ -61,6 +61,10 @@ http.interceptors.response.use(
     return response
   },
   (error: AxiosError) => {
+    // 调用方主动取消（AbortController）不是错误，原样抛出让页面自己处理。
+    if (axios.isCancel(error)) {
+      throw error
+    }
     const status = error.response?.status
     const body = error.response?.data as { message?: string; error?: string } | undefined
     if (status === 401) {

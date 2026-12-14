@@ -1,10 +1,15 @@
 /** 管理台 API：只做 HTTP 与类型，不做业务判断（错误由 client.ts 统一收敛）。 */
 
-import { http } from './client'
+import { ApiError, UNAUTHORIZED_EVENT, currentSpaceId, http } from './client'
 import type {
   AdminUser,
+  AgentChatResult,
+  AgentSessionMessage,
+  AgentSessionSummary,
+  AgentStep,
   BasicResult,
   BootstrapStatus,
+  ChatTurn,
   ConfigStatus,
   CreatedUser,
   DecisionResult,
@@ -38,6 +43,7 @@ import type {
   SoulVersionDetail,
   TrashList,
   EmbedCallRow,
+  LlmCallDetail,
   LlmCallRow,
   ObservabilityQueues,
   ObservabilitySummary,
@@ -117,6 +123,98 @@ export async function requestRestart(): Promise<BasicResult> {
 
 // ---- 记忆（admin 域，作用于服务自身记忆库） ----
 
+export interface AgentStreamHandlers {
+  onMeta?: (meta: { mode: string; model?: string; maxSteps?: number }) => void
+  onReasoning?: (delta: string) => void
+  onContent?: (delta: string) => void
+  onStepStart?: (step: { tool: string; args: Record<string, string> }) => void
+  onStep?: (step: AgentStep) => void
+  onResetContent?: () => void
+  onDone?: (result: AgentChatResult) => void
+}
+
+function dispatchSseFrame(frame: string, handlers: AgentStreamHandlers): void {
+  let event = 'message'
+  const dataLines: string[] = []
+  for (const line of frame.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim()
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+  }
+  if (dataLines.length === 0) return
+  let payload: Record<string, unknown>
+  try {
+    payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+  } catch {
+    return
+  }
+  if (event === 'meta') handlers.onMeta?.(payload as never)
+  else if (event === 'reasoning') handlers.onReasoning?.(String(payload.delta ?? ''))
+  else if (event === 'content') handlers.onContent?.(String(payload.delta ?? ''))
+  else if (event === 'step_start') handlers.onStepStart?.(payload as never)
+  else if (event === 'step') handlers.onStep?.(payload as unknown as AgentStep)
+  else if (event === 'reset_content') handlers.onResetContent?.()
+  else if (event === 'done') handlers.onDone?.(payload as unknown as AgentChatResult)
+}
+
+/**
+ * 流式 agent：用 fetch 读 SSE（axios 浏览器端拿不到流），逐块回调。
+ * 取消时传 AbortSignal；401 与普通接口一样广播登出事件。
+ */
+export async function agentChatStream(
+  message: string,
+  history: ChatTurn[],
+  handlers: AgentStreamHandlers,
+  options: AgentChatOptions = {},
+): Promise<void> {
+  const spaceId = currentSpaceId()
+  const response = await fetch('/admin/api/agent/chat/stream', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'content-type': 'application/json',
+      ...(spaceId ? { 'X-SG-MEM-Space': spaceId } : {}),
+    },
+    body: JSON.stringify({ message, history, maxSteps: options.maxSteps, sessionId: options.sessionId }),
+    signal: options.signal,
+  })
+  if (response.status === 401) {
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
+    throw new ApiError('登录已失效，请重新登录', 401)
+  }
+  if (!response.ok) {
+    let text = `HTTP ${response.status}`
+    try {
+      const body = (await response.json()) as { message?: string; error?: string }
+      text = body.message || body.error || text
+    } catch {
+      // 非 JSON 错误体：用状态码。
+    }
+    throw new ApiError(text, response.status)
+  }
+  if (!response.body) {
+    throw new ApiError('当前浏览器不支持流式响应')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary >= 0) {
+        dispatchSseFrame(buffer.slice(0, boundary), handlers)
+        buffer = buffer.slice(boundary + 2)
+        boundary = buffer.indexOf('\n\n')
+      }
+    }
+    if (buffer.trim()) dispatchSseFrame(buffer, handlers)
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 export interface SearchPayload {
   query: string
   type?: string
@@ -133,8 +231,85 @@ export async function readMemory(uri: string): Promise<MemoryEntry> {
   return data
 }
 
-export async function reflectMemory(question: string, limit = 8): Promise<QueryResult> {
-  const { data } = await http.post<QueryResult>('/memory/reflect', { question, limit })
+export async function reflectMemory(
+  question: string,
+  limit = 8,
+  history: ChatTurn[] = [],
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  const { data } = await http.post<QueryResult>(
+    '/memory/reflect',
+    { question, limit, history },
+    { signal },
+  )
+  return data
+}
+
+export interface AgentChatOptions {
+  sessionId?: string
+  maxSteps?: number
+  signal?: AbortSignal
+}
+
+export async function agentChat(
+  message: string,
+  history: ChatTurn[] = [],
+  options: AgentChatOptions = {},
+): Promise<AgentChatResult> {
+  const { data } = await http.post<AgentChatResult>(
+    '/agent/chat',
+    { message, history, maxSteps: options.maxSteps, sessionId: options.sessionId },
+    // 工具循环可能跑多轮 LLM，比普通接口慢：给 5 分钟，别被默认 90s 掐断。
+    { signal: options.signal, timeout: 300_000 },
+  )
+  return data
+}
+
+export async function listAgentSessions(): Promise<{ ok: boolean; sessions: AgentSessionSummary[] }> {
+  const { data } = await http.get<{ ok: boolean; sessions: AgentSessionSummary[] }>('/agent/sessions')
+  return data
+}
+
+export async function createAgentSession(title = '新对话'): Promise<{ ok: boolean; session: AgentSessionSummary }> {
+  const { data } = await http.post<{ ok: boolean; session: AgentSessionSummary }>('/agent/sessions', { title })
+  return data
+}
+
+export async function renameAgentSession(
+  id: string,
+  title: string,
+): Promise<{ ok: boolean; session: AgentSessionSummary }> {
+  const { data } = await http.patch<{ ok: boolean; session: AgentSessionSummary }>(
+    `/agent/sessions/${encodeURIComponent(id)}`,
+    { title },
+  )
+  return data
+}
+
+export async function deleteAgentSession(id: string): Promise<{ ok: boolean }> {
+  const { data } = await http.delete<{ ok: boolean }>(`/agent/sessions/${encodeURIComponent(id)}`)
+  return data
+}
+
+export async function truncateAgentSession(
+  id: string,
+  keep: number,
+): Promise<{ ok: boolean; deleted: number }> {
+  const { data } = await http.post<{ ok: boolean; deleted: number }>(
+    `/agent/sessions/${encodeURIComponent(id)}/truncate`,
+    { keep },
+  )
+  return data
+}
+
+export async function fetchAgentSessionMessages(
+  id: string,
+): Promise<{ ok: boolean; session: AgentSessionSummary; messages: AgentSessionMessage[] }> {
+  const { data } = await http.get<{
+    ok: boolean
+    session: AgentSessionSummary
+    messages: AgentSessionMessage[]
+  }>(`/agent/sessions/${encodeURIComponent(id)}/messages`)
   return data
 }
 
@@ -351,6 +526,14 @@ export async function renameKey(id: string, name: string): Promise<{ ok: boolean
   return data
 }
 
+export async function updateKeyGrants(
+  id: string,
+  grants: { spaceId: string; permission: 'read' | 'write' }[],
+): Promise<{ ok: boolean; key: ApiKeyRecord }> {
+  const { data } = await http.patch(`/keys/${id}`, { grants })
+  return data
+}
+
 export async function rotateKey(id: string): Promise<{ ok: boolean; token: string; key: ApiKeyRecord }> {
   const { data } = await http.post(`/keys/${id}/rotate`)
   return data
@@ -484,6 +667,11 @@ export async function fetchLlmCalls(query: CallQuery = {}): Promise<LlmCallRow[]
     params: callParams(query),
   })
   return data.calls
+}
+
+export async function fetchLlmCall(id: number): Promise<LlmCallDetail> {
+  const { data } = await http.get<LlmCallDetail>(`/observability/llm/${id}`)
+  return data
 }
 
 export async function fetchEmbedCalls(query: CallQuery = {}): Promise<EmbedCallRow[]> {

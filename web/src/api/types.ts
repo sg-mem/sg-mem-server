@@ -123,6 +123,67 @@ export interface QueryResult {
   message?: string
 }
 
+/** Agent Bot 多轮对话里回传给服务端的一轮上下文。 */
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+/** agent 工具循环里的一次工具调用（展示用，入参已截断）。 */
+export interface AgentStep {
+  tool: string
+  args: Record<string, string>
+  ok: boolean
+  ms?: number
+  error?: string
+  /** 结果摘要（命中几条/标题/字数），仅展示用。 */
+  summary?: string
+  /** 前端流式展示用：step_start 已到、step 还没到。 */
+  running?: boolean
+}
+
+export interface AgentCitation {
+  uri: string
+  title: string
+  type: string
+}
+
+export interface AgentSessionSummary {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  messageCount?: number
+}
+
+export interface AgentSessionMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  reasoning?: string
+  steps?: AgentStep[]
+  citations?: AgentCitation[]
+  evidence?: QueryEvidence[]
+  note?: string | null
+  interrupted?: boolean
+  createdAt: string
+}
+
+export interface AgentChatResult {
+  ok: boolean
+  mode: 'agent' | 'retrieval' | string
+  answer?: string | null
+  citations?: AgentCitation[]
+  steps?: AgentStep[]
+  usage?: { steps?: number; model?: string }
+  model?: string
+  note?: string
+  searchMode?: string
+  evidence?: QueryEvidence[]
+  message?: string
+  spaceId?: string
+}
+
 export interface DecisionResult {
   ok: boolean
   id?: string
@@ -485,6 +546,15 @@ export interface LlmCallRow {
   outputChars?: number | null
   params?: Record<string, unknown> | null
   error?: string | null
+  hasPayload?: boolean
+}
+
+export interface LlmCallDetail {
+  ok: boolean
+  call: LlmCallRow & {
+    request?: unknown
+    response?: unknown
+  }
 }
 
 export interface EmbedCallRow {
