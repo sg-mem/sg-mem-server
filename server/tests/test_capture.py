@@ -42,6 +42,20 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(line["pwd"], "/data/ai/sg-mem/x")
         self.assertEqual(line["cwd"], "/data/ai/sg-mem/x/sub")
 
+    def test_list_captures_and_filter_by_day(self) -> None:
+        capture.store_capture(self.space, "u1", {
+            "sessionId": "list-1", "messages": [{"role": "user", "content": "第一轮"}],
+        })
+        capture.store_capture(self.space, "u1", {
+            "sessionId": "list-2", "messages": [{"role": "user", "content": "第二轮"}],
+        })
+        rows = capture.list_captures(self.space, ["u1"], limit=10)
+        self.assertEqual([row["sessionId"] for row in rows], ["list-2", "list-1"])
+        self.assertEqual(rows[0]["messages"][0]["content"], "第二轮")
+        self.assertEqual(capture.list_captures(self.space, ["u1"], day="2000-01-01"), [])
+        # 看不见的用户不返回
+        self.assertEqual(capture.list_captures(self.space, ["u2"]), [])
+
     def test_store_capture_and_redact(self) -> None:
         result = capture.store_capture(self.space, "u1", {
             "sessionId": "s1", "turn": 2, "cwd": "/tmp/project",

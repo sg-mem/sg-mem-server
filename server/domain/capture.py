@@ -114,6 +114,60 @@ def store_capture(space_dir: str, user_id: str, payload: dict,
     return result
 
 
+def list_captures(space_dir: str, user_ids: list[str], *, day: str | None = None,
+                  limit: int = 50, max_chars: int = 4000) -> list[dict]:
+    """按用户/日期读捕获原文（最近优先），供后台浏览与 agent 检索复用。"""
+    limit = max(1, min(200, int(limit)))
+    rows: list[dict] = []
+    for user_id in user_ids:
+        directory = captures_dir(space_dir, user_id)
+        try:
+            names = sorted(name for name in os.listdir(directory) if name.endswith(".jsonl"))
+        except FileNotFoundError:
+            continue
+        if day:
+            names = [name for name in names if name == f"{day}.jsonl"]
+        else:
+            names = names[-30:]
+        for name in reversed(names):
+            try:
+                with open(os.path.join(directory, name), "r", encoding="utf-8") as handle:
+                    lines = handle.readlines()
+            except OSError:
+                continue
+            for line in reversed(lines):
+                if len(rows) >= limit:
+                    break
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                messages = []
+                for message in record.get("messages") or []:
+                    if not isinstance(message, dict):
+                        continue
+                    content = str(message.get("content") or "")
+                    messages.append({"role": message.get("role") or "user",
+                                     "content": content[:max_chars],
+                                     "time": message.get("time")})
+                rows.append({
+                    "user": user_id,
+                    "day": name[:-6],
+                    "sessionId": record.get("sessionId"),
+                    "turn": record.get("turn"),
+                    "title": record.get("title") or "",
+                    "cwd": record.get("cwd") or "",
+                    "source": record.get("source") or "",
+                    "receivedAt": record.get("receivedAt"),
+                    "redacted": record.get("redacted") or [],
+                    "messages": messages,
+                })
+            if len(rows) >= limit:
+                break
+    rows.sort(key=lambda item: str(item.get("receivedAt") or ""), reverse=True)
+    return rows
+
+
 def count_captures(space_dir: str, user_ids: list[str] | None = None) -> dict:
     """统计可见成员捕获行数/文件数（health 与 GUI 用）。"""
     if user_ids is None:

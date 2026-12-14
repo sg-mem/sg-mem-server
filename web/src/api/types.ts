@@ -337,6 +337,25 @@ export interface MemberRecord {
   disabled?: boolean
 }
 
+export interface CaptureMessage {
+  role: string
+  content: string
+  time?: number | null
+}
+
+export interface CaptureEntry {
+  user: string
+  day: string
+  sessionId?: string | null
+  turn?: number | null
+  title?: string
+  cwd?: string
+  source?: string
+  receivedAt?: string | null
+  redacted?: string[]
+  messages: CaptureMessage[]
+}
+
 export interface KeyGrant {
   spaceId: string
   spaceName?: string | null

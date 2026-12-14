@@ -16,6 +16,7 @@ import {
   fetchSoulHistory,
   fetchSoulVersion,
   fetchSpace,
+  listCaptures,
   fetchSpaceProviders,
   listMembers,
   patchMember,
@@ -27,7 +28,17 @@ import {
   saveSpaceProviderActive,
   saveSpaceProviderPolicy,
 } from '@/api'
-import type { DistillDraft, MemberRecord, ModelProvider, RuleFile, SoulInfo, SoulVersion, SpaceDetail, SpaceProviderState } from '@/api/types'
+import type {
+  CaptureEntry,
+  DistillDraft,
+  MemberRecord,
+  ModelProvider,
+  RuleFile,
+  SoulInfo,
+  SoulVersion,
+  SpaceDetail,
+  SpaceProviderState,
+} from '@/api/types'
 import { useSpaceStore } from '@/stores/space'
 
 const route = useRoute()
@@ -73,6 +84,12 @@ const soulHistoryDialog = ref(false)
 const soulHistory = ref<SoulVersion[]>([])
 const soulHistoryLoading = ref(false)
 const soulPreview = ref('')
+
+const captures = ref<CaptureEntry[]>([])
+const captureLoading = ref(false)
+const captureError = ref('')
+const captureUser = ref('')
+const captureDay = ref('')
 
 const providerState = ref<SpaceProviderState | null>(null)
 const activeEmbedding = ref('')
@@ -284,6 +301,29 @@ async function dropMember(member: MemberRecord): Promise<void> {
   }
 }
 
+async function loadCaptures(): Promise<void> {
+  if (!spaceId.value) return
+  captureLoading.value = true
+  captureError.value = ''
+  try {
+    const result = await listCaptures(spaceId.value, {
+      user: captureUser.value || undefined,
+      day: captureDay.value || undefined,
+      limit: 50,
+    })
+    captures.value = result.entries
+  } catch (err) {
+    captureError.value = err instanceof Error ? err.message : '加载捕获记录失败'
+    captures.value = []
+  } finally {
+    captureLoading.value = false
+  }
+}
+
+function memberLabel(userId: string): string {
+  return members.value.find((member) => member.userId === userId)?.name || userId
+}
+
 async function loadSoul(): Promise<void> {
   soulLoading.value = true
   try {
@@ -477,12 +517,14 @@ watch(tab, (value) => {
     void router.replace({ query: { ...route.query, tab: value } })
   }
   if (value === 'soul' && space.value) void loadSoul()
+  if (value === 'captures' && space.value) void loadCaptures()
 })
 
 watch(spaceId, async (id) => {
   if (!id) return
   if (spaceStore.currentId !== id) spaceStore.select(id)
   await load()
+  if (tab.value === 'captures') void loadCaptures()
 })
 
 onMounted(async () => {
@@ -490,6 +532,7 @@ onMounted(async () => {
     spaceStore.select(spaceId.value)
   }
   await load()
+  if (tab.value === 'captures') void loadCaptures()
 })
 </script>
 
@@ -786,6 +829,63 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
       </el-tab-pane>
+
+      <el-tab-pane label="对话捕获" name="captures">
+        <div class="toolbar" style="margin-bottom: 12px">
+          <el-select
+            v-model="captureUser"
+            placeholder="全部成员"
+            clearable
+            style="width: 180px"
+            @change="loadCaptures"
+          >
+            <el-option
+              v-for="member in members"
+              :key="member.userId"
+              :label="member.name || member.userId"
+              :value="member.userId"
+            />
+          </el-select>
+          <el-date-picker
+            v-model="captureDay"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="按日期"
+            clearable
+            style="width: 170px"
+            @change="loadCaptures"
+          />
+          <el-button :loading="captureLoading" @click="loadCaptures">刷新</el-button>
+          <span class="muted">共 {{ captures.length }} 条（最近 50 条）</span>
+        </div>
+        <el-alert v-if="captureError" type="error" :closable="false" :title="captureError" />
+        <el-empty
+          v-else-if="!captureLoading && captures.length === 0"
+          description="没有捕获记录（客户端上报后出现在这里）"
+        />
+        <div v-else class="list">
+          <div
+            v-for="(entry, index) in captures"
+            :key="`${entry.user}-${entry.day}-${entry.sessionId}-${index}`"
+            class="item-card"
+          >
+            <h3>{{ entry.title || entry.sessionId || '未命名会话' }}</h3>
+            <div class="meta">
+              {{ memberLabel(entry.user) }} · {{ entry.day }} ·
+              turn {{ entry.turn ?? '-' }} · {{ entry.cwd || '-' }}
+            </div>
+            <div class="capture-messages">
+              <div v-for="(message, msgIndex) in entry.messages" :key="msgIndex">
+                <span class="capture-role">{{ message.role === 'assistant' ? 'AI' : message.role }}</span>
+                <pre class="block capture-content">{{ message.content }}</pre>
+              </div>
+            </div>
+            <div v-if="entry.redacted?.length" class="muted">
+              已脱敏：{{ entry.redacted.join('、') }}
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="soulHistoryDialog" title="人物画像历史" width="760px">
@@ -852,6 +952,24 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.capture-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.capture-role {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--sgm-muted);
+}
+
+.capture-content {
+  max-height: 220px;
+  margin: 0;
+  font-size: 12px;
+}
 .page-head {
   display: flex;
   align-items: flex-start;

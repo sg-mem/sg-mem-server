@@ -489,6 +489,23 @@ def rule_history(*, data_root: str, identity: access.SpaceIdentity, name: str) -
     return {"ok": True, "versions": rows, "current": current}
 
 
+def list_captures(*, data_root: str, identity: Any, body: dict[str, Any]) -> dict[str, Any]:
+    from server.domain import access
+    from server.domain import capture as capture_mod
+
+    user_ids = access.visible_user_ids(identity.space_dir, identity)
+    requested = str(body.get("user") or "").strip()
+    if requested:
+        if requested not in user_ids:
+            raise ApiError("not_found", "看不到这个用户的捕获记录")
+        user_ids = [requested]
+    day = str(body.get("day") or "").strip() or None
+    limit = body.get("limit") if isinstance(body.get("limit"), (int, float)) else 50
+    entries = capture_mod.list_captures(identity.space_dir, user_ids, day=day,
+                                        limit=int(limit))
+    return {"ok": True, "entries": entries, "users": user_ids, "spaceId": identity.space_id}
+
+
 def list_trash(*, data_root: str, config: dict[str, Any]) -> dict[str, Any]:
     rows = registry.list_spaces(data_root, user_id=None, view="all", status="trashed")
     trash = storage.trash_config(config)

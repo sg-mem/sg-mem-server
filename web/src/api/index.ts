@@ -9,6 +9,7 @@ import type {
   AgentStep,
   BasicResult,
   BootstrapStatus,
+  CaptureEntry,
   ChatTurn,
   ConfigStatus,
   CreatedUser,
@@ -224,6 +225,17 @@ export interface SearchPayload {
 
 export async function searchMemory(payload: SearchPayload): Promise<SearchResult> {
   const { data } = await http.post<SearchResult>('/memory/search', payload)
+  return data
+}
+
+export async function listCaptures(
+  spaceId: string,
+  payload: { user?: string; day?: string; limit?: number } = {},
+): Promise<{ ok: boolean; entries: CaptureEntry[]; users: string[] }> {
+  const { data } = await http.post<{ ok: boolean; entries: CaptureEntry[]; users: string[] }>(
+    `/spaces/${spaceId}/captures`,
+    payload,
+  )
   return data
 }
 
