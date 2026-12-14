@@ -36,6 +36,7 @@ from server.core.errors import ApiError, forbidden
 from server.domain import access
 from server.domain import agent as agent_mod
 from server.domain import capture as capture_mod
+from server.domain import quota as quota_rules
 from server.integrations import llm
 from server.repositories import memory_store
 from server.repositories import observability
@@ -343,6 +344,11 @@ def _tool_memory_write(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
         "content": str(args.get("content") or ""),
         "tags": args.get("tags") if isinstance(args.get("tags"), list) else [],
     }
+    settings = (ctx.identity.space or {}).get("settings") if isinstance(ctx.identity.space, dict) else None
+    quota_rules.enforce_write_quota(
+        ctx.space_dir, settings, ctx.libraries,
+        incoming_bytes=len(payload["title"].encode("utf-8"))
+        + len(payload["content"].encode("utf-8")) + 256)
     result = memory_store.write_entry(ctx.space_dir, payload, layer="self",
                                       author=ctx.identity.user_id,
                                       author_name=ctx.identity.user_name)

@@ -65,6 +65,17 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(response.json()["results"]), 2)
 
+    def test_space_quota_blocks_write(self) -> None:
+        patched = self.client.patch(f"/admin/api/spaces/{self.space_id}",
+                                    json={"settings": {"quota": {"maxEntries": 1}}})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self._write(self.self_key, "第一条")
+        response = self.client.post("/api/v1/memory/write",
+                                    json={"type": "note", "title": "第二条", "content": "x"},
+                                    headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["error"], "quota_exceeded")
+
     def test_agent_session_crud(self) -> None:
         headers = self._headers(self.self_key)
         created = self.client.post("/api/v1/agent/sessions", json={"title": "API 会话"},

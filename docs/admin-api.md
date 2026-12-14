@@ -123,7 +123,8 @@
 >
 > 空间 `settings.retrieval`（`mode` / `topK` / `minScore` / `keywordWeight` / `vectorWeight`）
 > 已作用于 `memory/search` 和 agent 的 `memory_search`：`topK` 是未显式传 `limit` 时的默认条数。
-> `settings.quota` 与 `settings.backup` 目前是预留字段，不会自动执行。
+> `settings.quota`（`maxEntries` / `maxBytes`）已生效：写入前按空间全量统计校验，超限返回
+> 409 `quota_exceeded`；`settings.backup` 仍是预留字段，不会自动执行。
 
 ## 2. 关键示例
 
@@ -227,6 +228,7 @@ GET /admin/api/observability/queues
 | 400 | `grants_required` | 建 key 未关联空间 |
 | 409 | `key_expires_locked` | 尝试改 key 过期时间 |
 | 409 | `space_limit_reached` | 超过 `spaces.maxPerUser`（0=不限） |
+| 409 | `quota_exceeded` | 空间记忆条数/容量超过 `settings.quota` |
 | 400 | `invalid_storage_path` | 路径绝对/越界/保留/嵌套 |
 | 409 | `trash_disabled` | 回收站关闭时删除空间 |
 | 400 | `invalid_memory_access` | owner/admin 试图设 self |

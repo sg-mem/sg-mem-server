@@ -566,6 +566,7 @@ POST /api/v1/memory/share
 | 404 | `space_not_found` | 指定空间不存在、未授权、已进回收站 |
 | 404 | `entry_not_found` | edit/forget/share 目标不存在或不可见 |
 | 409 | `space_not_writable` | 空间归档/迁移中，write 权限 key 的任何请求 |
+| 409 | `quota_exceeded` | 空间记忆条数/容量超过配额（`memory/write`） |
 | 404 | `not_found` | 未知路由 |
 | 500 | `internal` | 未预期异常 |
 

@@ -6,6 +6,7 @@ from typing import Any
 
 from server.core.errors import invalid_argument
 from server.domain import access
+from server.domain import quota as quota_rules
 from server.domain import agent
 from server.domain import scope
 from server.domain import soul
@@ -46,6 +47,11 @@ def resolve_scope(*, body: dict[str, Any], space_id: str | None = None) -> dict[
 def write_memory(*, ctx: access.SpaceIdentity, body: dict[str, Any]) -> dict[str, Any]:
     access.require_write(ctx)
     layer = access.write_layer(ctx, body.get("layer"))
+    settings = ctx.space.get("settings") if isinstance(ctx.space.get("settings"), dict) else {}
+    quota_rules.enforce_write_quota(
+        ctx.space_dir, settings, access.libraries(ctx.space_dir, ctx),
+        incoming_bytes=len(str(body.get("title") or "").encode("utf-8"))
+        + len(str(body.get("content") or "").encode("utf-8")) + 256)
     result = memory_store.write_entry(ctx.space_dir, body, layer=layer, author=ctx.user_id,
                                       author_name=ctx.user_name)
     if result.get("ok"):
