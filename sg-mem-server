@@ -8,4 +8,5 @@ if [ -x "$DIR/.venv/bin/python" ]; then
 else
   PY=python3
 fi
-exec "$PY" "$DIR/server/cli.py" "$@"
+# 以包的方式启动（python -m server），仓库根目录即包根
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m server "$@"

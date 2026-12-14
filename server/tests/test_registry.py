@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import db  # noqa: E402
-import registry  # noqa: E402
-from support import make_config  # noqa: E402
-from errors import ApiError  # noqa: E402
+from server.core.errors import ApiError
+from server.repositories import db
+from server.repositories import registry
+from server.tests.support import make_config
 
 
 class RegistryTests(unittest.TestCase):

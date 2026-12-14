@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import registry  # noqa: E402
-import storage  # noqa: E402
-from support import make_config  # noqa: E402
-from errors import ApiError  # noqa: E402
+from server.core.errors import ApiError
+from server.repositories import db
+from server.repositories import registry
+from server.repositories import storage
+from server.tests.support import make_config
 
 
 class StorageTests(unittest.TestCase):
@@ -21,7 +19,7 @@ class StorageTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.config = make_config(self.tmp.name)
         self.dir = self.config["data_dir"]
-        registry.db.init_db(self.dir)
+        db.init_db(self.dir)
         owner = registry.create_user(self.dir, "owner", "user", "owner-pass-123")["user"]
         self.space = registry.create_space(self.dir, owner["id"], "空间 A")
 

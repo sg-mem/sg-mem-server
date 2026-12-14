@@ -4,18 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
+
 import unittest
+from typer.testing import CliRunner
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import cli  # noqa: E402
-import memory_store  # noqa: E402
-import registry  # noqa: E402
-import storage  # noqa: E402
-from typer.testing import CliRunner  # noqa: E402
+from server import cli
+from server.repositories import memory_store
+from server.repositories import registry
+from server.repositories import storage
 
 
 class CliTests(unittest.TestCase):

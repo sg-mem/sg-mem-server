@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from server.repositories import registry
+from server.tests.support import bootstrap_client, make_key
 
-import registry  # noqa: E402
-from support import bootstrap_client, make_key  # noqa: E402
 
 MCP_HEADERS = {"Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
@@ -25,7 +23,7 @@ class McpHttpTests(unittest.TestCase):
         os.environ["SG_MEM_WEB_DIR"] = os.path.join(self.tmp.name, "no-web-build")
         self.token = make_key(self.config, self.space_id, self.admin["id"], "write")["token"]
         self.read_token = make_key(self.config, self.space_id, self.admin["id"], "read")["token"]
-        from support import make_app
+        from server.tests.support import make_app
         self.client = make_app(self.config)
         self.client.__enter__()
 
@@ -104,7 +102,7 @@ class McpHttpTests(unittest.TestCase):
     def test_multi_space_key_requires_explicit_space(self) -> None:
         second = registry.create_space(self.config["data_dir"], self.admin["id"], "二号")
         key = make_key(self.config, self.space_id, self.admin["id"], "write", "multi")
-        import db
+        from server.repositories import db
         with db.write_tx(self.config["data_dir"]) as conn:
             conn.execute("INSERT INTO api_key_grants(key_id, space_id, permission, created_at) "
                          "VALUES(?,?, 'write', '2026-01-01T00:00:00+08:00')",

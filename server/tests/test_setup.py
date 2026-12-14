@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import threading
-import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import unittest
+from fastapi.testclient import TestClient
 
-import registry  # noqa: E402
-import setup  # noqa: E402
-from app import create_app  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-from support import bootstrap, make_config  # noqa: E402
+from server.app import create_app
+from server.repositories import registry
+from server.services import setup
+from server.tests.support import bootstrap, make_config
 
 
 class Stub(BaseHTTPRequestHandler):

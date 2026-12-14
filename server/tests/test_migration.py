@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+from server.repositories import registry
+from server.tools import migrate_legacy
 
-import registry  # noqa: E402
-import db  # noqa: E402
-import migrate_legacy  # noqa: E402
 
 OLD_TOKEN = "sgm_old-token-value"
 
@@ -84,7 +81,7 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "users")))
 
         # 迁移后的条目按空间两层可见
-        import memory_store
+        from server.repositories import memory_store
         entry = memory_store.read_entry(space_dir,
                                         f"user/{users['admin']['id']}/memories/preferences/p1.md")
         self.assertEqual(entry["author"], users["admin"]["id"])

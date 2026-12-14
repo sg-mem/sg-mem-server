@@ -21,22 +21,36 @@ from typing import Any, Callable
 
 import uvicorn
 
-import process
-import registry
-import storage
-from app import create_app
-from config import resolve_config
+from server import __version__
+from server.app import create_app
+from server.core import paths, process
+from server.core.config import resolve_config
+from server.repositories import registry
+from server.repositories import storage
 
-VERSION = "0.6.0"
+
+VERSION = __version__
+
+
+def exec_self() -> None:
+    """原地重新执行自身（``python -m server`` + 原参数，PID 不变）。
+
+    用 ``-m server`` 而不是 ``sys.argv[0]``：无论当前是从 ``sg-mem-server``、
+    ``python -m server`` 还是 ``python -m server.cli`` 启动，都能重新进入包。
+    """
+    env = dict(os.environ)
+    root = str(paths.REPO_ROOT)
+    env["PYTHONPATH"] = root if not env.get("PYTHONPATH") else root + os.pathsep + env["PYTHONPATH"]
+    os.execve(sys.executable, [sys.executable, "-m", "server", *sys.argv[1:]], env)
 
 
 def restart_self() -> None:
-    """重启当前进程（尽力保留原命令行）。"""
+    """异步重启当前进程（不阻塞请求线程）。"""
     def _do() -> None:
         time.sleep(0.3)
         sys.stderr.write("[memory] 收到重启请求，正在重启...\n")
         sys.stderr.flush()
-        os.execv(sys.executable, [sys.executable] + sys.argv)
+        exec_self()
     threading.Thread(target=_do, daemon=True).start()
 
 
@@ -57,7 +71,6 @@ def install_restart_signal() -> None:
         pass
 
 
-
 def _snapshot_mtimes(root: str) -> dict[str, float]:
     snap: dict[str, float] = {}
     for dirpath, dirnames, files in os.walk(root):
@@ -73,10 +86,11 @@ def _snapshot_mtimes(root: str) -> dict[str, float]:
     return snap
 
 
-def start_auto_restart(watch_dir: str, interval: float = 2.0) -> None:
+def start_auto_restart(watch_dir: str | None = None, interval: float = 2.0) -> None:
     """开发期代码变更自动重启（SG_MEM_AUTO_RESTART=0 关闭）。"""
     if os.environ.get("SG_MEM_AUTO_RESTART", "1").strip().lower() in {"0", "false", "no", "off"}:
         return
+    watch_dir = watch_dir or str(paths.SERVER_DIR)
     baseline = _snapshot_mtimes(watch_dir)
 
     def _loop() -> None:
@@ -102,7 +116,7 @@ def start_auto_restart(watch_dir: str, interval: float = 2.0) -> None:
             sample = ", ".join(os.path.basename(p) for p in changed[:5]) or "files"
             sys.stderr.write(f"[memory] 检测到代码变更（{sample}），自动重启中...\n")
             sys.stderr.flush()
-            os.execv(sys.executable, [sys.executable] + sys.argv)
+            exec_self()
 
     threading.Thread(target=_loop, daemon=True, name="sg-mem-auto-restart").start()
 
@@ -172,8 +186,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         return reset_admin_password(config, str(args.reset_admin_password), password)
     server = serve(config)
-    watch_dir = os.path.dirname(os.path.abspath(__file__))
-    start_auto_restart(watch_dir)
+    start_auto_restart()
     print(f"sg-mem service listening on http://{config['host']}:{config['port']} "
           f"(data={config['data_dir']}, auto-restart=on)", flush=True)
     try:

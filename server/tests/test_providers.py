@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import providers  # noqa: E402
-from support import bootstrap_client  # noqa: E402
+from server.core import providers
+from server.tests.support import bootstrap_client
 
 
 class ProviderUnitTests(unittest.TestCase):

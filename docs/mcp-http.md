@@ -73,7 +73,7 @@ HTTP 400
 
 ## 3. 工具清单
 
-共 **7 个**工具（真实定义在 `server/mcp_sdk.py`；`mcp_http.TOOLS` 是未使用的旧副本）：
+共 **7 个**工具（真实定义在 `server/mcp/sdk.py`；`mcp_http.TOOLS` 是未使用的旧副本）：
 
 | 工具 | 必填参数 | 可选参数 | 说明 |
 | --- | --- | --- | --- |
@@ -167,7 +167,7 @@ HTTP 400
 
 以下是代码现状，不是使用建议；修代码时同步删改本文：
 
-1. `server/mcp_http.py` 里的 `TOOLS`、`handle()`、`PROTOCOL_VERSION`、`SERVER_INFO` 都是**未被引用的死定义**，
+1. `server/mcp/http.py` 里的 `TOOLS`、`handle()`、`PROTOCOL_VERSION`、`SERVER_INFO` 都是**未被引用的死定义**，
    真实工具与协议由 `mcp_sdk.py` 的 `FastMCP` 生成；`serverInfo.version` 因此显示 SDK 版本。
 2. MCP 无 `layer` 参数，写操作只能落 `self`，与 REST 的能力不对等。
 3. MCP 工具返回不带 `spaceId`，多空间 key 下客户端无法从响应确认落点。

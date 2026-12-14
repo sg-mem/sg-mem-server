@@ -17,13 +17,13 @@ DSH 插件 ──REST──► sg-mem 服务 ──► 空间目录（Markdown�
 ```
 
 > 从 0.5 升级：旧 `users.json` + `users/<id>/` 必须先停服务迁移
-> （`python3 server/tools/migrate_legacy.py --data-dir ~/sg-mem --dry-run` → `--apply`）；
+> （`python3 -m server.tools.migrate_legacy --data-dir ~/sg-mem --dry-run` → `--apply`）；
 > 未迁移时服务会拒绝启动。
 
 ## 快速开始
 
 ```bash
-python3 server/memory_server.py --data-dir /home/dongasai/sg-mem --port 31799
+python3 -m server serve --data-dir /home/dongasai/sg-mem --port 31799
 curl http://127.0.0.1:31799/health
 ```
 
@@ -40,22 +40,25 @@ cd web && npm ci && npm run build   # 产物输出到 server/static/admin/
 
 ## 目录
 
-```
-server/
-  memory_server.py   启动入口（CLI / 重启 / 重置管理员密码）
-  app.py             FastAPI 装配 / 鉴权中间件 / 路由挂载
-  db.py              runtime.db schema 与事务
-  registry.py        用户/空间/成员/key/grant/审计
-  auth.py            session + API key + 空间解析
-  storage.py         空间路径校验、回收站、迁移
-  access.py          空间角色 + 记忆层授权
-  memory_store.py    Markdown 存储（self/public 两层）+ MEMORY.md + 决策
-  search_store.py    关键词 + 可选向量融合检索
-  routers/           client / admin / spaces / keys / me
-  tools/             migrate_legacy.py
-  embeddings.py      OpenAI 兼容 embedding
-  redact.py          捕获脱敏
-  tests/             python3 -m unittest
+分层约定与「加功能放哪」见 [`docs/architecture.md`](docs/architecture.md)。
+
+```text
+server/                      后端包（python -m server 启动）
+  __main__.py                包入口 → cli
+  app.py                     FastAPI 装配 / 中间件 / 路由挂载
+  memory_server.py           进程入口（uvicorn / 自动重启 / 重置管理员密码）
+  api/                       HTTP 入口：client / admin / spaces / keys / me / auth / ui / http_utils
+  cli/                       运维命令行：按域拆 *_cmd.py，app.py 装配 Typer
+  mcp/                       MCP 入口：http.py（Streamable HTTP）/ sdk.py（FastMCP 工具）
+  services/                  用例层：memory / capture / agent / spaces / users / keys / admin_ops / setup
+  domain/                    领域层：access / scope / capture / distill / soul / agent
+  repositories/              数据层：db / storage / search_store / observability + memory_store/ + registry/
+  integrations/              外部适配：providers / llm / embeddings / local_embed
+  core/                      基础设施：config / settings / errors / process / cron / redact / paths
+  jobs/                      后台任务：scheduler
+  static/admin/              管理台前端构建产物
+  tests/                     后端单测（python3 -m unittest discover -s server/tests -t .）
+  tools/                     一次性运维脚本：migrate_legacy / demo_accounts
 web/                 管理台前端（Vue 3 + Vite + Element Plus）
   src/api/           axios 封装 / 401 拦截 / 接口与类型
   src/router/        Vue Router（base /admin）+ 登录守卫
@@ -95,9 +98,9 @@ docs/
 
 ```bash
 # 只给本机
-python3 server/memory_server.py --data-dir ~/sg-mem --port 31799
+python3 -m server serve --data-dir ~/sg-mem --port 31799
 # 绑定局域网地址（示例）
-python3 server/memory_server.py --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
+python3 -m server serve --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
 ```
 
 推荐交给 systemd（退出/重启机器后自动拉起）：

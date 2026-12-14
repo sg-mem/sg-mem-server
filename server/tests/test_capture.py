@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import capture  # noqa: E402
-import distill  # noqa: E402
-import memory_store  # noqa: E402
-from support import bootstrap_client  # noqa: E402
+from server.domain import capture
+from server.domain import distill
+from server.repositories import memory_store
+from server.tests.support import bootstrap_client
 
 
 class CaptureTests(unittest.TestCase):
@@ -128,7 +125,7 @@ class CaptureHttpTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.config, self.client, self.admin, self.space_id = bootstrap_client(self.tmp.name)
         self.client.__enter__()
-        from support import make_key
+        from server.tests.support import make_key
         self.headers = {"authorization": f"Bearer {make_key(self.config, self.space_id, self.admin['id'])['token']}"}
 
     def tearDown(self) -> None:

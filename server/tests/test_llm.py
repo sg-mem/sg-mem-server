@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
+
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import llm  # noqa: E402
+from server.integrations import llm
 
 
 class _FakeResponse:
@@ -36,7 +33,7 @@ class LlmChatRequestTests(unittest.TestCase):
             captured["timeout"] = timeout
             return _FakeResponse({"choices": [{"message": {"content": "ok"}}]})
 
-        with mock.patch("llm.urllib.request.urlopen", fake_urlopen):
+        with mock.patch("server.integrations.llm.urllib.request.urlopen", fake_urlopen):
             reply = llm.chat(config, [{"role": "user", "content": "hi"}])
         self.assertEqual(reply, "ok")
         return captured["body"]

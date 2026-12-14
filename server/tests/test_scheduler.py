@@ -4,19 +4,16 @@ from __future__ import annotations
 
 import datetime
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import distill  # noqa: E402
-import memory_store  # noqa: E402
-import registry  # noqa: E402
-import scheduler  # noqa: E402
-from support import bootstrap  # noqa: E402
-from support import make_config  # noqa: E402
+from server.domain import distill
+from server.jobs import scheduler
+from server.repositories import memory_store
+from server.repositories import registry
+from server.tests.support import bootstrap
+from server.tests.support import make_config
 
 
 class CronTests(unittest.TestCase):

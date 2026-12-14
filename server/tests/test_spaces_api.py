@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import tempfile
+
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from server.repositories import registry
+from server.tests.support import (bootstrap_client, create_user_with_member, login,
 
-import registry  # noqa: E402
-from support import (bootstrap_client, create_user_with_member, login,  # noqa: E402
+
                      make_key)
 
 
@@ -125,7 +123,7 @@ class SpacesApiTests(unittest.TestCase):
         self.assertIn("未启用", response.json()["message"])
 
     def test_soul_admin_merge_mocked(self) -> None:
-        with mock.patch("agent.merge_soul",
+        with mock.patch("server.domain.agent.merge_soul",
                         return_value={"ok": True, "exists": True, "charCount": 3,
                                       "updated": "2026-12-13T00:00:00+08:00",
                                       "merged": True, "model": "stub"}):

@@ -4,8 +4,8 @@
 >
 > 目标读者：sg-mem-server 后端开发者
 >
-> 关联现状：`server/storage.py`、`server/memory_store.py`、`server/access.py`、
-> `server/search_store.py`、`server/db.py`、`server/routers/client.py`
+> 关联现状：`server/repositories/storage.py`、`server/repositories/memory_store/`、`server/domain/access.py`、
+> `server/repositories/search_store.py`、`server/repositories/db.py`、`server/api/client.py`
 
 ## 1. 目标与边界
 

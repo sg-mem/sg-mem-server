@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import threading
-import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import unittest
 
-import db  # noqa: E402
-import embeddings  # noqa: E402
-import llm  # noqa: E402
-import observability  # noqa: E402
-from support import bootstrap_client  # noqa: E402
+from server.integrations import embeddings
+from server.integrations import llm
+from server.repositories import db
+from server.repositories import observability
+from server.tests.support import bootstrap_client
 
 
 class _StubLLM(BaseHTTPRequestHandler):

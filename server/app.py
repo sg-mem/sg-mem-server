@@ -13,20 +13,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-import auth
-import db
-import observability
-import scheduler
-import webui
-from errors import ApiError
-from mcp_sdk import create_mcp_server
-from routers import admin as admin_router
-from routers import client as client_router
-from routers import keys as keys_router
-from routers import me as me_router
-from routers import spaces as spaces_router
+from server import __version__
+from server.api import admin as admin_router
+from server.api import auth
+from server.api import client as client_router
+from server.api import keys as keys_router
+from server.api import me as me_router
+from server.api import spaces as spaces_router
+from server.api import ui
+from server.core.errors import ApiError
+from server.jobs import scheduler
+from server.mcp.sdk import create_mcp_server
+from server.repositories import db
+from server.repositories import observability
 
-VERSION = "0.6.0"
+
+VERSION = __version__
 
 
 def _legacy_guard(config: dict[str, Any]) -> None:
@@ -131,7 +133,7 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
 
     @app.get("/", include_in_schema=False)
     async def home() -> HTMLResponse:
-        return HTMLResponse(webui.HOME_HTML)
+        return HTMLResponse(ui.HOME_HTML)
 
     @app.get("/setup", include_in_schema=False)
     async def setup_redirect() -> RedirectResponse:
@@ -143,12 +145,12 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
     app.include_router(spaces_router.router)
     app.include_router(admin_router.router)
     # SPA 挂载必须在 admin API 路由之后：/admin/{path} 的回退不能吞掉 /admin/api/*。
-    webui.mount(app)
+    ui.mount(app)
     app.mount("/mcp", mcp_app, name="mcp")
 
     return app
 
 
 def _all_users(data_dir: str) -> list[dict[str, Any]]:
-    import registry
+    from server.repositories import registry
     return registry.list_users(data_dir)

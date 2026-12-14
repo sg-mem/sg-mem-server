@@ -11,41 +11,48 @@
 
 单个 Python 3 进程，**FastAPI + Uvicorn**（数据层仍只用标准库），默认监听 `127.0.0.1:31799`，是记忆库唯一写入者。
 
-```
-HTTP  ┌──────────────────────────────────────────────┐
-─────▶│ memory_server.py   路由 / 鉴权 / 静态页面     │
-      │  ├ memory_store     Markdown 存储 + MEMORY.md │
-      │  ├ search_store     关键词 + 向量融合检索     │
-      │  ├ agent            服务器 agent（LLM）       │
-      │  ├ capture          对话捕获 JSONL + 蒸馏     │
-      │  ├ users            用户注册表 / 双凭证       │
-      │  ├ mcp_http         POST /mcp（MCP-HTTP）     │
-      │  ├ webui            /admin 托管 Vue SPA 产物  │
-      │  └ setup            配置读写/探测/自检        │
-      └──────────────────────────────────────────────┘
+```text
+HTTP / CLI / MCP
+      │
+      ▼
+┌──────────────────────────────────────────────────────────┐
+│ 入口层  api/  cli/  mcp/                                 │
+│   参数 / 鉴权 / 响应映射，不写业务流程                     │
+└───────────────────────────┬──────────────────────────────┘
+                            ▼
+┌──────────────────────────────────────────────────────────┐
+│ 用例层  services/                                        │
+│   权限、审计、事务边界、组合调用（HTTP/CLI/MCP 共用）      │
+└───────────────────────────┬──────────────────────────────┘
+                            ▼
+┌──────────────────────────────────────────────────────────┐
+│ 领域层  domain/       权限 access / 作用域 scope / 捕获    │
+│                       distill / soul / agent（LLM 决策）   │
+├──────────────────────────────────────────────────────────┤
+│ 数据层  repositories/ db / storage / search_store /        │
+│         observability / memory_store/ / registry/          │
+├──────────────────────────────────────────────────────────┤
+│ 外部适配 integrations/ providers / llm / embeddings        │
+│ 基础设施 core/         config / settings / errors / process│
+│ 后台任务 jobs/         scheduler                           │
+└──────────────────────────────────────────────────────────┘
 ```
 
-源码布局（`server/`）：
+源码布局（`server/`，自上而下分层，依赖只能单向）：
 
-| 文件 | 职责 |
+| 位置 | 职责 |
 | --- | --- |
-| `memory_server.py` | 进程入口、CLI 参数、进程启动 |
-| `app.py` | FastAPI 工厂、middleware、错误信封、路由注册 |
-| `auth.py` | client / admin 双域鉴权 |
-| `routers/client.py` | `/api/v1/*` client REST |
-| `routers/admin.py` | `/admin/api/*` admin API 与 `/admin` 页面 |
-| `memory_store.py` | Markdown 条目读写、`MEMORY.md` 生成、决策记录 |
-| `search_store.py` | 检索打分（CJK 二元组 + 拉丁词），向量可选融合 |
-| `embeddings.py` | 嵌入层分派：本地 ONNX 或 OpenAI 兼容远程（默认关） |
-| `local_embed.py` | 本地嵌入：白名单 model catalog + 下载校验 + onnxruntime 推理 |
-| `agent.py` | `memory_reflect`、`record_answer`、admin 域 `decide` |
-| `capture.py` / `redact.py` / `distill.py` / `llm.py` | 对话捕获、脱敏、蒸馏、LLM 调用 |
-| `registry.py` | 用户/空间/成员/key/审计（`runtime.db`），按用户隔离目录 |
-| `config.py` | 启动配置解析 |
-| `mcp_sdk.py` / `mcp_http.py` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP），7 个 client 工具 |
-| `webui.py` | `/admin` 托管构建好的 SPA（`server/static/admin/` 或 `SG_MEM_WEB_DIR`），无产物时返回构建提示页 |
-| `setup.py` | 配置读写：状态、探测、应用、自检 |
-| `tests/` | `python3 -m unittest discover -s tests`（67 项） |
+| `__main__.py` / `cli/` | 包入口与运维 CLI（`serve` / `memory` / `space` / `user` / `key` / `stats` / `audit` …） |
+| `app.py` / `memory_server.py` | FastAPI 工厂、中间件、错误信封、路由注册；进程启动与自动重启 |
+| `api/` | HTTP 入口：`client` / `admin` / `spaces` / `keys` / `me` 路由，`auth`（双域鉴权）、`ui`（`/admin` SPA 托管）、`http_utils` |
+| `mcp/` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP，7 个 client 工具） |
+| `services/` | 用例层：memory / capture / agent / spaces / users / keys / admin_ops / setup，HTTP/CLI/MCP 共用 |
+| `domain/` | 领域层：`access`（角色与记忆层授权）、`scope`（召回作用域）、`capture`、`distill`、`soul`、`agent` |
+| `repositories/` | 数据层：`db`（schema 与事务）、`storage`（空间路径与回收站）、`search_store`（关键词 + 向量）、`observability`、`memory_store/`（Markdown 条目与 `MEMORY.md`）、`registry/`（用户/空间/成员/key/审计） |
+| `integrations/` | 外部适配：`providers`（服务商配置）、`llm`、`embeddings`、`local_embed`（本地 ONNX） |
+| `core/` | 基础设施：`config`、`settings`、`errors`、`process`、`cron`、`redact`、`paths` |
+| `jobs/` | 后台任务：蒸馏定时调度 |
+| `tests/` | `python3 -m unittest discover -s server/tests -t .` |
 
 管理台前端在仓库根 `web/`（Vue 3 + Vite + Element Plus）：
 
@@ -62,13 +69,13 @@ HTTP  ┌───────────────────────�
 
 ```bash
 # 本机
-python3 server/memory_server.py --data-dir ~/sg-mem --port 31799
+python3 -m server serve --data-dir ~/sg-mem --port 31799
 
 # 绑定局域网（示例：192.168.4.107）
-python3 server/memory_server.py --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
+python3 -m server serve --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
 
 # 指定配置文件
-python3 server/memory_server.py --config /path/to/service.json
+python3 -m server serve --config /path/to/service.json
 ```
 
 命令行参数：
@@ -85,7 +92,7 @@ python3 server/memory_server.py --config /path/to/service.json
 
 ```bash
 cd /data/ai/sg-mem/sg-mem-server
-python3 server/memory_server.py --data-dir /home/dongasai/sg-mem --reset-admin-password admin
+python3 -m server serve --data-dir /home/dongasai/sg-mem --reset-admin-password admin
 # 按提示输入两次新密码；随后用该密码登录 /admin
 ```
 
@@ -268,7 +275,7 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
   .state/                    全局兼容/临时
 ```
 
-- 旧布局 `users.json` + `users/<id>/` 必须先迁移：`python3 server/tools/migrate_legacy.py
+- 旧布局 `users.json` + `users/<id>/` 必须先迁移：`python3 -m server.tools.migrate_legacy
   --data-dir <data_root> --dry-run` → 停服务 → `--apply`。
 - 启动守卫：`users.json` 未迁移时拒绝启动；迁移残留会改名 `users.json.migrated`。
 - 条目是 Markdown + front-matter，含 `layer/author/authorName`；`MEMORY.md` 是生成物，不要手改。
@@ -315,7 +322,7 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
 ## 10. 测试与排障
 
 ```bash
-python3 -m unittest discover -s server/tests -v    # 128 项
+python3 -m unittest discover -s server/tests -t . -v    # 128 项
 cd web && npm run lint && npm run test && npm run build  # 前端：lint + 23 项单测 + 构建
 ```
 

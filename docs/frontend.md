@@ -1,7 +1,7 @@
 # 管理台前端改造方案（Vue 3 + Element Plus，代码分离 / 部署同源）
 
 > 状态：**已实施（v0.5.0，2026-12-12）**。现行管理台是 `web/` 下的 Vue 3 SPA，
-> 由 [`server/webui.py`](../server/webui.py) 在 `/admin` 同源托管；
+> 由 [`server/api/ui.py`](../server/api/ui.py) 在 `/admin` 同源托管；
 > 实施中的取舍与验证见文末「§15 实施记录」。
 >
 > 相关文档：[管理台 API 契约](admin-api.md) · [服务端与部署](server.md) · [网页端首次配置](web-install.md) · [总体设计](design.md)
@@ -16,11 +16,11 @@
 | 项 | 现状 | 位置 |
 | --- | --- | --- |
 | 后端框架 | FastAPI 单进程（`uvicorn`） | `server/app.py` |
-| 管理台页面 | 685 行 Python 字符串内嵌 HTML，`<script>` 内原生 JS，无构建 | `server/webui.py` |
+| 管理台页面 | 685 行 Python 字符串内嵌 HTML，`<script>` 内原生 JS，无构建 | `server/api/ui.py` |
 | 样式 | 本地 Bootstrap 单文件 + 手写 CSS 变量 | `server/static/bootstrap.min.css` |
-| 交互形态 | 侧栏 + 6 个 `data-tab` 区块，`hidden` 切换，无路由 | `server/webui.py` |
-| 鉴权 | `sg_mem_admin` HttpOnly Cookie **和** `localStorage` 里的 Bearer 同时可用 | `server/routers/admin.py`、`server/auth.py` |
-| 接口 | `/admin/api/*` 纯 REST，统一 `{ok,…}` / `{ok:false,error}` 信封 | `server/routers/admin.py` |
+| 交互形态 | 侧栏 + 6 个 `data-tab` 区块，`hidden` 切换，无路由 | `server/api/ui.py` |
+| 鉴权 | `sg_mem_admin` HttpOnly Cookie **和** `localStorage` 里的 Bearer 同时可用 | `server/api/admin.py`、`server/api/auth.py` |
+| 接口 | `/admin/api/*` 纯 REST，统一 `{ok,…}` / `{ok:false,error}` 信封 | `server/api/admin.py` |
 | 契约文档 | 已有端点表 + 字段说明 | [`admin-api.md`](admin-api.md) |
 | 构建 | 无（镜像只装 Python 依赖） | `Dockerfile` |
 | 测试 | 58 项 `unittest`，覆盖后端，无前端测试 | `server/tests/` |
@@ -208,11 +208,11 @@ cd web && npx openapi-typescript openapi.json -o src/api/types.gen.ts
 
 | 文件 | 改动 | 风险 |
 | --- | --- | --- |
-| `server/webui.py` | 删除内嵌 `HTML`，改为 `mount_studio(app, dist_dir)`：解析 dist 路径、注册 `/admin` 与 `/admin/{path}` 回退、做 `is_relative_to` 越界校验 | 低 |
-| `server/routers/admin.py` | `/admin`、`/admin/` 返回 `dist/index.html`；新增 `GET /api/auth/session`；`/page` 的 302 保留 | 低 |
+| `server/api/ui.py` | 删除内嵌 `HTML`，改为 `mount_studio(app, dist_dir)`：解析 dist 路径、注册 `/admin` 与 `/admin/{path}` 回退、做 `is_relative_to` 越界校验 | 低 |
+| `server/api/admin.py` | `/admin`、`/admin/` 返回 `dist/index.html`；新增 `GET /api/auth/session`；`/page` 的 302 保留 | 低 |
 | `server/app.py` | 启动时调用挂载函数；无产物时记录日志并让 `/admin` 返回构建提示页 | 低 |
 | `server/static/bootstrap.min.css` | 删除（改由 Element Plus 承担） | 低 |
-| `server/auth.py` | 新增 `try_verify_admin`（不抛异常版本），供 session 探测复用 | 低 |
+| `server/api/auth.py` | 新增 `try_verify_admin`（不抛异常版本），供 session 探测复用 | 低 |
 | `Dockerfile` | 增加 `node:22` 构建阶段，产物拷入 `server/static/admin/` | 中（镜像构建时间 +1 分钟） |
 | `.gitignore` | 加 `web/dist/`、`server/static/admin/`、`web/node_modules/`、`web/openapi.json` | 低 |
 | `.github/workflows/ci.yml` | 增加前端 job：`npm ci && npm run lint && npm run test && npm run build`；Docker job 依赖它 | 低 |
@@ -232,7 +232,7 @@ cd web && npx openapi-typescript openapi.json -o src/api/types.gen.ts
 
 ```bash
 # 终端 1：后端
-python3 server/memory_server.py --data-dir /tmp/sgm && echo "http://127.0.0.1:31799/admin"
+python3 -m server serve --data-dir /tmp/sgm && echo "http://127.0.0.1:31799/admin"
 # 终端 2：前端
 cd web && npm ci && npm run dev   # http://127.0.0.1:5173/admin/
 ```
@@ -270,7 +270,7 @@ COPY --from=web /web/dist ./server/static/admin/
 ```
 
 - 产物入库：**不入库**（`.gitignore`）；只在镜像/CI 里构建。
-- 直接 `python3 server/memory_server.py` 运行且没有产物时，`/admin` 返回构建提示页，`/health`、REST、MCP 全部不受影响。
+- 直接 `python3 -m server serve` 运行且没有产物时，`/admin` 返回构建提示页，`/health`、REST、MCP 全部不受影响。
 - 版本：本改造建议作为 **v0.5.0**，`server/app.py` 的 `VERSION` 同步。
 
 ## 10. 里程碑与验收
@@ -286,7 +286,7 @@ COPY --from=web /web/dist ./server/static/admin/
 每阶段提交前跑：
 
 ```bash
-python3 -m unittest discover -s server/tests -v          # 后端 58 项
+python3 -m unittest discover -s server/tests -t . -v          # 后端 58 项
 cd web && npm run lint && npm run test && npm run build  # 前端
 ```
 
@@ -342,11 +342,11 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 | 前端工程 | `web/`：Vue 3.5 + TypeScript + Vite 7 + Vue Router 4 + Pinia + Element Plus + axios |
 | 页面 | `/admin/setup`、`/admin/login`、`/admin`（概览）、`/admin/search`、`/admin/bot`、`/admin/decision`、`/admin/users`、`/admin/settings` |
 | 状态与接口 | `src/api/`（axios + 401 广播 + 错误收敛）、`src/stores/session.ts`、`src/router/`（登录/初始化守卫） |
-| 后端托管 | `server/webui.py`：`resolve_web_dir()` + `mount(app)`；`SG_MEM_WEB_DIR` → `server/static/admin/`；无产物 503 提示页 |
+| 后端托管 | `server/api/ui.py`：`resolve_web_dir()` + `mount(app)`；`SG_MEM_WEB_DIR` → `server/static/admin/`；无产物 503 提示页 |
 | 后端接口 | 新增 `GET /admin/api/auth/session`、`POST /admin/api/memory/{search,read,reflect}`；`AdminSessions` 记录登录用户快照 |
 | 构建 | `npm run build` → `vue-tsc --noEmit && vite build`，产物直接输出到 `server/static/admin/` |
 | 镜像/CI | Dockerfile 增加 `node:22-alpine` 构建阶段；CI 增加 `web` job（lint/test/build），docker job 依赖它并在冒烟里校验 `/admin` 含构建后的 `index.html` |
-| 清理 | 删除 `server/webui.py` 内嵌 HTML 与 `server/static/bootstrap.min.css`、`/static/*` 路由 |
+| 清理 | 删除 `server/api/ui.py` 内嵌 HTML 与 `server/static/bootstrap.min.css`、`/static/*` 路由 |
 
 ### 15.2 与方案的差异（均已验证）
 
@@ -362,7 +362,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 
 | 项 | 结果 |
 | --- | --- |
-| 后端单测 | `python3 -m unittest discover -s server/tests` → **67 项全绿**（新增 `test_webui.py`：SPA 托管/深链/资源缓存/越界/404 JSON/会话探测/admin 记忆接口） |
+| 后端单测 | `python3 -m unittest discover -s server/tests -t .` → **67 项全绿**（新增 `test_webui.py`：SPA 托管/深链/资源缓存/越界/404 JSON/会话探测/admin 记忆接口） |
 | 前端 lint | `npm run lint`（ESLint 9 + vue + TS）通过，`--max-warnings=0` |
 | 前端单测 | `npm run test` → 15 项通过（api 客户端错误映射/401 广播/连接失败、session store、路由 base、`/admin/setup` 各状态渲染） |
 | 前端构建 | `npm run build`（`vue-tsc --noEmit` + Vite）通过 |
@@ -404,7 +404,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 
 后端：
 
-- 新增 `server/local_embed.py`：白名单 model catalog（repo + revision + 每文件 sha256）、断点续传 + 重试 + 校验下载、onnxruntime 推理（BGE CLS / Gemma 均值池化 + L2 归一化）、`HARD_CAP_TOKENS=1536` 截断。
+- 新增 `server/integrations/local_embed.py`：白名单 model catalog（repo + revision + 每文件 sha256）、断点续传 + 重试 + 校验下载、onnxruntime 推理（BGE CLS / Gemma 均值池化 + L2 归一化）、`HARD_CAP_TOKENS=1536` 截断。
 - `embeddings.py` 按 `provider` 分派 local/remote；向量缓存键加 `local:`/`remote:` 前缀，避免本地 id 与远程模型名撞车。
 - 新增 admin 接口：`GET /admin/api/embedding`、`POST /admin/api/embedding/{download,remove}`、`POST /admin/api/config/probe`。
 - 配置新增 `embedding.provider` / `embedding.modelDir`（默认 `<data>/.models`）；可选依赖 `onnxruntime`、`tokenizers`、`numpy` 写进 `requirements.txt`。
@@ -413,7 +413,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 
 验证：
 
-- 后端 `python3 -m unittest discover -s server/tests` → **89 项全绿**（新增 `test_local_embed.py`：目录锁、缺文件检测、sha256 下载校验、admin 接口、真实推理 512/768 维、混合检索命中「端口」条目且写出 vectors.json）。
+- 后端 `python3 -m unittest discover -s server/tests -t .` → **89 项全绿**（新增 `test_local_embed.py`：目录锁、缺文件检测、sha256 下载校验、admin 接口、真实推理 512/768 维、混合检索命中「端口」条目且写出 vectors.json）。
 - 真机实测：`bge-small-zh-v1.5` 下载 24.5MB/14s、推理 512 维 192ms；`jina-embeddings-v2-base-zh` 154MB 下载 + 768 维推理 570ms；`search_store.search` 在本地向量下 `mode=hybrid`。
 - 前端 lint / 20 测试（新增设置页 7 条：页签、深链接、语义检索三态、模型列表、使用中判定）/ build 通过。
 - 线上 `GET /admin/api/embedding` 返回 5 个模型与 `modelDir=/home/dongasai/sg-mem/.models`。
@@ -450,7 +450,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 
 ### 16.4 验证
 
-- 后端 `python3 -m unittest discover -s server/tests` → **116 项全绿**（新增 registry/storage/client API/spaces API/migration 测试）；
+- 后端 `python3 -m unittest discover -s server/tests -t .` → **116 项全绿**（新增 registry/storage/client API/spaces API/migration 测试）；
 - 前端 `npm run lint` / `npm run test`（23 项）/ `npm run build` 通过；
 - 迁移工具在真实数据副本上 `--apply` 后，用 TestClient 验证登录、空间列表、client 读写、回收站均可用。
 
@@ -505,6 +505,6 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 
 ### 18.3 验证
 
-- 后端 `python3 -m unittest discover -s server/tests` → **136 项全绿**（新增 `test_providers.py`：
+- 后端 `python3 -m unittest discover -s server/tests -t .` → **136 项全绿**（新增 `test_providers.py`：
   注册/默认值/space policy/active 越界/Key 掩码）。
 - 前端 lint/build 通过；`npm run test` → 25 项通过（1 项按环境跳过），设置页测试已改为多服务商 UI。

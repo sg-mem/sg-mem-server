@@ -13,12 +13,12 @@
 cd /data/ai/sg-mem/sg-mem-server
 
 # 先停服务，迁移旧数据（只需一次；--dry-run 先看报告）
-python3 server/tools/migrate_legacy.py --data-dir ~/sg-mem --dry-run
-python3 server/tools/migrate_legacy.py --data-dir ~/sg-mem --apply
+python3 -m server.tools.migrate_legacy --data-dir ~/sg-mem --dry-run
+python3 -m server.tools.migrate_legacy --data-dir ~/sg-mem --apply
 
 # 建/刷新自测账号（会重置密码并轮换 demo-client 的 key）
-python3 deploy/demo_accounts.py --data-dir ~/sg-mem --server http://192.168.4.107:31799
-python3 deploy/demo_accounts.py --show        # 只显示账号名与凭据路径，不打印密码
+python3 -m server.tools.demo_accounts --data-dir ~/sg-mem --server http://192.168.4.107:31799
+python3 -m server.tools.demo_accounts --show        # 只显示账号名与凭据路径，不打印密码
 ```
 
 - 凭据写到 `~/.sg-mem/demo-accounts.json`（`0600`，不在仓库、不在记忆库里）；

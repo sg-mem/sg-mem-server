@@ -51,7 +51,7 @@
 **忘记后台密码**（唯一无需登录的兜底路径，在服务器上执行）：
 
 ```bash
-python3 server/memory_server.py --data-dir ~/sg-mem --reset-admin-password admin
+python3 -m server serve --data-dir ~/sg-mem --reset-admin-password admin
 # 按提示输入两次新密码；只改登录密码，已有 API key 不受影响
 ```
 

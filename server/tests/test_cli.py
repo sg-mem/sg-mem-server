@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import db  # noqa: E402
-import registry  # noqa: E402
-from memory_server import main, reset_admin_password  # noqa: E402
+from server.memory_server import main, reset_admin_password
+from server.repositories import db
+from server.repositories import registry
 
 
 class ResetAdminPasswordTests(unittest.TestCase):

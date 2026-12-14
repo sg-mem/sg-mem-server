@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 import tempfile
+
 import unittest
+from fastapi.testclient import TestClient
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from server.app import create_app
+from server.integrations import local_embed
+from server.repositories import memory_store
+from server.repositories import search_store
+from server.tests.support import bootstrap, make_config
 
-from fastapi.testclient import TestClient  # noqa: E402
-
-import local_embed  # noqa: E402
-import memory_store  # noqa: E402
-from support import bootstrap, make_config  # noqa: E402
-import search_store  # noqa: E402
-from app import create_app  # noqa: E402
 
 REAL_MODELS = "/home/dongasai/sg-mem/.models"
 

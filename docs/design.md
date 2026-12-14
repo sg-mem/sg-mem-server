@@ -295,7 +295,7 @@ DSH 客户端在 `turn/end` 把本轮 user/assistant 文本上报 `POST /api/v1/
 
 ```bash
 # 前台启（手动启动是默认形态；systemd 示例见 README）
-python3 server/memory_server.py \
+python3 -m server serve \
   --data-dir /home/dongasai/sg-mem \
   --port 31799
 ```

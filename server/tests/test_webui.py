@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
+
 import unittest
+from fastapi.testclient import TestClient
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from server.app import create_app
+from server.repositories import memory_store
+from server.repositories import registry
+from server.tests.support import bootstrap, make_config
 
-from fastapi.testclient import TestClient  # noqa: E402
-
-import memory_store  # noqa: E402
-import registry  # noqa: E402
-from app import create_app  # noqa: E402
-from support import bootstrap, make_config  # noqa: E402
 
 INDEX_MARKER = "sg-mem 管理台 · index"
 

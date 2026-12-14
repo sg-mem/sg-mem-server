@@ -5,10 +5,11 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/data/ai/sg-mem/sg-mem-server
-ExecStart=/data/ai/sg-mem/sg-mem-server/.venv/bin/python /data/ai/sg-mem/sg-mem-server/server/cli.py serve --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
+ExecStart=/data/ai/sg-mem/sg-mem-server/.venv/bin/python -m server serve --host 192.168.4.107 --data-dir /home/dongasai/sg-mem --port 31799
 Restart=on-failure
 RestartSec=2
 Environment=DSH_MEMORY_QUIET=1
+Environment=PYTHONPATH=/data/ai/sg-mem/sg-mem-server
 
 [Install]
 WantedBy=default.target

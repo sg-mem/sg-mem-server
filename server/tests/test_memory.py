@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import embeddings  # noqa: E402
-import memory_store  # noqa: E402
-import search_store  # noqa: E402
+from server.integrations import embeddings
+from server.repositories import memory_store
+from server.repositories import search_store
 
 
 class SpaceStoreTests(unittest.TestCase):

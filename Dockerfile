@@ -27,5 +27,5 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
   CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:31799/health', timeout=3)" || exit 1
 
-ENTRYPOINT ["python3", "server/cli.py"]
+ENTRYPOINT ["python3", "-m", "server"]
 CMD ["serve", "--host", "0.0.0.0", "--data-dir", "/data", "--port", "31799"]

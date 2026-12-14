@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from fastapi.testclient import TestClient
 
-import registry  # noqa: E402
-import setup  # noqa: E402
-import storage  # noqa: E402
-from app import create_app  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+from server.app import create_app
+from server.repositories import registry
+from server.repositories import storage
+from server.services import setup
+
 
 ADMIN_NAME = "root"
 ADMIN_PASSWORD = "root-pass-123"

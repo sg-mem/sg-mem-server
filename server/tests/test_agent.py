@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import threading
-import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from server.domain import agent
+from server.domain import soul
+from server.repositories import memory_store
 
-import agent  # noqa: E402
-import memory_store  # noqa: E402
-import soul  # noqa: E402
 
 LIBRARIES = None
 
@@ -131,7 +130,7 @@ class AgentTests(unittest.TestCase):
 
     def test_merge_soul_uses_agent_and_writes_final(self) -> None:
         soul.write_soul(self.space, "self", "u1", "# 人物画像\n\n旧：简洁")
-        with mock.patch("agent.llm.chat",
+        with mock.patch("server.domain.agent.llm.chat",
                         return_value="```markdown\n# 人物画像\n\n语气直接，先给结论。\n```"):
             result = agent.merge_soul(self.space, "self", "u1", "补充：语气直接", self.config)
         self.assertTrue(result["ok"], result)

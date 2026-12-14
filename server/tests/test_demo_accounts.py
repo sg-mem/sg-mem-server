@@ -2,23 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
-import sys
 import tempfile
+
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
-
-import registry  # noqa: E402
-
-SCRIPT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "deploy", "demo_accounts.py")
-spec = importlib.util.spec_from_file_location("demo_accounts", SCRIPT)
-demo = importlib.util.module_from_spec(spec)
-assert spec and spec.loader
-spec.loader.exec_module(demo)
+from server.repositories import registry
+from server.tools import demo_accounts as demo
 
 
 class DemoAccountTests(unittest.TestCase):

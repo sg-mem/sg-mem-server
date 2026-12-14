@@ -18,18 +18,14 @@ import argparse
 import datetime
 import json
 import os
-import re
 import shutil
 import sys
 from typing import Any
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SERVER = os.path.dirname(HERE)
-sys.path.insert(0, SERVER)
+from server.repositories import db
+from server.repositories import memory_store
+from server.repositories import storage
 
-import db  # noqa: E402
-import memory_store  # noqa: E402
-import storage  # noqa: E402
 
 ROOT_MEMORY_ITEMS = ("MEMORY.md", "AGENTS.md", "memories", "resources", "decisions", "captures")
 

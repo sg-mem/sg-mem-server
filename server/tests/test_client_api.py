@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import tempfile
+
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from server.domain import soul
+from server.repositories import registry
+from server.tests.support import (bootstrap_client, create_user_with_member, login,
 
-import registry  # noqa: E402
-import soul  # noqa: E402
-from support import (bootstrap_client, create_user_with_member, login,  # noqa: E402
+
                      make_key)
 
 
@@ -72,7 +70,7 @@ class ClientApiTests(unittest.TestCase):
         key = make_key(self.config, created["id"], self.admin["id"], "write", "multi")
         # make_key 只关联一个空间；直接追加一个 grant 需要走 registry（测试里直接建第二个 key 合并）
         key2 = make_key(self.config, self.space_id, self.admin["id"], "write", "multi-2")
-        import db
+        from server.repositories import db
         with db.write_tx(self.config["data_dir"]) as conn:
             conn.execute("INSERT INTO api_key_grants(key_id, space_id, permission, created_at) "
                          "VALUES(?,?, 'write', '2026-01-01T00:00:00+08:00')",
@@ -172,7 +170,7 @@ class ClientApiTests(unittest.TestCase):
 
     def test_decision_solve_returns_without_recording(self) -> None:
         payload = {"question": "用哪个方案？", "options": ["A", "B"]}
-        with mock.patch("agent.decide", return_value={"ok": True, "selected": "A"}) as solve:
+        with mock.patch("server.domain.agent.decide", return_value={"ok": True, "selected": "A"}) as solve:
             response = self.client.post("/api/v1/decision/solve", json=payload,
                                         headers=self._headers(self.self_key))
         self.assertEqual(response.status_code, 200, response.text)
@@ -187,7 +185,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(kwargs["author"], self.self_user["user"]["id"])
 
     def test_decision_solve_allows_read_key(self) -> None:
-        with mock.patch("agent.decide", return_value={"ok": True, "selected": "A"}) as solve:
+        with mock.patch("server.domain.agent.decide", return_value={"ok": True, "selected": "A"}) as solve:
             response = self.client.post("/api/v1/decision/solve",
                                         json={"question": "x", "options": ["A"]},
                                         headers=self._headers(self.read_key))
@@ -355,7 +353,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertTrue(empty["ok"], empty)
         self.assertFalse(empty["soul"]["exists"])
 
-        with mock.patch("agent.merge_soul", side_effect=fake_merge) as merge:
+        with mock.patch("server.domain.agent.merge_soul", side_effect=fake_merge) as merge:
             written = self.client.post("/api/v1/memory/soul/write",
                                        json={"content": "# 人物画像\n\n语气直接，先给结论。"},
                                        headers=self._headers(self.self_key))
@@ -395,7 +393,7 @@ class ClientApiTests(unittest.TestCase):
         def fake_merge(space_dir, layer, user_id, content, config):
             return soul.write_soul(space_dir, layer, user_id, content)
 
-        with mock.patch("agent.merge_soul", side_effect=fake_merge):
+        with mock.patch("server.domain.agent.merge_soul", side_effect=fake_merge):
             response = self.client.post("/api/v1/memory/soul/write",
                                         json={"content": "团队画像：先对齐目标。", "layer": "space"},
                                         headers=self._headers(self.self_key))

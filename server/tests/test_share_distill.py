@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import access  # noqa: E402
-import distill  # noqa: E402
-import memory_store  # noqa: E402
-from support import bootstrap_client, create_user_with_member, make_key  # noqa: E402
+from server.domain import distill
+from server.repositories import memory_store
+from server.tests.support import bootstrap_client, create_user_with_member, make_key
 
 
 class DistillUnitTests(unittest.TestCase):
