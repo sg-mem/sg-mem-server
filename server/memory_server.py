@@ -22,8 +22,16 @@ from typing import Any, Callable
 import uvicorn
 
 if __package__ in (None, ""):
-    # 以脚本方式直接运行会把 server/ 放进 sys.path，导致本项目的 mcp 子包遮蔽官方 mcp SDK。
-    # 统一从仓库根以包方式启动（见 docs/architecture.md）。
+    # 以脚本方式运行（``python3 server/memory_server.py ...``，部分旧部署单元仍这么写）时：
+    # 直接用脚本方式跑会把 server/ 放进 sys.path，遮蔽官方 mcp SDK，而且解释器可能缺依赖。
+    # 这里自举到仓库内 .venv，并以 ``python -m server serve`` 重新执行；参数原样透传。
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _root = os.path.dirname(_here)
+    _venv_python = os.path.join(_root, ".venv", "bin", "python")
+    if os.path.isfile(_venv_python) and os.path.abspath(sys.executable) != os.path.abspath(_venv_python):
+        _env = dict(os.environ)
+        _env["PYTHONPATH"] = _root if not _env.get("PYTHONPATH") else _root + os.pathsep + _env["PYTHONPATH"]
+        os.execve(_venv_python, [_venv_python, "-m", "server", "serve", *sys.argv[1:]], _env)
     raise SystemExit("请从仓库根目录运行：python3 -m server serve --data-dir <data_root>")
 
 from server import __version__
