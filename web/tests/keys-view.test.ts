@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   createKey: vi.fn(),
   renameKey: vi.fn(),
   rotateKey: vi.fn(),
+  updateKeyGrants: vi.fn(),
   fetchSpaces: vi.fn(),
   fetchSession: vi.fn(),
   loginRequest: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('@/api', () => ({
   createKey: mocks.createKey,
   renameKey: mocks.renameKey,
   rotateKey: mocks.rotateKey,
+  updateKeyGrants: mocks.updateKeyGrants,
   fetchSpaces: mocks.fetchSpaces,
   fetchSession: mocks.fetchSession,
   loginRequest: mocks.loginRequest,
@@ -57,6 +59,7 @@ describe('我的密钥：撤销', () => {
     mocks.fetchSpaces.mockResolvedValue({ ok: true, view: 'mine', spaces: [] })
     mocks.fetchKeys.mockResolvedValue({ ok: true, view: 'mine', keys: [activeKey] })
     mocks.revokeKey.mockResolvedValue({ ok: true })
+    mocks.updateKeyGrants.mockResolvedValue({ ok: true })
   })
 
   async function mountView(): Promise<HTMLElement> {
@@ -66,7 +69,7 @@ describe('我的密钥：撤销', () => {
     session.user = { id: 'u1', name: 'demo', role: 'admin' }
     const space = useSpaceStore()
     space.loaded = true
-    space.spaces = []
+    space.spaces = [{ id: 'sp_1', name: 'demo 的空间', role: 'owner', memoryAccess: 'all' } as never]
     el = document.createElement('div')
     document.body.appendChild(el)
     app = createApp({ render: () => h(KeysView) }).use(pinia).use(ElementPlus)
@@ -74,6 +77,40 @@ describe('我的密钥：撤销', () => {
     await flushPromises()
     return el
   }
+
+  it('编辑授权后调用服务端并提交新权限', async () => {
+    const root = await mountView()
+    const grant = Array.from(root.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === '授权',
+    ) as HTMLButtonElement | undefined
+    expect(grant).toBeTruthy()
+    grant?.click()
+    await flushPromises()
+    await nextTick()
+    expect(document.body.textContent).toContain('修改授权：生产 key')
+
+    const wrapper = document.querySelector('.el-dialog .el-select__wrapper') as HTMLElement
+    expect(wrapper).toBeTruthy()
+    wrapper.click()
+    await nextTick()
+    const option = Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(
+      (node) => node.textContent?.includes('只读 read'),
+    ) as HTMLElement | undefined
+    expect(option).toBeTruthy()
+    option?.click()
+    await flushPromises()
+
+    const save = Array.from(document.querySelectorAll('.el-dialog button')).find(
+      (node) => node.textContent?.trim() === '保存',
+    ) as HTMLButtonElement | undefined
+    expect(save).toBeTruthy()
+    save?.click()
+    await flushPromises()
+
+    expect(mocks.updateKeyGrants).toHaveBeenCalledWith('key_1', [
+      { spaceId: 'sp_1', permission: 'read' },
+    ])
+  })
 
   it('撤销后列表立即隐藏旧 key，勾选「显示已撤销」可看到并标记已撤销', async () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)

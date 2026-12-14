@@ -272,7 +272,11 @@ def run_distill(*, data_root: str, config: dict[str, Any], session, identity: ac
                 body: dict[str, Any]) -> dict[str, Any]:
     _distill_allowed(identity)
     effective = effective_config(config, identity.space)
-    llm_config = {**(effective.get("llm") or {}), "model": str(body.get("model") or (effective.get("llm") or {}).get("model") or "")}
+    resolved = space_settings.resolve_space_settings(identity.space or {}, config)
+    space_model = str((resolved.get("distill") or {}).get("model") or "")
+    llm_config = {**(effective.get("llm") or {}),
+                  "model": str(body.get("model") or space_model
+                               or (effective.get("llm") or {}).get("model") or "")}
     result = distill.distill_space(identity.space_dir, llm_config,
                                    actor=session.user_id, actor_name=session.user["name"],
                                    max_entries=int(body.get("max") or 6))

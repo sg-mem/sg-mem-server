@@ -107,7 +107,6 @@ def resolve_config(args: argparse.Namespace) -> dict[str, Any]:
     auth_cfg = file_cfg.get("auth") if isinstance(file_cfg.get("auth"), dict) else {}
     auth_cfg = {
         "sessionTtlHours": float(auth_cfg.get("sessionTtlHours", 8) or 8),
-        "minPasswordLength": int(auth_cfg.get("minPasswordLength", 6) or 6),
     }
     defaults_cfg = file_cfg.get("defaults") if isinstance(file_cfg.get("defaults"), dict) else {}
     return {

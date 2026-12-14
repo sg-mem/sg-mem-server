@@ -129,6 +129,7 @@
 > 返回 400 `entry_too_large`。
 > `settings.backup.enabled` / `keep` 已生效：空间可手动备份/恢复，保留最近 `keep` 份，
 > 恢复前会自动再做一次安全备份。
+> `settings.distill.model` 作为蒸馏模型缺省值（`run_distill` 请求里的 `model` 优先）。
 
 ## 2. 关键示例
 

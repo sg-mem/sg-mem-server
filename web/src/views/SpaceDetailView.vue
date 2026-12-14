@@ -66,6 +66,7 @@ const settingsForm = reactive({
   captureEnabled: true,
   autoPublishHours: 0,
   schedule: '',
+  distillModel: '',
 })
 const savingSettings = ref(false)
 
@@ -154,12 +155,13 @@ async function load(): Promise<void> {
     const settings = (detail.space.settings ?? {}) as {
       retrieval?: { topK?: number }
       capture?: { enabled?: boolean }
-      distill?: { autoPublishHours?: number; schedule?: string }
+      distill?: { autoPublishHours?: number; schedule?: string; model?: string }
     }
     settingsForm.topK = Number(settings.retrieval?.topK ?? 8)
     settingsForm.captureEnabled = settings.capture?.enabled !== false
     settingsForm.autoPublishHours = Number(settings.distill?.autoPublishHours ?? 0)
     settingsForm.schedule = String(settings.distill?.schedule ?? '')
+    settingsForm.distillModel = String(settings.distill?.model ?? '')
     if (tab.value === 'soul') await loadSoul()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
@@ -220,6 +222,7 @@ async function saveSettings(): Promise<void> {
         distill: {
           autoPublishHours: settingsForm.autoPublishHours,
           schedule: settingsForm.schedule,
+          model: settingsForm.distillModel.trim(),
         },
       },
     })
@@ -745,6 +748,9 @@ onMounted(async () => {
           </el-form-item>
           <el-form-item label="蒸馏自动发布（小时，0=不自动）">
             <el-input-number v-model="settingsForm.autoPublishHours" :min="0" :max="720" />
+          </el-form-item>
+          <el-form-item label="蒸馏模型（空=跟随 LLM）">
+            <el-input v-model="settingsForm.distillModel" placeholder="例如 Qwen4-35B-A3B" />
           </el-form-item>
           <el-form-item label="蒸馏定时（cron，空=关闭）">
             <el-input v-model="settingsForm.schedule" placeholder="例如 0 3 * * *" />

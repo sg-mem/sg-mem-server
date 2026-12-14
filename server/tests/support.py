@@ -29,7 +29,7 @@ def make_config(tmpdir: str, **overrides) -> dict:
         "capture": {"enabled": True},
         "trash": {"enabled": True, "path": "trash", "retentionDays": 30, "autoPurge": True},
         "spaces": {"maxPerUser": 0, "defaultMemoryAccess": "self"},
-        "auth": {"sessionTtlHours": 8, "minPasswordLength": 6},
+        "auth": {"sessionTtlHours": 8},
         "defaults": {},
     }
     config.update(overrides)

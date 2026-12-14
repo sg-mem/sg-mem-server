@@ -127,7 +127,7 @@ journalctl --user -u sg-mem -f
              "tools": [], "timeout": 60 },
   "trash": { "enabled": true, "path": "trash", "retentionDays": 30, "autoPurge": true },
   "spaces": { "maxPerUser": 0, "defaultMemoryAccess": "self" },
-  "auth": { "sessionTtlHours": 8, "minPasswordLength": 6 },
+  "auth": { "sessionTtlHours": 8 },
   "setup": { "version": 1, "completedAt": "2026-12-10T22:00:00+08:00" }
 }
 ```

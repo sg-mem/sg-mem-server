@@ -356,6 +356,16 @@ class KeysApiTests(unittest.TestCase):
         self.assertEqual(backups.status_code, 200, backups.text)
         self.assertGreaterEqual(len(backups.json()["backups"]), 2)
 
+    def test_distill_uses_space_model_setting(self) -> None:
+        patched = self.client.patch(f"/admin/api/spaces/{self.space_id}",
+                                    json={"settings": {"distill": {"model": "space-model"}}})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        with mock.patch("server.services.spaces.distill.distill_space") as distill_run:
+            distill_run.return_value = {"ok": True, "drafts": [], "dropped": []}
+            response = self.client.post(f"/admin/api/spaces/{self.space_id}/distill", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(distill_run.call_args[0][1]["model"], "space-model")
+
 
 if __name__ == "__main__":
     unittest.main()
