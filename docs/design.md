@@ -227,7 +227,7 @@ source: "session:<决策会话 id>"
 | POST | `/api/v1/memory/overview` | — | `{ok,content,spaceId}`（按可见范围合成总览） |
 | POST | `/api/v1/memory/reflect` | `question,limit?,type?,history?` | `{ok,mode,answer,evidence[],note?,model?,searchMode}` |
 | POST | `/api/v1/agent/chat` | `message,history?,maxSteps?` | `{ok,mode,answer,citations[],steps[],usage,note?}`（工具循环） |
-| POST | `/api/v1/agent/chat/stream` | 同上 | SSE：`reasoning/content/step/done`（逐字 + 思考过程） |
+| POST | `/api/v1/agent/chat/stream` | 同上 | SSE：`reasoning/content/step_start/step/reset_content/done`（逐字 + 思考 + 工具步骤） |
 | POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,limit?,maxChars?,type?,layer?` | `{ok,mode,query,total,count,entries[],text,truncated,fallback,scope,soul,note?}` |
 | POST | `/api/v1/memory/soul` | `layer?` | `{ok,soul:{exists,content,updated,charCount,layer}}` |
 | POST | `/api/v1/memory/soul/write` | `content,layer?` | `{ok,merged,exists,charCount,updated,model}`（服务器 agent 合并） |

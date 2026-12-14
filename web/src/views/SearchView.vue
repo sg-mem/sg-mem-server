@@ -12,7 +12,9 @@ const TYPES = [
   { label: 'entity · 实体', value: 'entity' },
   { label: 'event · 事件', value: 'event' },
   { label: 'experience · 经验', value: 'experience' },
-  { label: 'note / resource · 笔记', value: 'note' },
+  { label: 'note · 笔记', value: 'note' },
+  { label: 'resource · 资料', value: 'resource' },
+  { label: 'wiki · 知识', value: 'wiki' },
   { label: 'decision · 决策', value: 'decision' },
 ]
 

@@ -44,6 +44,11 @@ def _session_dict(row: Any) -> dict[str, Any]:
     return item
 
 
+def _like_pattern(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def list_sessions(data_root: str, space_id: str, user_id: str, limit: int = 50,
                   offset: int = 0, query: str | None = None) -> list[dict[str, Any]]:
     limit = max(1, min(200, int(limit)))
@@ -52,8 +57,8 @@ def list_sessions(data_root: str, space_id: str, user_id: str, limit: int = 50,
     args: list[Any] = [space_id, user_id]
     value = str(query or "").strip()
     if value:
-        where += " AND s.title LIKE ?"
-        args.append(f"%{value}%")
+        where += " AND s.title LIKE ? ESCAPE '\\'"
+        args.append(_like_pattern(value))
     with db.connection(data_root) as conn:
         rows = conn.execute(
             f"""SELECT s.*, (SELECT COUNT(*) FROM agent_messages m WHERE m.session_id = s.id)
@@ -73,8 +78,8 @@ def count_sessions(data_root: str, space_id: str, user_id: str,
     args: list[Any] = [space_id, user_id]
     value = str(query or "").strip()
     if value:
-        where += " AND title LIKE ?"
-        args.append(f"%{value}%")
+        where += " AND title LIKE ? ESCAPE '\\'"
+        args.append(_like_pattern(value))
     with db.connection(data_root) as conn:
         row = conn.execute(f"SELECT COUNT(*) AS n FROM agent_sessions WHERE {where}",
                            args).fetchone()

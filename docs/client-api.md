@@ -491,6 +491,7 @@ POST /api/v1/memory/share
 | `reasoning` | `{delta}` | 思考过程增量（服务商返回 `reasoning_content` 时才有） |
 | `content` | `{delta}` | 回答正文增量，用于逐字输出 |
 | `step_start` | `{tool,args}` | 某个工具开始执行 |
+| `reset_content` | `{}` | 本轮只是过程话（如「我先查一下」）且要调工具：清空已流出的正文 |
 | `step` | `{tool,args,ok,ms,error?}` | 工具执行结束 |
 | `done` | 完整结果 | 字段同 `agent/chat`（含 `answer/citations/steps/note`） |
 

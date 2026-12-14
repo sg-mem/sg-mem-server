@@ -210,6 +210,18 @@ describe('Agent Bot：对话式交互', () => {
     expect(root.textContent).toContain('端口用')
   })
 
+  it('搜索会话时按标题查询', async () => {
+    const root = await mountView()
+    const input = root.querySelector('.sessions-search input') as HTMLInputElement
+    input.value = '部署'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await flushPromises()
+
+    const lastCall = mocks.listAgentSessions.mock.calls.at(-1)
+    expect(lastCall?.[0]).toMatchObject({ q: '部署', offset: 0 })
+  })
+
   it('切换会话加载对应的服务端消息', async () => {
     const second = { ...session, id: 's2', title: '另一个对话' }
     mocks.listAgentSessions.mockResolvedValue({ ok: true, sessions: [session, second] })

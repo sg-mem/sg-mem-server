@@ -73,7 +73,7 @@ HTTP 400
 
 ## 3. 工具清单
 
-共 **8 个**工具（真实定义在 `server/mcp/sdk.py`；`mcp_http.TOOLS` 是未使用的旧副本）：
+共 **8 个**工具（定义在 `server/mcp/sdk.py`；`server/mcp/http.py` 只负责工具执行）：
 
 | 工具 | 必填参数 | 可选参数 | 说明 |
 | --- | --- | --- | --- |

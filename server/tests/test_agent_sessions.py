@@ -67,6 +67,8 @@ class AgentSessionsTests(unittest.TestCase):
         matched = agent_sessions.list_sessions(self.data, "sp1", "u1", query="部署")
         self.assertEqual([item["id"] for item in matched], [first["id"]])
         self.assertEqual(agent_sessions.count_sessions(self.data, "sp1", "u1", "部署"), 1)
+        # LIKE 通配符按字面量处理
+        self.assertEqual(agent_sessions.list_sessions(self.data, "sp1", "u1", query="%"), [])
 
     def test_stream_persists_user_and_assistant(self) -> None:
         session = agent_sessions.create_session(self.data, "sp1", "u1")
