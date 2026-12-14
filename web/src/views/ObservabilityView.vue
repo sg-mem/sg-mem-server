@@ -143,7 +143,8 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
       <div>
         <h2>运行观测</h2>
         <p class="muted">
-          LLM 请求与嵌入处理的耗时/字符数/状态，以及调度、草稿审批队列与在途调用。只记元信息，不存正文与密钥。
+          LLM 请求保留请求/返回内容（截断，不含密钥）；嵌入处理只记元信息，不保存被嵌入的文本。
+          另有调度、草稿审批队列与在途调用。
         </p>
       </div>
       <div class="toolbar">
@@ -251,6 +252,12 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
       </el-tab-pane>
 
       <el-tab-pane label="嵌入处理" name="embed">
+        <el-alert
+          type="info"
+          :closable="false"
+          title="嵌入处理只记录元信息（条数、字符数、维度、耗时、模型、错误），不保存被嵌入的文本，因此没有内容详情。"
+          style="margin-bottom: 10px"
+        />
         <el-table v-loading="loading" :data="embedCalls" class="table" empty-text="还没有嵌入处理记录">
           <el-table-column label="时间" width="170">
             <template #default="{ row }">{{ timeLabel(row.ts) }}</template>
