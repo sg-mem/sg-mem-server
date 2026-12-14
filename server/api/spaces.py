@@ -67,7 +67,9 @@ async def list_members(request: Request, space_id: str, session: SessionContext 
 @router.post("/spaces/{space_id}/members")
 async def add_member(request: Request, space_id: str, session: SessionContext = Depends(require_session)) -> Any:
     identity = resolve_space_scope(request, space_id)
-    return spaces_service.add_member(data_root=_root(request), session=session, identity=identity, body=await json_body(request))
+    return spaces_service.add_member(data_root=_root(request), config=_cfg(request),
+                                     session=session, identity=identity,
+                                     body=await json_body(request))
 
 
 @router.patch("/spaces/{space_id}/members/{user_id}")

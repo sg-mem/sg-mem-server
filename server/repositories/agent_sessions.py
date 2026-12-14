@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import json
 import secrets
+import time
 from typing import Any
 
 from server.repositories import db
@@ -109,6 +110,31 @@ def get_session(data_root: str, session_id: str, space_id: str,
             (session_id, space_id, user_id),
         ).fetchone()
     return _session_dict(row) if row is not None else None
+
+
+def try_lock_session(data_root: str, session_id: str, space_id: str, user_id: str,
+                     ttl_seconds: int = 15 * 60) -> bool:
+    """抢占会话的生成锁（跨进程安全）；已被未过期锁占用时返回 False。"""
+    now = int(time.time())
+    with db.write_tx(data_root) as conn:
+        row = conn.execute(
+            "SELECT lock_until FROM agent_sessions"
+            " WHERE id = ? AND space_id = ? AND user_id = ?",
+            (session_id, space_id, user_id),
+        ).fetchone()
+        if row is None:
+            return False
+        locked_until = row["lock_until"]
+        if isinstance(locked_until, int) and locked_until > now:
+            return False
+        conn.execute("UPDATE agent_sessions SET lock_until = ? WHERE id = ?",
+                     (now + max(1, int(ttl_seconds)), session_id))
+    return True
+
+
+def unlock_session(data_root: str, session_id: str) -> None:
+    with db.write_tx(data_root) as conn:
+        conn.execute("UPDATE agent_sessions SET lock_until = NULL WHERE id = ?", (session_id,))
 
 
 def rename_session(data_root: str, session_id: str, space_id: str, user_id: str,

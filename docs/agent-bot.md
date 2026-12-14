@@ -137,6 +137,7 @@
 - `tools` 是**允许清单**，不写用默认只读集合；写工具必须同时 `writeEnabled=true` 且工具名出现在 `tools` 里。
 - `maxSteps` 是工具轮数上限（1-10）；`loopTimeout` 是整个工具循环的时间预算（秒），超了会强制基于已有信息回答。
 - 同一会话同一时间只允许一轮生成：并发的第二个请求返回 409 `conflict`（防止两个标签页把回答写乱）。
+  锁落在 `agent_sessions.lock_until`（15 分钟兜底），多 worker 也生效。
 - 与 `llm` 段共用服务商字段（agent 未填的字段回退到 `llm`）。
 
 ## 6. 与管理台 Agent Bot 页面的关系

@@ -154,7 +154,8 @@ def list_members(*, data_root: str, space_id: str) -> dict[str, Any]:
     return {"ok": True, "members": registry.list_members(data_root, space_id)}
 
 
-def add_member(*, data_root: str, session, identity: access.SpaceIdentity, body: dict[str, Any]) -> dict[str, Any]:
+def add_member(*, data_root: str, config: dict[str, Any] | None, session,
+               identity: access.SpaceIdentity, body: dict[str, Any]) -> dict[str, Any]:
     _manager(identity)
     user_id = str(body.get("userId") or "").strip()
     if not user_id:
@@ -165,6 +166,8 @@ def add_member(*, data_root: str, session, identity: access.SpaceIdentity, body:
         user_id = user["id"]
     role = str(body.get("role") or "writer")
     memory_access = body.get("memoryAccess")
+    if not memory_access and config is not None:
+        memory_access = ((config.get("spaces") or {}).get("defaultMemoryAccess")) or None
     result = registry.add_member(data_root, identity.space_id, user_id, role=role,
                                  memory_access=memory_access, invited_by=session.user_id)
     storage.ensure_member_dir(identity.space_dir, user_id)

@@ -15,7 +15,7 @@ from typing import Any, Iterator
 
 
 DB_NAME = "runtime.db"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # 单进程内串行化写事务，避免自动重启窗口/多线程下 BEGIN IMMEDIATE 互相等待。
 _WRITE_LOCK = threading.RLock()
@@ -280,6 +280,10 @@ def init_db(data_root: str) -> dict[str, Any]:
             conn.execute("ALTER TABLE llm_calls ADD COLUMN prompt_tokens INTEGER")
             conn.execute("ALTER TABLE llm_calls ADD COLUMN completion_tokens INTEGER")
             set_meta(conn, "schema_version", "6")
+            current = 6
+        if current < 7:
+            conn.execute("ALTER TABLE agent_sessions ADD COLUMN lock_until INTEGER")
+            set_meta(conn, "schema_version", "7")
     return {"created": created, "version": SCHEMA_VERSION, "path": db_path(data_root)}
 
 

@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import threading
-import time
-
 from server.core.errors import ApiError
 from server.domain import access
 from server.domain import agent as agent_mod
@@ -46,7 +43,7 @@ def chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentit
     if session_id:
         if agent_sessions.get_session(data_root, session_id, ctx.space_id, ctx.user_id) is None:
             raise ApiError("not_found", "会话不存在或不属于当前空间")
-        if not _acquire_session(session_id):
+        if not _acquire_session(data_root, session_id, ctx):
             raise ApiError("conflict", "这个会话正在生成回答，请等上一轮结束或开新对话")
     try:
         result = agent_loop.chat(ctx.space_dir, body, config, libraries,
@@ -65,7 +62,7 @@ def chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentit
         return result
     finally:
         if session_id:
-            _release_session(session_id)
+            _release_session(data_root, session_id)
 
 
 def stream_chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentity,
@@ -76,7 +73,7 @@ def stream_chat(*, data_root: str, app_config: dict[str, Any], ctx: access.Space
         if agent_sessions.get_session(data_root, session_id, ctx.space_id,
                                       ctx.user_id) is None:
             raise ApiError("not_found", "会话不存在或不属于当前空间")
-        if not _acquire_session(session_id):
+        if not _acquire_session(data_root, session_id, ctx):
             raise ApiError("conflict", "这个会话正在生成回答，请等上一轮结束或开新对话")
     config = effective_config(app_config, ctx.space)
     libraries = access.libraries(ctx.space_dir, ctx)
@@ -86,41 +83,27 @@ def stream_chat(*, data_root: str, app_config: dict[str, Any], ctx: access.Space
         return events
     return _guarded_stream(
         _persist_stream(events, data_root, session_id, ctx, str(body.get("message") or "")),
-        session_id)
+        data_root, session_id)
 
 
-_SESSION_ACTIVE: dict[str, float] = {}
-_SESSION_LOCK = threading.Lock()
-SESSION_GUARD_SECONDS = 15 * 60
+SESSION_LOCK_TTL = 15 * 60
 
 
-def _prune_active(now: float) -> None:
-    for key, started in list(_SESSION_ACTIVE.items()):
-        if now - started > SESSION_GUARD_SECONDS:
-            _SESSION_ACTIVE.pop(key, None)
+def _acquire_session(data_root: str, session_id: str, ctx: access.SpaceIdentity) -> bool:
+    return agent_sessions.try_lock_session(data_root, session_id, ctx.space_id, ctx.user_id,
+                                           SESSION_LOCK_TTL)
 
 
-def _acquire_session(session_id: str) -> bool:
-    now = time.monotonic()
-    with _SESSION_LOCK:
-        _prune_active(now)
-        if session_id in _SESSION_ACTIVE:
-            return False
-        _SESSION_ACTIVE[session_id] = now
-        return True
+def _release_session(data_root: str, session_id: str) -> None:
+    agent_sessions.unlock_session(data_root, session_id)
 
 
-def _release_session(session_id: str) -> None:
-    with _SESSION_LOCK:
-        _SESSION_ACTIVE.pop(session_id, None)
-
-
-def _guarded_stream(events, session_id: str):
+def _guarded_stream(events, data_root: str, session_id: str):
     """包一层：生成结束/断开时释放会话锁。"""
     try:
         yield from events
     finally:
-        _release_session(session_id)
+        _release_session(data_root, session_id)
 
 
 def list_sessions(*, data_root: str, ctx: access.SpaceIdentity, limit: int = 50,

@@ -70,6 +70,20 @@ class AgentSessionsTests(unittest.TestCase):
         # LIKE 通配符按字面量处理
         self.assertEqual(agent_sessions.list_sessions(self.data, "sp1", "u1", query="%"), [])
 
+    def test_session_lock_ttl_and_release(self) -> None:
+        from server.repositories import db
+
+        session = agent_sessions.create_session(self.data, "sp1", "u1")
+        self.assertTrue(agent_sessions.try_lock_session(self.data, session["id"], "sp1", "u1", 60))
+        self.assertFalse(agent_sessions.try_lock_session(self.data, session["id"], "sp1", "u1", 60))
+        agent_sessions.unlock_session(self.data, session["id"])
+        self.assertTrue(agent_sessions.try_lock_session(self.data, session["id"], "sp1", "u1", 60))
+        # 过期的锁允许被抢占
+        with db.write_tx(self.data) as conn:
+            conn.execute("UPDATE agent_sessions SET lock_until = 1 WHERE id = ?",
+                         (session["id"],))
+        self.assertTrue(agent_sessions.try_lock_session(self.data, session["id"], "sp1", "u1", 60))
+
     def test_stream_persists_user_and_assistant(self) -> None:
         session = agent_sessions.create_session(self.data, "sp1", "u1")
 
