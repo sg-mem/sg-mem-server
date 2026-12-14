@@ -250,6 +250,19 @@ class KeysApiTests(unittest.TestCase):
         # 撤销后旧 secret 必须立即失效
         self.assertIsNone(registry.verify_key(self.config["data_dir"], rotated["token"]))
 
+    def test_delete_user_removes_agent_sessions(self) -> None:
+        from server.repositories import agent_sessions
+
+        member = create_user_with_member(self.config, "tmp-user", self.space_id)
+        user_id = member["user"]["id"]
+        session = agent_sessions.create_session(self.config["data_dir"], self.space_id, user_id)
+        agent_sessions.append_message(self.config["data_dir"], session["id"], self.space_id,
+                                      user_id, role="user", content="hi")
+        response = self.client.delete(f"/admin/api/users/{user_id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(agent_sessions.list_sessions(self.config["data_dir"], self.space_id,
+                                                      user_id), [])
+
     def test_purge_space_removes_agent_sessions(self) -> None:
         from server.repositories import agent_sessions
         from server.repositories import db

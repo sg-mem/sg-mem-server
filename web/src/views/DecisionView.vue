@@ -1,15 +1,52 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { solveDecision } from '@/api'
-import type { DecisionResult } from '@/api/types'
+import { listMemory, readMemory, solveDecision } from '@/api'
+import type { DecisionResult, MemoryEntry, MemoryListItem } from '@/api/types'
 
 const question = ref('')
 const optionsText = ref('')
 const loading = ref(false)
 const error = ref('')
 const result = ref<DecisionResult | null>(null)
+
+const history = ref<MemoryListItem[]>([])
+const historyLoading = ref(false)
+const historyError = ref('')
+const entryVisible = ref(false)
+const entryLoading = ref(false)
+const entryError = ref('')
+const entry = ref<MemoryEntry | null>(null)
+
+async function loadHistory(): Promise<void> {
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const data = await listMemory({ type: 'decision', limit: 20 })
+    history.value = data.entries
+  } catch (err) {
+    historyError.value = err instanceof Error ? err.message : '加载历史决策失败'
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+async function openEntry(item: MemoryListItem): Promise<void> {
+  entryVisible.value = true
+  entryLoading.value = true
+  entryError.value = ''
+  entry.value = null
+  try {
+    entry.value = await readMemory(item.uri)
+  } catch (err) {
+    entryError.value = err instanceof Error ? err.message : '读取失败'
+  } finally {
+    entryLoading.value = false
+  }
+}
+
+onMounted(loadHistory)
 
 const options = computed(() =>
   optionsText.value
@@ -36,6 +73,7 @@ async function solve(): Promise<void> {
   } finally {
     loading.value = false
   }
+  await loadHistory()
 }
 </script>
 
@@ -99,5 +137,38 @@ async function solve(): Promise<void> {
         </div>
       </template>
     </el-card>
+
+    <el-card shadow="never">
+      <template #header>
+        <div class="toolbar" style="justify-content: space-between">
+          <b>历史决策</b>
+          <el-button link :loading="historyLoading" @click="loadHistory">刷新</el-button>
+        </div>
+      </template>
+      <div v-if="historyLoading" class="muted">加载中…</div>
+      <el-alert v-else-if="historyError" type="error" :closable="false" :title="historyError" />
+      <div v-else-if="history.length === 0" class="muted">
+        还没有决策记录。每次「开始决策」都会在当前空间落一条。
+      </div>
+      <div v-else class="list">
+        <div v-for="item in history" :key="item.uri" class="item-card">
+          <h3>{{ item.title }}</h3>
+          <div class="meta">{{ item.updated }} · {{ item.uri }}</div>
+          <div>
+            <el-button link type="primary" @click="openEntry(item)">查看全文</el-button>
+          </div>
+        </div>
+      </div>
+    </el-card>
+
+    <el-drawer v-model="entryVisible" title="决策全文" size="min(560px, 94vw)">
+      <div v-if="entryLoading" class="muted">加载中…</div>
+      <el-alert v-else-if="entryError" type="error" :closable="false" :title="entryError" />
+      <template v-else-if="entry">
+        <h3>{{ entry.title }}</h3>
+        <div class="meta muted mono">{{ entry.uri }}</div>
+        <pre class="block" style="margin-top: 10px">{{ entry.content }}</pre>
+      </template>
+    </el-drawer>
   </div>
 </template>

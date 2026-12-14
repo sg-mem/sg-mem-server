@@ -159,6 +159,11 @@ def delete_user(data_root: str, user_id: str, *,
         # 回收站里的空间没有恢复入口依赖时，随用户一起删除，避免外键失败。
         conn.execute("DELETE FROM spaces WHERE owner_user_id = ? AND status = 'trashed'",
                      (user_id,))
+        # Agent 会话没有外键约束：按用户清理（含其在别人空间里的会话）。
+        conn.execute(
+            "DELETE FROM agent_messages WHERE session_id IN"
+            " (SELECT id FROM agent_sessions WHERE user_id = ?)", (user_id,))
+        conn.execute("DELETE FROM agent_sessions WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id or user_id,
           action="user.delete", target=user_id)

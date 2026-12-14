@@ -17,6 +17,7 @@ import type {
   HealthInfo,
   LoginResult,
   MemoryEntry,
+  MemoryListResult,
   ProbeResult,
   QueryResult,
   SaveConfigResult,
@@ -223,6 +224,15 @@ export interface SearchPayload {
 
 export async function searchMemory(payload: SearchPayload): Promise<SearchResult> {
   const { data } = await http.post<SearchResult>('/memory/search', payload)
+  return data
+}
+
+export async function listMemory(payload: {
+  type?: string
+  limit?: number
+  offset?: number
+}): Promise<MemoryListResult> {
+  const { data } = await http.post<MemoryListResult>('/memory/list', payload)
   return data
 }
 

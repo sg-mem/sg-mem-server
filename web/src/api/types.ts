@@ -103,6 +103,26 @@ export interface MemoryEntry {
   content: string
 }
 
+export interface MemoryListItem {
+  uri: string
+  type: string
+  title: string
+  tags: string[]
+  created: string
+  updated: string
+  layer?: string
+  author?: string
+  authorName?: string
+}
+
+export interface MemoryListResult {
+  ok: boolean
+  total: number
+  offset: number
+  entries: MemoryListItem[]
+  counts: Record<string, number>
+}
+
 export interface QueryEvidence {
   uri: string
   type: string
