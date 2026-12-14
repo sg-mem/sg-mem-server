@@ -15,7 +15,7 @@ from typing import Any, Iterator
 
 
 DB_NAME = "runtime.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 # 单进程内串行化写事务，避免自动重启窗口/多线程下 BEGIN IMMEDIATE 互相等待。
 _WRITE_LOCK = threading.RLock()
@@ -212,6 +212,35 @@ def schema_version(data_root: str) -> int:
     return int(value or 0)
 
 
+SCHEMA_V4 = """
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id         TEXT PRIMARY KEY,
+  space_id   TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  title      TEXT NOT NULL DEFAULT '新对话',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_lookup
+  ON agent_sessions(space_id, user_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS agent_messages (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id     TEXT NOT NULL,
+  role           TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content        TEXT NOT NULL DEFAULT '',
+  reasoning      TEXT,
+  steps_json     TEXT,
+  citations_json TEXT,
+  evidence_json  TEXT,
+  note           TEXT,
+  interrupted    INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_messages_session ON agent_messages(session_id, id)
+"""
+
+
 def init_db(data_root: str) -> dict[str, Any]:
     """建库并按版本迁移；首次创建返回 ``{created: True}``。"""
     exists = os.path.isfile(db_path(data_root))
@@ -236,6 +265,16 @@ def init_db(data_root: str) -> dict[str, Any]:
             for statement in _statements(SCHEMA_V3):
                 conn.execute(statement)
             set_meta(conn, "schema_version", "3")
+            current = 3
+        if current < 4:
+            for statement in _statements(SCHEMA_V4):
+                conn.execute(statement)
+            set_meta(conn, "schema_version", "4")
+            current = 4
+        if current < 5:
+            conn.execute("ALTER TABLE llm_calls ADD COLUMN request_json TEXT")
+            conn.execute("ALTER TABLE llm_calls ADD COLUMN response_json TEXT")
+            set_meta(conn, "schema_version", "5")
     return {"created": created, "version": SCHEMA_VERSION, "path": db_path(data_root)}
 
 

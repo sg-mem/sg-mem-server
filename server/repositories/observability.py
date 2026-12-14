@@ -24,6 +24,7 @@ from server.repositories import db
 log = logging.getLogger("sg-mem.observability")
 
 MAX_ROWS = 5000
+MAX_PAYLOAD_CHARS = 8000
 MAX_ERROR_CHARS = 400
 
 _INFLIGHT: dict[str, int] = {}
@@ -124,13 +125,27 @@ def _clip(value: str | None, limit: int = MAX_ERROR_CHARS) -> str | None:
     return text[:limit]
 
 
+def _json_clip(value: Any, limit: int = MAX_PAYLOAD_CHARS) -> str | None:
+    if value is None:
+        return None
+    try:
+        text = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = str(value)
+    if not text.strip():
+        return None
+    return text[:limit]
+
+
 def record_llm_call(*, scope: str, status: str, duration_ms: int,
                     config: dict[str, Any] | None = None,
                     space_dir: str | None = None, space_id: str | None = None,
                     http_status: int | None = None,
                     prompt_chars: int | None = None,
                     output_chars: int | None = None,
-                    error: str | None = None) -> None:
+                    error: str | None = None,
+                    request: dict[str, Any] | None = None,
+                    response: dict[str, Any] | None = None) -> None:
     """记一条 LLM 调用；写失败只告警，绝不影响调用本身。"""
     root = _DATA_ROOT
     if not root or not os.path.isdir(root):
@@ -147,14 +162,15 @@ def record_llm_call(*, scope: str, status: str, duration_ms: int,
         with db.write_tx(root) as conn:
             conn.execute(
                 "INSERT INTO llm_calls(ts, scope, space_id, model, endpoint, status,"
-                " http_status, duration_ms, prompt_chars, output_chars, params_json, error)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                " http_status, duration_ms, prompt_chars, output_chars, params_json, error,"
+                " request_json, response_json)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (db.iso_now(), scope, space_id or space_id_from_dir(space_dir),
                  str(config.get("model") or "") or None,
                  str(config.get("baseURL") or "") or None,
                  "error" if status != "ok" else "ok", http_status,
                  max(0, int(duration_ms)), prompt_chars, output_chars,
-                 params_json, _clip(error)),
+                 params_json, _clip(error), _json_clip(request), _json_clip(response)),
             )
             _maybe_prune(conn, "llm_calls")
     except Exception as exc:  # noqa: BLE001 - 观测不能反过来打断调用
@@ -204,6 +220,7 @@ def _llm_row(row: Any) -> dict[str, Any]:
         "status": row["status"], "httpStatus": row["http_status"],
         "durationMs": row["duration_ms"], "promptChars": row["prompt_chars"],
         "outputChars": row["output_chars"], "params": params, "error": row["error"],
+        "hasPayload": bool(row["request_json"] or row["response_json"]),
     }
 
 
@@ -240,6 +257,26 @@ def list_llm_calls(data_root: str, *, limit: int = 100, offset: int = 0,
             (*args, limit, offset),
         ).fetchall()
     return [_llm_row(row) for row in rows]
+
+
+def get_llm_call(data_root: str, call_id: int) -> dict[str, Any] | None:
+    with db.connection(data_root) as conn:
+        row = conn.execute("SELECT * FROM llm_calls WHERE id = ?", (int(call_id),)).fetchone()
+    if row is None:
+        return None
+
+    def _load(raw: Any) -> Any:
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return raw
+
+    item = _llm_row(row)
+    item["request"] = _load(row["request_json"])
+    item["response"] = _load(row["response_json"])
+    return item
 
 
 def list_embed_calls(data_root: str, *, limit: int = 100, offset: int = 0,

@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 from server.api.auth import require_client
-from server.api.http_utils import json_body, result_response
+from server.api.http_utils import json_body, result_response, sse_response
 from server.core.errors import ApiError
 from server.services import agent as agent_service
 from server.services import capture as capture_service
@@ -99,6 +99,24 @@ async def memory_reflect(request: Request, ctx=Depends(require_client)) -> Any:
         data_root=request.app.state.config["data_dir"],
         app_config=request.app.state.config,
         ctx=ctx, body=await json_body(request)))
+
+
+@router.post("/agent/chat")
+async def agent_chat(request: Request, ctx=Depends(require_client)) -> Any:
+    """服务器端 agent：带工具循环的记忆问答（多轮 history 由客户端回传）。"""
+    return result_response(agent_service.chat(
+        data_root=request.app.state.config["data_dir"],
+        app_config=request.app.state.config,
+        ctx=ctx, body=await json_body(request)))
+
+
+@router.post("/agent/chat/stream")
+async def agent_chat_stream(request: Request, ctx=Depends(require_client)) -> Any:
+    """服务器端 agent 的流式接口（SSE）：思考/正文/工具步骤/最终结果。"""
+    body = await json_body(request)
+    events = agent_service.stream_chat(data_root=request.app.state.config["data_dir"],
+                                       app_config=request.app.state.config, ctx=ctx, body=body)
+    return await sse_response(request, events)
 
 
 @router.post("/memory/recall")

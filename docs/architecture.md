@@ -70,7 +70,7 @@ server/
   domain/                领域层
     access.py            角色、记忆层、条目授权（权限唯一入口）
     scope.py             召回作用域归一
-    capture.py distill.py soul.py agent.py
+    capture.py distill.py soul.py agent.py agent_loop.py  # agent_loop：工具循环（schema/执行/降级）
 
   repositories/          数据层
     db.py                runtime.db schema 与事务

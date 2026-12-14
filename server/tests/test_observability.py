@@ -115,6 +115,19 @@ class ObservabilityUnitTests(unittest.TestCase):
         self.assertIsNotNone(value)
         self.assertTrue(value.endswith(("0", "5")))
 
+    def test_llm_call_stores_request_and_response_payloads(self) -> None:
+        config = {"baseURL": self.base, "model": "m", "maxTokens": 16}
+        llm.chat(config, [{"role": "system", "content": "sys"},
+                          {"role": "user", "content": "你好"}], timeout=5)
+        rows = observability.list_llm_calls(self.data)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["hasPayload"])
+        detail = observability.get_llm_call(self.data, rows[0]["id"])
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail["request"]["messages"][1]["content"], "你好")
+        self.assertEqual(detail["response"]["content"], "ok")
+        self.assertIsNone(observability.get_llm_call(self.data, 999999))
+
     def test_llm_chat_logs_success_and_failure(self) -> None:
         config = {"baseURL": self.base, "model": "m", "maxTokens": 16,
                   "params": {"top_p": 0.9}}

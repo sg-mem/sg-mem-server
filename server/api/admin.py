@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from server.api.auth import (ADMIN_COOKIE, SessionContext, extract_space_id, is_loopback,
                              require_session, require_system_admin, resolve_admin_space,
                              resolve_space_scope, session_ttl, try_session)
-from server.api.http_utils import json_body, result_response
+from server.api.http_utils import json_body, result_response, sse_response
 from server.core.errors import ApiError
 from server.services import admin_ops as admin_service
 from server.services import agent as agent_service
@@ -193,6 +193,13 @@ async def observability_llm(request: Request, limit: int = 100, offset: int = 0,
                                                         status=status, scope=scope, space_id=spaceId))
 
 
+@router.get("/api/observability/llm/{call_id}")
+async def observability_llm_detail(request: Request, call_id: int,
+                                   _session: SessionContext = Depends(require_system_admin)) -> Any:
+    return JSONResponse(admin_service.observability_llm_detail(data_root=_data_root(request),
+                                                               call_id=call_id))
+
+
 @router.get("/api/observability/embed")
 async def observability_embed(request: Request, limit: int = 100, offset: int = 0, status: str | None = None,
                               scope: str | None = None, spaceId: str | None = None,
@@ -275,6 +282,68 @@ async def admin_memory_tree(request: Request, ctx: access.SpaceIdentity = Depend
 @router.post("/api/memory/reflect")
 async def admin_memory_reflect(request: Request, ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
     return result_response(memory_service.reflect_memory(data_root=_data_root(request), app_config=_config(request), ctx=ctx, body=await json_body(request)))
+
+
+@router.post("/api/agent/chat")
+async def admin_agent_chat(request: Request,
+                           ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    """管理台 Agent Bot：工具循环 + 多轮 history（作用于当前空间）。"""
+    return result_response(agent_service.chat(
+        data_root=_data_root(request), app_config=_config(request), ctx=ctx,
+        body=await json_body(request)))
+
+
+@router.get("/api/agent/sessions")
+async def admin_agent_sessions(request: Request,
+                               ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    return result_response(agent_service.list_sessions(data_root=_data_root(request), ctx=ctx))
+
+
+@router.post("/api/agent/sessions")
+async def admin_agent_session_create(request: Request,
+                                     ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    return result_response(agent_service.create_session(
+        data_root=_data_root(request), ctx=ctx, body=await json_body(request, allow_empty=True)))
+
+
+@router.patch("/api/agent/sessions/{session_id}")
+async def admin_agent_session_rename(request: Request, session_id: str,
+                                     ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    return result_response(agent_service.rename_session(
+        data_root=_data_root(request), ctx=ctx, session_id=session_id,
+        body=await json_body(request)))
+
+
+@router.delete("/api/agent/sessions/{session_id}")
+async def admin_agent_session_delete(request: Request, session_id: str,
+                                     ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    return result_response(agent_service.delete_session(
+        data_root=_data_root(request), ctx=ctx, session_id=session_id))
+
+
+@router.post("/api/agent/sessions/{session_id}/truncate")
+async def admin_agent_session_truncate(request: Request, session_id: str,
+                                       ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    return result_response(agent_service.truncate_session(
+        data_root=_data_root(request), ctx=ctx, session_id=session_id,
+        body=await json_body(request)))
+
+
+@router.get("/api/agent/sessions/{session_id}/messages")
+async def admin_agent_session_messages(request: Request, session_id: str,
+                                       ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    return result_response(agent_service.session_messages(
+        data_root=_data_root(request), ctx=ctx, session_id=session_id))
+
+
+@router.post("/api/agent/chat/stream")
+async def admin_agent_chat_stream(request: Request,
+                                  ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
+    """Agent Bot 的流式接口：SSE 推送思考/正文/工具步骤/最终结果。"""
+    body = await json_body(request)
+    events = agent_service.stream_chat(data_root=_data_root(request), app_config=_config(request),
+                                        ctx=ctx, body=body)
+    return await sse_response(request, events)
 
 
 @router.post("/api/decision/solve")

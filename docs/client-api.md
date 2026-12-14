@@ -89,7 +89,9 @@ curl -s -H "authorization: Bearer $KEY" -H "x-sg-mem-space: $SPACE" \
 | POST | `/api/v1/memory/forget` | 删除（`confirm:true`；决策不可删） |
 | POST | `/api/v1/memory/overview` | 按可见范围合成总览文本 |
 | POST | `/api/v1/memory/share` | 把 self 条目**复制**到 public |
-| POST | `/api/v1/memory/reflect` | 服务器端检索 +（可选）LLM 综合回答 |
+| POST | `/api/v1/memory/reflect` | 服务器端检索 +（可选）LLM 综合回答；`history` 传多轮上下文 |
+| POST | `/api/v1/agent/chat` | 服务器端 agent 工具循环：LLM 自行检索/读记忆后回答，返回 `steps/citations` |
+| POST | `/api/v1/agent/chat/stream` | 同上，SSE 流式：`reasoning/content/step/done` 事件 |
 | POST | `/api/v1/memory/recall` | 会话开始召回：预算内条目 + 可注入文本 + 人物画像（支持 server/pwd/project_id） |
 | POST | `/api/v1/memory/soul` | 读人物画像（self/space） |
 | POST | `/api/v1/memory/soul/write` | 追加画像信息，服务器 agent 合并进 `SOUL.md` |
@@ -450,9 +452,50 @@ POST /api/v1/memory/share
 - `recall` 默认返回 `soul`（`self`）；`soulLayer:"space"` 取团队画像，
   `includeSoul:false` 关闭。
 
-## 4. 决策与捕获## 4. 决策与捕获
+## 4. 决策与捕获
 
-### 4.1 decision/solve
+### 4.1 agent/chat（工具循环）
+
+服务器端 agent：先让 LLM 决定调用哪些记忆工具（检索/读取/列表/总览/决策/捕获），
+把工具结果回填后再回答。需要 `agent.enabled`；未启用或 LLM 失败时降级为 `mode:"retrieval"`。
+
+```json
+{"message":"总结部署偏好",
+ "history":[{"role":"user","content":"…"},{"role":"assistant","content":"…"}],
+ "maxSteps":6}
+```
+
+```json
+{"ok":true,"mode":"agent","answer":"……",
+ "citations":[{"uri":"user/u1/memories/preferences/x.md","title":"部署偏好","type":"preference"}],
+ "steps":[{"tool":"memory_search","args":{"query":"部署"},"ok":true,"ms":8}],
+ "usage":{"steps":1,"model":"<模型名>"},"model":"<模型名>","searchMode":"keyword","spaceId":"sp_..."}
+```
+
+- `history` 只回带最近 12 条、总 6000 字符；system/tool 角色会被丢弃；
+- `maxSteps` 1-10，缺省取 `agent.maxSteps`（6）；超限会强制回答并带 `note`；
+- 写工具（`memory_write`/`memory_edit`）默认不开放：需要 `agent.writeEnabled=true`、
+  `agent.tools` 里显式列出、且当前 key 为 `write`；
+- 每次工具调用都进 `steps`（含失败原因）；`citations` 来自工具实际读到的 uri。
+
+### 4.1.1 agent/chat/stream（SSE）
+
+请求体同 `agent/chat`；响应 `text/event-stream`，每帧 `event:` + `data: {json}`：
+
+| 事件 | data | 说明 |
+| --- | --- | --- |
+| `meta` | `{mode,model,maxSteps}` | 流开始 |
+| `reasoning` | `{delta}` | 思考过程增量（服务商返回 `reasoning_content` 时才有） |
+| `content` | `{delta}` | 回答正文增量，用于逐字输出 |
+| `step_start` | `{tool,args}` | 某个工具开始执行 |
+| `step` | `{tool,args,ok,ms,error?}` | 工具执行结束 |
+| `done` | 完整结果 | 字段同 `agent/chat`（含 `answer/citations/steps/note`） |
+
+- 客户端中途断开不影响服务端收尾；服务商不支持流式时，会在 `done` 里降级为
+  `mode:"retrieval"` + `note`。
+- `reasoning` 只是展示用的思考过程，不作为最终答案；最终答案以 `done.answer` 为准。
+
+### 4.2 decision/solve
 
 服务器端决策：先用 `question` 检索记忆证据，再让服务器 agent 的 LLM 从 `options` 里选一个。
 **只返回结论，不写 `decisions/`**（需要留档走后台/内部流程）。
@@ -483,7 +526,7 @@ POST /api/v1/memory/share
   LLM 调用失败 → `400` + `{ok:false,message}`。
 - 只读 key 也可调用（不落库）；需要写决策记录请走后台 `POST /admin/api/decision/solve`。
 
-### 4.2 capture
+### 4.3 capture
 
 ```json
 {"sessionId":"s-1","turn":1,"cwd":"/data/ai/sg-mem","title":"会话标题",
@@ -495,7 +538,7 @@ POST /api/v1/memory/share
 - 开启了 `capture.autoDistill` 时多带 `distilled:[{uri,title,type}]`；失败只写 `note`。
 - 捕获关闭（`capture.enabled=false`）、缺 `sessionId` → `400` + `{ok:false,stored:0,note}`。
 
-### 4.3 不开放给客户端的能力
+### 4.4 不开放给客户端的能力
 
 以下能力只在服务端内部或后台使用，client 域不提供接口（请求会返回 `404 not_found`）：
 

@@ -1,8 +1,10 @@
-# 服务端 Agent Bot（可用工具 · 规划）
+# 服务端 Agent Bot（工具循环）
 
-> 状态：**规划稿**（2026-12-10）。当前已实现的是**单轮 RAG**：
-> `memory_reflect`（检索证据 + 一次 LLM 综合回答）和 `decision_solve`（检索 + 选项决策 + 落库）。
-> 本文定义把它升级成**能调工具的服务器 agent**：同一套工具既能给 Bot 用，也能暴露给 MCP / DSH。
+> 状态：**已实现**（2026-12-14）。工具循环在 `server/domain/agent_loop.py`，
+> 入口是 `POST /api/v1/agent/chat`（client key）与 `POST /admin/api/agent/chat`（管理台 session），
+> 流式版本分别是 `/agent/chat/stream`；管理台 Agent Bot 已切换为工具循环，逐字输出、展示思考过程、
+> 每一步工具调用与引用。
+> 旧的 `memory_reflect`（单轮 RAG）保留给 MCP / 兼容调用，**不**改为循环。
 
 ## 1. 目标
 
@@ -48,9 +50,8 @@
 
 ### 2.3 决策工具
 
-| 工具 | 入参 | 说明 |
-| --- | --- | --- |
-| `decision_solve` | `question/options/context?` | 选一个并返回结论（不落库）；需要留档由后台显式执行 |
+`decision_list` / `decision_read` 已实现；`decision_solve` **不**暴露给 agent
+（避免 agent 在对话里顺手写决策），决策仍走 `/decision/solve` 由人或后台显式发起。
 
 ### 2.4 不给 agent 的工具
 
@@ -72,13 +73,13 @@
 
 - **每步可审计**：响应里带 `steps: [{tool, args, ok, ms}]`，网页按步骤展开；MCP 结果里也带（截断）。
 - **取数优先于记忆**：agent 不应凭训练知识回答记忆相关问题；prompt 明确「证据不足就说缺什么」。
-- **引用**：最终答案必须列 `citations: [uri…]`；网页可点击跳到全文。
+- **引用**：最终答案必须列 `citations: [{uri,title,type}…]`；网页可点击跳到全文。
 - **超时/失败**：单工具失败 → 作为 tool 错误回填，让模型换路；LLM 不可用 → 降级为 `memory_reflect` 的检索模式。
 - **幂等**：同一问题 + 同一库，只读工具可重放；写工具要求模型先 search，服务端再做同名检查。
 
-## 4. 请求/响应草案
+## 4. 请求/响应
 
-`POST /api/agent/chat`（用户令牌）：
+`POST /api/v1/agent/chat`（client key）或 `POST /admin/api/agent/chat`（管理台 session）：
 
 ```json
 {
@@ -96,12 +97,15 @@
   "ok": true,
   "mode": "agent",
   "answer": "……",
-  "citations": ["memories/preferences/xxx.md", "decisions/yyy.md"],
-  "steps": [
-    {"tool": "memory_search", "args": {"query": "部署偏好"}, "ok": true},
-    {"tool": "memory_read", "args": {"uri": "memories/preferences/xxx.md"}, "ok": true}
+  "citations": [
+    {"uri": "user/u1/memories/preferences/xxx.md", "title": "部署偏好", "type": "preference"}
   ],
-  "usage": {"steps": 2, "model": "deepseek-chat"}
+  "steps": [
+    {"tool": "memory_search", "args": {"query": "部署偏好"}, "ok": true, "ms": 8},
+    {"tool": "memory_read", "args": {"uri": "user/u1/memories/preferences/xxx.md"}, "ok": true, "ms": 2}
+  ],
+  "usage": {"steps": 2, "model": "deepseek-chat"},
+  "model": "deepseek-chat", "searchMode": "keyword"
 }
 ```
 
@@ -121,6 +125,7 @@
     "apiKeyEnv": "DEEPSEEK_API_KEY",
     "model": "deepseek-chat",
     "maxSteps": 6,
+    "loopTimeout": 240,
     "maxEvidence": 6,
     "timeout": 60,
     "writeEnabled": false,
@@ -129,17 +134,22 @@
 }
 ```
 
-- `tools` 是**允许清单**，不写用默认只读集合；写工具必须同时 `writeEnabled=true`。
+- `tools` 是**允许清单**，不写用默认只读集合；写工具必须同时 `writeEnabled=true` 且工具名出现在 `tools` 里。
+- `maxSteps` 是工具轮数上限（1-10）；`loopTimeout` 是整个工具循环的时间预算（秒），超了会强制基于已有信息回答。
 - 与 `llm` 段共用服务商字段（agent 未填的字段回退到 `llm`）。
 
 ## 6. 与管理台 Agent Bot 页面的关系
 
-页面（`/admin` → Agent Bot）当前调用 `/api/v1/memory/reflect`（单轮）。升级后：
+页面（`/admin` → Agent Bot）调用 `/admin/api/agent/chat`：
 
-- 输入框不变，下方多一个「工具步骤」折叠区；
-- 支持多轮：页面维护 `history` 与 `sessionId`，可「新对话」清空；
-- 「总结记忆库」按钮改为发送一条总结指令，由 agent 自行 `memory_list` / `memory_overview`；
-- 每一步工具调用可展开看入参/结果，便于判断它是不是在瞎编。
+- 对话式气泡 + SSE 逐字输出：正文按 `content` 事件增量渲染；
+- 模型返回 `reasoning_content` 时，回答上方有「思考过程」区（流式中展开、结束后自动折叠）；
+- 「工具调用 N 次」折叠区：执行中实时出现，展开可看工具名、入参、耗时、成功/失败；
+- 回答下方是「引用」chip，点开抽屉看记忆全文；
+- 「总结记忆库」按钮发送一条总结指令，由 agent 自行 `memory_list` / `memory_overview`；
+- 生成中可「停止」；失败可重试。
+
+`/admin/api/memory/reflect` 仍保留（单轮 RAG），页面已不再使用。
 
 ## 7. 安全与边界
 
@@ -149,14 +159,14 @@
 - 审计：写操作仍由 `memory_store` 串行落盘；返回里带 `uri`，可在管理台回查。
 - 成本：`maxSteps` + `maxEvidence` 双限；超限返回部分结果并说明。
 
-## 8. 实现顺序
+## 8. 实现情况
 
-1. `server/agent_loop.py`：工具 schema、循环、steps/citations、降级（复用 `agent.py` 的检索与 `llm.chat`）；
-2. `/api/agent/chat` 路由 + `/api/v1/memory/reflect` 改为调用 agent loop（保持旧返回字段兼容：`mode/answer/evidence`）；
-3. 管理台 Agent Bot 加多轮与步骤展示；
-4. MCP `memory_reflect` 增加 `steps?` 返回（不破坏现有字段）；
-5. 测试：假 LLM 返回 `tool_calls` 的脚本化多步（读→读→答）、写开关、maxSteps 超限、LLM 失败降级；
-6. 文档：本文件状态改为已实现，`docs/design.md` §7 补 `/api/agent/chat`。
+1. ✅ `server/domain/agent_loop.py`：工具 schema、循环、steps/citations、降级；
+2. ✅ `/api/v1/agent/chat`、`/admin/api/agent/chat`；`memory_reflect` 保留单轮（MCP 仍用它）；
+3. ✅ 管理台 Agent Bot 多轮 + 步骤折叠 + 引用抽屉；
+4. ⬜ MCP `memory_reflect` 暂未加 `steps?`（它仍是单轮检索+回答）；
+5. ✅ 测试：脚本化 LLM 多步（search→read→answer）、写开关与允许清单、maxSteps 超限、LLM 失败降级、越权读他人 self 层、非法参数、未知工具；
+6. ✅ 文档：本文与 `server.md` / `client-api.md` / `design.md` / `frontend.md` 已更新。
 
 ## 9. 不做什么
 

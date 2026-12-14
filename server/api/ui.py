@@ -168,7 +168,9 @@ HOME_HTML = r'''<!doctype html>
     <h2>接口</h2>
     <ul>
       <li><code>POST /api/v1/memory/*</code> — 记忆的写入/读取/编辑/检索/列表/删除（需用户 API token）</li>
-      <li><code>POST /api/v1/memory/reflect</code> — 服务器端记忆召回（agent 启用时综合回答）</li>
+      <li><code>POST /api/v1/memory/reflect</code> — 服务器端记忆召回（单轮：检索 + 综合回答）</li>
+      <li><code>POST /api/v1/agent/chat</code> — 服务器端 agent（工具循环：自主检索/读取记忆后回答，返回 steps/citations）</li>
+      <li><code>POST /api/v1/agent/chat/stream</code> — 同上，SSE 流式（reasoning/content/step/done）</li>
       <li><code>POST /api/v1/decision/solve</code> — 服务器端决策（只返回结论，不落库）</li>
       <li><code>POST /api/v1/memory/soul</code> — 人物画像（性格/语气，不是记忆）；<code>/memory/soul/write</code> 提交，服务器 agent 合并</li>
       <li><code>POST /mcp</code> — MCP-HTTP（官方 SDK，7 个 client 工具）</li>

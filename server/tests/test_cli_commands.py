@@ -10,6 +10,7 @@ import unittest
 from typer.testing import CliRunner
 
 from server import cli
+from server.repositories import db
 from server.repositories import memory_store
 from server.repositories import registry
 from server.repositories import storage
@@ -64,7 +65,7 @@ class CliTests(unittest.TestCase):
     def test_version_json(self) -> None:
         payload, _ = self.invoke_json("version")
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["data"]["schemaVersion"], 3)
+        self.assertEqual(payload["data"]["schemaVersion"], db.SCHEMA_VERSION)
         self.assertIn("cliVersion", payload["data"])
 
     def test_stats_json(self) -> None:

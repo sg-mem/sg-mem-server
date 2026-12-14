@@ -47,7 +47,7 @@ HTTP / CLI / MCP
 | `api/` | HTTP 入口：`client` / `admin` / `spaces` / `keys` / `me` 路由，`auth`（双域鉴权）、`ui`（`/admin` SPA 托管）、`http_utils` |
 | `mcp/` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP，7 个 client 工具） |
 | `services/` | 用例层：memory / capture / agent / spaces / users / keys / admin_ops / setup，HTTP/CLI/MCP 共用 |
-| `domain/` | 领域层：`access`（角色与记忆层授权）、`scope`（召回作用域）、`capture`、`distill`、`soul`、`agent` |
+| `domain/` | 领域层：`access`（角色与记忆层授权）、`scope`（召回作用域）、`capture`、`distill`、`soul`、`agent`（单轮召回/决策）、`agent_loop`（工具循环） |
 | `repositories/` | 数据层：`db`（schema 与事务）、`storage`（空间路径与回收站）、`search_store`（关键词 + 向量）、`observability`、`memory_store/`（Markdown 条目与 `MEMORY.md`）、`registry/`（用户/空间/成员/key/审计） |
 | `integrations/` | 外部适配：`providers`（服务商配置）、`llm`、`embeddings`、`local_embed`（本地 ONNX） |
 | `core/` | 基础设施：`config`、`settings`、`errors`、`process`、`cron`、`redact`、`paths` |
@@ -123,7 +123,8 @@ journalctl --user -u sg-mem -f
     ]
   },
   "providerDefaults": { "embedding": "emb_local", "llm": "llm_deepseek", "agent": "llm_deepseek" },
-  "agent": { "enabled": false, "maxEvidence": 6, "timeout": 60 },
+  "agent": { "enabled": false, "maxEvidence": 6, "maxSteps": 6, "writeEnabled": false,
+             "tools": [], "timeout": 60 },
   "trash": { "enabled": true, "path": "trash", "retentionDays": 30, "autoPurge": true },
   "spaces": { "maxPerUser": 0, "defaultMemoryAccess": "self" },
   "auth": { "sessionTtlHours": 8, "minPasswordLength": 6 },
@@ -137,7 +138,7 @@ journalctl --user -u sg-mem -f
 | `providers.embedding` | 多个向量服务商：`type=local`（内置 ONNX，离线）或 `remote`（OpenAI 兼容 `/embeddings`） | 空 |
 | `providers.llm` | 多个 LLM 服务商（蒸馏/Agent/决策共用） | 空 |
 | `providerDefaults` | 全局默认服务商 id（embedding/llm/agent） | 空 |
-| `agent` | 服务器 agent（admin 决策 / client `memory_reflect`）；字段缺省回退 `llm` | 关闭 |
+| `agent` | 服务器 agent（管理台决策/Agent Bot、client `memory_reflect`/`agent/chat`）；`maxSteps` 工具轮数上限，`writeEnabled` + `tools` 决定是否开放写工具；字段缺省回退 `llm` | 关闭 |
 | `trash` | 回收站：开关、相对 `data_root` 的路径、保留天数、到期自动清理 | 开启 / `trash` / 30 天 |
 | `spaces` | 空间策略：每用户空间上限（0=不限）、新成员默认记忆范围 | 0 / `self` |
 | `auth` | 后台 session TTL、最小密码长度 | 8h / 6 |
@@ -191,7 +192,9 @@ curl -H "Authorization: Bearer sgm_xxx" \
 | GET | `/api/v1/space` | — | 当前空间与角色 |
 | POST | `/api/v1/memory/forget` | `uri,confirm:true` | `{ok,uri,spaceId}` |
 | POST | `/api/v1/memory/overview` | — | `{ok,content,spaceId}` |
-| POST | `/api/v1/memory/reflect` | `question,limit?,type?` | `{ok,mode,answer,evidence[],note?,model?,spaceId}` |
+| POST | `/api/v1/memory/reflect` | `question,limit?,type?,history?` | `{ok,mode,answer,evidence[],note?,model?,searchMode,spaceId}` |
+| POST | `/api/v1/agent/chat` | `message,history?,maxSteps?` | `{ok,mode,answer,citations[],steps[],usage,note?,model?,searchMode,spaceId}`（工具循环） |
+| POST | `/api/v1/agent/chat/stream` | 同上 | `text/event-stream`：`meta/reasoning/content/step_start/step/done` |
 | POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,limit?,maxChars?,type?,layer?` | `{ok,mode,total,count,entries[],text,truncated,fallback,scope,soul,note?,spaceId}` |
 | POST | `/api/v1/memory/soul` | `layer?` | `{ok,soul:{...},spaceId}` |
 | POST | `/api/v1/memory/soul/write` | `content,layer?` | `{ok,merged,exists,charCount,updated,model,spaceId}`（服务器 agent 合并） |
@@ -202,6 +205,8 @@ curl -H "Authorization: Bearer sgm_xxx" \
 服务端 agent 决策：client 域 `POST /api/v1/decision/solve` 只返回结论、不落库；
 后台 `POST /admin/api/decision/solve` 才会写决策记录（未启用 agent 时均返回错误）。
 `/api/v1/memory/reflect` 仍降级为 `mode: "retrieval"` + `note`。
+`history` 是多轮上下文（`[{role:"user"|"assistant",content}]`，服务端只回带最近 12 条、总 6000 字符，
+system/tool 角色会被丢弃），管理台 Agent Bot 靠它维持对话连续性。
 client 域**不再开放** `decisions`、`decision/answer`、`distill`：决策档案与蒸馏属于服务端内部能力
 （后台空间蒸馏产出待审批草稿）。
 
@@ -315,7 +320,7 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
 - 向量缓存落在 `<data_root>/state/vectors/<space_id>.json`，缓存键带来源前缀（`local:` / `remote:`）；换模型自动失效重建，没有独立索引需要维护。
 | 对话自动捕获 | `capture.enabled: true`（默认） |
 | 捕获自动蒸馏成记忆 | `capture.autoDistill: true` + `llm` |
-| 服务器 agent（admin 决策 / `memory_reflect`） | `agent.enabled: true` + `baseURL`/`model` |
+| 服务器 agent（admin 决策 / `memory_reflect` / `agent/chat`） | `agent.enabled: true` + `baseURL`/`model` |
 
 所有 client 请求必须带 API key，并按 §1.2 选择空间。
 

@@ -167,6 +167,13 @@ def observability_summary(*, data_root: str, hours: int = 24) -> dict[str, Any]:
     return {"ok": True, **observability.summary(data_root, hours=hours)}
 
 
+def observability_llm_detail(*, data_root: str, call_id: int) -> dict[str, Any]:
+    call = observability.get_llm_call(data_root, int(call_id))
+    if call is None:
+        raise ApiError("not_found", "LLM 调用记录不存在")
+    return {"ok": True, "call": call}
+
+
 def observability_llm(*, data_root: str, limit: int = 100, offset: int = 0,
                       status: str | None = None, scope: str | None = None,
                       space_id: str | None = None) -> dict[str, Any]:

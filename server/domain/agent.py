@@ -36,6 +36,11 @@ from server.repositories import observability
 from server.repositories import search_store
 
 
+# 多轮对话：最多回带多少条历史、总字符上限（避免把整段聊天塞进 prompt）。
+MAX_HISTORY_TURNS = 12
+MAX_HISTORY_CHARS = 6000
+MAX_HISTORY_TURN_CHARS = 4000
+
 DEFAULTS = {
     "enabled": False,
     "baseURL": "",
@@ -43,8 +48,12 @@ DEFAULTS = {
     "apiKeyEnv": "",
     "model": "",
     "maxEvidence": 6,
+    "maxSteps": 6,
+    "loopTimeout": 240,
+    "writeEnabled": False,
+    "tools": [],
     "timeout": 60,
-    "maxTokens": 1024,
+    "maxTokens": 2048,
     "params": {},
 }
 
@@ -93,7 +102,7 @@ def ready(config: dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
-def _evidence(space_dir: str, question: str, payload: dict[str, Any], config: dict[str, Any],
+def retrieval_evidence(space_dir: str, question: str, payload: dict[str, Any], config: dict[str, Any],
               libraries: list[dict[str, Any]] | None = None,
               vectors_path: str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """检索并把证据正文读出来（截断，避免超长 prompt）。"""
@@ -121,10 +130,39 @@ def _evidence(space_dir: str, question: str, payload: dict[str, Any], config: di
     return rows, searched
 
 
-def _prompt(question: str, evidence: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _history(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """把客户端传的多轮 ``history`` 收敛成合法的 user/assistant 消息。
+
+    只认 ``role`` 为 user/assistant 的纯文本；丢掉 system、空内容与超长项，
+    保留最近 ``MAX_HISTORY_TURNS`` 条，总字符超限时从最旧的开始丢。
+    """
+    raw = payload.get("history")
+    if not isinstance(raw, list):
+        return []
+    turns: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "").strip()
+        content = str(item.get("content") or "").strip()
+        if role not in ("user", "assistant") or content == "":
+            continue
+        turns.append({"role": role, "content": content[:MAX_HISTORY_TURN_CHARS]})
+    turns = turns[-MAX_HISTORY_TURNS:]
+    while turns and sum(len(turn["content"]) for turn in turns) > MAX_HISTORY_CHARS:
+        turns.pop(0)
+    # 截断后可能以 assistant 开头，丢掉它，保证上下文从 user 开始（部分服务商要求）。
+    while turns and turns[0]["role"] != "user":
+        turns.pop(0)
+    return turns
+
+
+def _prompt(question: str, evidence: list[dict[str, Any]],
+            history: list[dict[str, str]] | None = None) -> list[dict[str, str]]:
     evidence_text = json.dumps(evidence, ensure_ascii=False, indent=2) if evidence else "（无匹配记忆）"
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
+        *(history or []),
         {"role": "user", "content": f"问题：{question}\n\n【记忆证据】\n{evidence_text}"},
     ]
 
@@ -136,7 +174,7 @@ def memory_reflect(space_dir: str, payload: dict[str, Any], config: dict[str, An
     question = str(payload.get("question") or payload.get("query") or "").strip()
     if question == "":
         return {"ok": False, "message": "question 不能为空。"}
-    evidence, searched = _evidence(space_dir, question, payload, config, libraries, vectors_path)
+    evidence, searched = retrieval_evidence(space_dir, question, payload, config, libraries, vectors_path)
     enabled, reason = ready(config)
     base = {"ok": True, "question": question, "evidence": [{k: row[k] for k in ("uri", "type", "title", "score", "snippet")} for row in evidence]}
     if not enabled:
@@ -144,7 +182,7 @@ def memory_reflect(space_dir: str, payload: dict[str, Any], config: dict[str, An
     agent = resolve_agent_config(config)
     try:
         with observability.calling("agent", space_dir=space_dir):
-            text = llm.chat(agent, _prompt(question, evidence),
+            text = llm.chat(agent, _prompt(question, evidence, _history(payload)),
                             timeout=float(agent.get("timeout") or 60))
     except Exception as exc:  # noqa: BLE001 - 降级为检索结果
         return {**base, "mode": "retrieval", "answer": None,
@@ -280,7 +318,7 @@ def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
     enabled, reason = ready(config)
     if not enabled:
         return {"ok": False, "message": reason, "note": "可在服务配置里启用 agent 并配置 llm 服务商后再试。"}
-    evidence, searched = _evidence(space_dir, question, payload, config, libraries, vectors_path)
+    evidence, searched = retrieval_evidence(space_dir, question, payload, config, libraries, vectors_path)
     agent = resolve_agent_config(config)
     prompt = [
         {"role": "system", "content": DECISION_SYSTEM_PROMPT},

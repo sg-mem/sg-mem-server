@@ -82,7 +82,7 @@ python3 -m server serve --data-dir ~/sg-mem --reset-admin-password admin
 | 存储目录 | `dataDir` | 启动参数 `--data-dir` 决定 | 数据根目录；每个空间是 `<data>/spaces/<space_id>/`，空间内分 `user/<uid>/` 与 `public/` |
 | 检索方式 | `embedding.enabled` + `baseURL` + `model` | 关闭 | 关闭＝本程序内置关键词检索（零外部依赖）；开启＝OpenAI 兼容 `/embeddings`（可指向本机 Ollama/LM Studio，也可远程） |
 | LLM | `llm.baseURL` / `model` / `apiKey` 或 `apiKeyEnv` | 关闭 | 用于 Agent Bot、自动蒸馏；密钥建议填环境变量名 |
-| Agent Bot | `agent.enabled`（地址/模型回退 `llm`） | 关闭 | 开启后 `/api/v1/memory/reflect` 走 LLM 综合，失败降级为检索 |
+| Agent Bot | `agent.enabled`（地址/模型回退 `llm`） | 关闭 | 开启后 `/agent/chat` 走工具循环（检索/读取/列表…），失败降级为检索；写工具另需 `agent.writeEnabled=true` 并在 `agent.tools` 里列出 |
 | 对话捕获 | `capture.enabled` | 开 | 捕获只落脱敏原文 JSONL |
 | 自动蒸馏 | `capture.autoDistill` | 关 | 需要 LLM；失败不影响捕获 |
 | 管理员账号 | `adminName` / `adminPassword` | 不改 | 填写则更新当前管理员账号/密码 |
@@ -112,7 +112,7 @@ python3 -m server serve --data-dir ~/sg-mem --reset-admin-password admin
 | 服务存活 | `GET /health` | `ok: true`，版本正确 |
 | 读写检索通路 | 检索页搜一条已知记忆；或写入一条 `note` 再搜 | 能搜到，`mode` 为 `keyword` 或 `hybrid` |
 | 向量生效 | 检索响应 `mode` 含 `vector`/`hybrid` | 开启 embedding 后应出现；否则看 `note` 里的降级原因 |
-| Agent 生效 | Agent Bot 页提问 | 返回 `mode: agent`；未配置时为 `mode: retrieval` + 证据 |
+| Agent 生效 | Agent Bot 页提问 | 回答上方出现「工具调用 N 次」；未配置时为 `mode: retrieval` + 证据 |
 | client/admin 隔离 | 用 API key 调 `/admin/api/users` | 401 |
 
 ## 7. 与旧向导的接口对照
