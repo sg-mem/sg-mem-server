@@ -6,6 +6,7 @@ import ElementPlus from 'element-plus'
 const mocks = vi.hoisted(() => ({
   fetchObservabilitySummary: vi.fn(),
   fetchLlmCalls: vi.fn(),
+  fetchLlmCall: vi.fn(),
   fetchEmbedCalls: vi.fn(),
   fetchQueues: vi.fn(),
 }))
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api', () => ({
   fetchObservabilitySummary: mocks.fetchObservabilitySummary,
   fetchLlmCalls: mocks.fetchLlmCalls,
+  fetchLlmCall: mocks.fetchLlmCall,
   fetchEmbedCalls: mocks.fetchEmbedCalls,
   fetchQueues: mocks.fetchQueues,
 }))
@@ -43,6 +45,7 @@ const llmCalls = [
     outputChars: 0,
     params: { temperature: 0.7 },
     error: 'LLM 接口 500：boom',
+    hasPayload: true,
   },
 ]
 
@@ -106,6 +109,14 @@ async function boot(): Promise<HTMLElement> {
 beforeEach(() => {
   mocks.fetchObservabilitySummary.mockResolvedValue(summary)
   mocks.fetchLlmCalls.mockResolvedValue(llmCalls)
+  mocks.fetchLlmCall.mockResolvedValue({
+    ok: true,
+    call: {
+      ...llmCalls[0],
+      request: { model: 'deepseek-chat', messages: [{ role: 'user', content: '你好' }] },
+      response: { content: '你好呀' },
+    },
+  })
   mocks.fetchEmbedCalls.mockResolvedValue(embedCalls)
   mocks.fetchQueues.mockResolvedValue(queues)
   vi.clearAllMocks()
@@ -133,6 +144,36 @@ describe('运行观测', () => {
     expect(el.textContent).toContain('LLM 请求')
     expect(el.textContent).toContain('嵌入处理')
     expect(el.textContent).toContain('队列与任务')
+  })
+
+  it('点击「查看」展示请求与返回内容', async () => {
+    const el = await boot()
+    const view = Array.from(el.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === '查看',
+    ) as HTMLButtonElement | undefined
+    expect(view).toBeTruthy()
+    view?.click()
+    await flushPromises()
+
+    expect(mocks.fetchLlmCall).toHaveBeenCalledWith(1)
+    expect(document.body.textContent).toContain('LLM 请求详情')
+    expect(document.body.textContent).toContain('你好呀')
+    expect(document.body.textContent).toContain('deepseek-chat')
+  })
+
+  it('旧记录没有请求内容时给出说明', async () => {
+    mocks.fetchLlmCall.mockResolvedValue({
+      ok: true,
+      call: { ...llmCalls[0], request: null, response: null },
+    })
+    const el = await boot()
+    const view = Array.from(el.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === '查看',
+    ) as HTMLButtonElement | undefined
+    view?.click()
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('没有保存请求/返回内容')
   })
 
   it('队列页展示调度器、空间蒸馏计划与待审批草稿', async () => {

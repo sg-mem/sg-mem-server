@@ -37,10 +37,6 @@ async function openDetail(row: LlmCallRow): Promise<void> {
   detailLoading.value = true
   detailError.value = ''
   detail.value = null
-  if (!row.hasPayload) {
-    detailLoading.value = false
-    return
-  }
   try {
     detail.value = await fetchLlmCall(row.id)
   } catch (err) {
@@ -343,7 +339,12 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
       </el-tab-pane>
     </el-tabs>
 
-    <el-drawer v-model="detailVisible" title="LLM 请求详情" size="min(760px, 94vw)">
+    <el-drawer
+      v-model="detailVisible"
+      title="LLM 请求详情"
+      size="min(760px, 94vw)"
+      append-to-body
+    >
       <div v-if="detailLoading" class="muted">加载中…</div>
       <el-alert v-else-if="detailError" type="error" :closable="false" :title="detailError" />
       <template v-else-if="detail">
@@ -352,6 +353,12 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
           {{ detail.call.model }} · {{ detail.call.spaceId || '—' }} ·
           tokens {{ tokensLabel(detail.call.promptTokens, detail.call.completionTokens) }}
         </div>
+        <el-alert
+          v-if="detail.call.request == null && detail.call.response == null"
+          type="info"
+          :closable="false"
+          title="这条记录没有保存请求/返回内容：产生于请求内容记录上线之前，或写入日志失败。"
+        />
         <h3 class="payload-title">请求</h3>
         <pre class="block payload">{{ pretty(detail.call.request) }}</pre>
         <h3 class="payload-title">返回</h3>
