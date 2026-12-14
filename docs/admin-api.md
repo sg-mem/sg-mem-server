@@ -48,7 +48,7 @@
 | POST | `/admin/api/spaces/{id}/storage/migrate` | 系统管理员 | `{path}` 复制→切指针→旧目录归档 |
 | GET | `/admin/api/trash` | 系统管理员 | 回收站列表 + 配置 |
 | POST | `/admin/api/trash/{id}/restore` | 系统管理员 | 恢复目录与状态 |
-| POST | `/admin/api/trash/{id}/purge` | 系统管理员 | `{confirm:true}` 物理删除 |
+| POST | `/admin/api/trash/{id}/purge` | 系统管理员 | `{confirm:true}` 物理删除（含空间目录、备份与 agent 会话） |
 
 ### 空间规则
 

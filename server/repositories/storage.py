@@ -295,6 +295,16 @@ def list_space_backups(data_root: str, space_id: str) -> list[dict[str, Any]]:
     return rows
 
 
+def remove_space_backups(data_root: str, space_id: str) -> None:
+    """空间彻底删除时清掉它的备份目录，避免孤儿占用。"""
+    root = os.path.realpath(_backup_root(data_root, space_id))
+    backups_root = os.path.realpath(os.path.join(_root(data_root), "backups"))
+    if not root.startswith(backups_root + os.sep):
+        raise ApiError("invalid_storage_path", "拒绝删除备份目录之外的路径")
+    if os.path.isdir(root):
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def restore_space_backup(space_dir: str, data_root: str, space_id: str,
                          name: str) -> dict[str, Any]:
     """先给当前状态做安全备份，再用指定备份覆盖空间目录。"""

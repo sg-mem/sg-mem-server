@@ -586,6 +586,7 @@ def purge_trash(*, data_root: str, config: dict[str, Any], session, space_id: st
     if space.get("status") != "trashed":
         raise ApiError("conflict", "只能彻底删除回收站里的空间")
     storage.remove_trash_dir(space, data_root, config)
+    storage.remove_space_backups(data_root, space_id)
     registry.purge_space(data_root, space_id, actor_user_id=session.user_id)
     return {"ok": True, "id": space_id}
 

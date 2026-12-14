@@ -80,6 +80,10 @@ def set_user_password(*, data_root: str, user_id: str, body: dict[str, Any], act
 
 
 def delete_user(*, data_root: str, user_id: str, actor_user_id: str) -> dict[str, Any]:
+    from server.repositories import storage
+    for space in registry.all_spaces(data_root):
+        if space.get("ownerUserId") == user_id and space.get("status") == "trashed":
+            storage.remove_space_backups(data_root, space["id"])
     return registry.delete_user(data_root, user_id, actor_user_id=actor_user_id)
 
 

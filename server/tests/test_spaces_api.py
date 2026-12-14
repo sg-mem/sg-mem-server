@@ -366,6 +366,19 @@ class KeysApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(distill_run.call_args[0][1]["model"], "space-model")
 
+    def test_purge_removes_space_backups(self) -> None:
+        from server.repositories import storage
+        created = self.client.post(f"/admin/api/spaces/{self.space_id}/backups")
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertTrue(storage.list_space_backups(self.config["data_dir"], self.space_id))
+
+        deleted = self.client.request("DELETE", f"/admin/api/spaces/{self.space_id}",
+                                      json={"confirm": "DELETE"})
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        purged = self.client.post(f"/admin/api/trash/{self.space_id}/purge", json={"confirm": True})
+        self.assertEqual(purged.status_code, 200, purged.text)
+        self.assertEqual(storage.list_space_backups(self.config["data_dir"], self.space_id), [])
+
 
 if __name__ == "__main__":
     unittest.main()
