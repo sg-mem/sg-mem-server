@@ -35,7 +35,3 @@ server/static/admin/
 .ag-mem/
 AiWork/
 /AiWork/openviking-vfs.md
-
-# 重构审阅用临时目录
-/.audit/
-/.audit-old/
