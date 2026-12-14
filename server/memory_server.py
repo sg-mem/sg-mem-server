@@ -21,6 +21,11 @@ from typing import Any, Callable
 
 import uvicorn
 
+if __package__ in (None, ""):
+    # 以脚本方式直接运行会把 server/ 放进 sys.path，导致本项目的 mcp 子包遮蔽官方 mcp SDK。
+    # 统一从仓库根以包方式启动（见 docs/architecture.md）。
+    raise SystemExit("请从仓库根目录运行：python3 -m server serve --data-dir <data_root>")
+
 from server import __version__
 from server.app import create_app
 from server.core import paths, process

@@ -10,6 +10,8 @@ Restart=on-failure
 RestartSec=2
 Environment=DSH_MEMORY_QUIET=1
 Environment=PYTHONPATH=/data/ai/sg-mem/sg-mem-server
+# 生产：改动源码不自动重启（开发期可删掉本行，或 serve 时不加 --no-auto-restart）
+Environment=SG_MEM_AUTO_RESTART=0
 
 [Install]
 WantedBy=default.target
