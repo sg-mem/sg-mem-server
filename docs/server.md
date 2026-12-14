@@ -201,6 +201,7 @@ curl -H "Authorization: Bearer sgm_xxx" \
 | POST | `/api/v1/decision/solve` | `question,options,context?,limit?,timeout?` | `{ok,selected,answer,rationale,confidence,evidence[],model,searchMode,spaceId}`（不落库） |
 | POST | `/api/v1/capture` | `sessionId,turn?,cwd?,title?,source?,messages[]` | `{ok,stored,path,redacted[],note?,distilled?,spaceId}` |
 | GET/POST | `/admin/api/users` | GET 列表；POST `{action:create\|delete\|rotate\|change-password,…}` | `{ok,users[]}` / `{ok,user,password,token}` |
+| POST | `/admin/api/agent/chat`、`…/chat/stream` | Agent Bot：工具循环 / SSE 流式（会话由 `agent/sessions/*` 管理） |
 
 服务端 agent 决策：client 域 `POST /api/v1/decision/solve` 只返回结论、不落库；
 后台 `POST /admin/api/decision/solve` 才会写决策记录（未启用 agent 时均返回错误）。

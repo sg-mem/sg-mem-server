@@ -149,7 +149,7 @@ web/
 | `/admin/login` | 登录 | `#gate` 内表单 | `POST …/auth/login` | 成功后进概览；失败显示后端 message |
 | `/admin` | 概览 | `#overview` | `GET …/stats`、`…/health` | 刷新仍停留在概览；完善信息清单状态正确 |
 | `/admin/search` | 记忆检索 | `#search` | client `…/memory/search`、`…/memory/read` | 关键词/类型/用户切换；全文查看 |
-| `/admin/bot` | Agent Bot | 对话式多轮 | `POST …/agent/chat`（工具循环，带 `history`） | 气泡对话、SSE 逐字输出、思考过程折叠、工具调用步骤折叠、引用全文抽屉、停止/重试、新对话；刷新后会话保留在当前标签页 |
+| `/admin/bot` | Agent Bot | 对话式多轮 | `POST …/agent/chat`（工具循环，带 `history`） | 会话列表（服务端持久化，可切换/改名/删除）、气泡对话、SSE 逐字输出、思考过程折叠、工具步骤折叠（含结果摘要）、引用全文抽屉、停止/重试/重新生成/编辑、导出 Markdown |
 | `/admin/decision` | 决策 | `#decision` | `POST …/decision/solve` | 结果含 evidence/confidence，落盘可查 |
 | `/admin/users` | 用户 | `#users` | `GET/POST …/users` | create 返回的一次性密码/token 有明确提示 |
 | `/admin/settings` | 设置 | `#settings` | `POST …/config`、`…/restart` | 保存后遮罩 + 轮询 `/health` 恢复 |

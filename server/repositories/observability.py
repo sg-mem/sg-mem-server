@@ -24,7 +24,7 @@ from server.repositories import db
 log = logging.getLogger("sg-mem.observability")
 
 MAX_ROWS = 5000
-MAX_PAYLOAD_CHARS = 8000
+MAX_PAYLOAD_CHARS = 20000
 MAX_ERROR_CHARS = 400
 
 _INFLIGHT: dict[str, int] = {}

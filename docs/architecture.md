@@ -76,6 +76,7 @@ server/
     db.py                runtime.db schema 与事务
     storage.py           空间目录、回收站、迁移（路径唯一入口）
     search_store.py      关键词 + 向量融合检索
+    agent_sessions.py    Agent 会话与消息（runtime.db）
     observability.py     LLM/嵌入调用日志与统计
     memory_store/        Markdown 条目（types/templates/markdown/paths/files/read/overview/layout/repo）
     registry/            用户/空间/成员/key/审计（types/common/audit/rows/users/spaces/members/keys）

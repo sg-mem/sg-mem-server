@@ -112,8 +112,11 @@
 | GET | `/admin/api/current-space` | 当前空间（按头/参数或唯一空间） |
 | POST | `/admin/api/memory/search\|list\|read\|edit\|forget\|share\|overview\|tree\|query` | 当前空间记忆 |
 | POST | `/admin/api/decision/solve` | 服务端 agent 决策 |
+| POST | `/admin/api/agent/chat`、`/admin/api/agent/chat/stream` | Agent Bot（工具循环；stream 为 SSE） |
+| GET/POST/PATCH/DELETE | `/admin/api/agent/sessions…` | 会话列表/新建/改名/删除；`…/{id}/messages` 读消息、`…/{id}/truncate` 回滚尾部 |
 | GET | `/admin/api/health`、`/admin/api/stats`、`/admin/api/audit` | 运行数据 |
 | GET | `/admin/api/observability/summary\|llm\|embed\|queues` | 运行观测：LLM/嵌入日志、调度与待审批队列（系统管理员） |
+| GET | `/admin/api/observability/llm/{id}` | 单条 LLM 调用的请求 messages / 返回内容（截断 20k 字符） |
 
 > 记忆类接口的「当前空间」：请求头 `X-SG-MEM-Space` 或 `?space=`；都没有时，如果用户只属于
 > 1 个空间就自动用它，属于多个返回 400 `space_required`（前端空间选择器负责带）。
@@ -188,7 +191,13 @@ GET /admin/api/observability/summary?hours=24
 GET /admin/api/observability/llm?limit=100&status=error&scope=distill&spaceId=sp_9c1e...
 → {"ok":true,"calls":[{"ts":"…","scope":"distill","spaceId":"sp_9c1e…",
    "model":"deepseek-chat","status":"error","httpStatus":500,"durationMs":230,
-   "promptChars":1200,"outputChars":0,"params":{"temperature":0.7},"error":"LLM 接口 500：…"}]}
+   "promptChars":1200,"outputChars":0,"params":{"temperature":0.7},"error":"LLM 接口 500：…",
+   "hasPayload":true}]}
+
+GET /admin/api/observability/llm/42
+→ {"ok":true,"call":{"id":42,"scope":"agent","spaceId":"sp_9c1e…","model":"…",
+   "request":{"messages":[{"role":"user","content":"…"}],"tools":[…],"model":"…"},
+   "response":{"content":"…","reasoning":"…","tool_calls":[…]}}}
 
 GET /admin/api/observability/queues
 → {"ok":true,"scheduler":{"enabled":true,"intervalSeconds":60,"lastTick":"…","lastError":null},
