@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, type App as VueApp } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { flushPromises } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
@@ -208,6 +208,19 @@ describe('Agent Bot：对话式交互', () => {
     expect(root.textContent).toContain('上次回答没有完成')
     expect(root.textContent).toContain('重新生成')
     expect(root.textContent).toContain('端口用')
+  })
+
+  it('重命名会话调用服务端接口', async () => {
+    mocks.listAgentSessions.mockResolvedValue({ ok: true, sessions: [session], total: 1 })
+    const prompt = vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '新标题' } as never)
+    const root = await mountView()
+    const edit = root.querySelector('.session-edit') as HTMLElement
+    expect(edit).toBeTruthy()
+    edit.click()
+    await flushPromises()
+
+    expect(mocks.renameAgentSession).toHaveBeenCalledWith('s1', '新标题')
+    prompt.mockRestore()
   })
 
   it('搜索会话时按标题查询', async () => {
