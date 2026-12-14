@@ -195,7 +195,14 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
 
     <el-tabs v-model="activeTab">
       <el-tab-pane label="LLM 请求" name="llm">
-        <el-table v-loading="loading" :data="llmCalls" class="table" empty-text="还没有 LLM 调用记录">
+        <el-table
+          v-loading="loading"
+          :data="llmCalls"
+          class="table"
+          empty-text="还没有 LLM 调用记录"
+          row-class-name="clickable-row"
+          @row-click="openDetail"
+        >
           <el-table-column label="时间" width="170">
             <template #default="{ row }">{{ timeLabel(row.ts) }}</template>
           </el-table-column>
@@ -227,9 +234,11 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="内容" width="90">
+          <el-table-column label="内容" width="90" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openDetail(row)">查看</el-button>
+              <el-button link type="primary" size="small" @click.stop="openDetail(row)">
+                查看
+              </el-button>
             </template>
           </el-table-column>
           <el-table-column label="错误" min-width="220" show-overflow-tooltip>
@@ -370,6 +379,10 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
 </template>
 
 <style scoped>
+:deep(.clickable-row) {
+  cursor: pointer;
+}
+
 .detail-meta {
   margin-bottom: 12px;
   font-size: 12px;
