@@ -45,7 +45,7 @@ HTTP / CLI / MCP
 | `__main__.py` / `cli/` | 包入口与运维 CLI（`serve` / `memory` / `space` / `user` / `key` / `stats` / `audit` …） |
 | `app.py` / `memory_server.py` | FastAPI 工厂、中间件、错误信封、路由注册；进程启动与自动重启 |
 | `api/` | HTTP 入口：`client` / `admin` / `spaces` / `keys` / `me` 路由，`auth`（双域鉴权）、`ui`（`/admin` SPA 托管）、`http_utils` |
-| `mcp/` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP，7 个 client 工具） |
+| `mcp/` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP，8 个 client 工具） |
 | `services/` | 用例层：memory / capture / agent / spaces / users / keys / admin_ops / setup，HTTP/CLI/MCP 共用 |
 | `domain/` | 领域层：`access`（角色与记忆层授权）、`scope`（召回作用域）、`capture`、`distill`、`soul`、`agent`（单轮召回/决策）、`agent_loop`（工具循环） |
 | `repositories/` | 数据层：`db`（schema 与事务）、`storage`（空间路径与回收站）、`search_store`（关键词 + 向量）、`observability`、`memory_store/`（Markdown 条目与 `MEMORY.md`）、`registry/`（用户/空间/成员/key/审计） |

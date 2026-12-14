@@ -73,7 +73,7 @@ HTTP 400
 
 ## 3. 工具清单
 
-共 **7 个**工具（真实定义在 `server/mcp/sdk.py`；`mcp_http.TOOLS` 是未使用的旧副本）：
+共 **8 个**工具（真实定义在 `server/mcp/sdk.py`；`mcp_http.TOOLS` 是未使用的旧副本）：
 
 | 工具 | 必填参数 | 可选参数 | 说明 |
 | --- | --- | --- | --- |
@@ -83,6 +83,7 @@ HTTP 400
 | `memory_write` | `type`、`title`、`content` | `tags`、`id`、`confidence`、`overwrite` | 写一条记忆；同名默认拒绝 |
 | `memory_edit` | `uri`、`old`、`new` | `replaceAll` | 精确字符串替换 |
 | `memory_forget` | `uri`、`confirm` | — | 删除；`confirm:true` 才执行 |
+| `memory_agent` | `message` | `history`、`maxSteps` | 服务器端 agent 工具循环；返回 steps/citations |
 | `memory_reflect` | `question` | `limit`、`type` | 服务器端召回；未启用 LLM 时降级检索 |
 
 要点：
@@ -105,7 +106,7 @@ HTTP 400
 - `serverInfo`：`{"name":"sg-mem","version":"<MCP SDK 版本>"}`（不是 sg-mem 自身版本；当前 SDK `1.30.0`）。
 - `capabilities`：`tools`（另有 SDK 默认的 `prompts` / `resources`，本服务未注册实际内容）。
 - `ping`：返回 `{}`。
-- `tools/list`：返回 7 个工具及 SDK 生成的 `inputSchema` / `outputSchema`。
+- `tools/list`：返回 8 个工具及 SDK 生成的 `inputSchema` / `outputSchema`。
 - `tools/call`：执行工具；业务失败也走 `result`（`isError:true`），HTTP 仍为 200。
 
 ```json

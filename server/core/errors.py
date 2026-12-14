@@ -19,6 +19,7 @@ ERROR_CODE_TO_HTTP_STATUS: dict[str, int] = {
     "entry_not_found": 404,
     "grants_required": 400,
     "key_grants_locked": 409,
+    "key_expires_locked": 409,
     "invalid_memory_access": 400,
     "invalid_storage_path": 400,
     "space_limit_reached": 409,

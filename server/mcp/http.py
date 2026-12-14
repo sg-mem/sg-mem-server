@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from server.domain import access
+from server.services import agent as agent_service
 from server.services import memory as memory_service
 
 
@@ -68,6 +69,25 @@ TOOLS: list[dict[str, Any]] = [
         "name": "memory_forget",
         "description": "删除一条记忆（confirm:true 才执行；决策记录不可删）。",
         "inputSchema": {"type": "object", "properties": {"uri": {"type": "string"}, "confirm": {"type": "boolean"}}, "required": ["uri", "confirm"]},
+    },
+    {
+        "name": "memory_agent",
+        "description": "服务器端记忆 agent：工具循环回答问题（会自己检索/读取记忆并给出 steps/citations）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "message": {"type": "string"},
+                "history": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"role": {"type": "string"}, "content": {"type": "string"}},
+                    },
+                },
+                "maxSteps": {"type": "number"},
+            },
+            "required": ["message"],
+        },
     },
     {
         "name": "memory_reflect",
@@ -139,6 +159,11 @@ def call_tool(ctx: access.SpaceIdentity, name: str, args: dict[str, Any], config
             return {"ok": False, "message": "key 不能代删他人个人层记忆"}
         from server.repositories.memory_store import forget_entry
         result = forget_entry(ctx.space_dir, args)
+        return result
+    if name == "memory_agent":
+        result = agent_service.chat(data_root=config["data_dir"], app_config=config,
+                                    ctx=ctx, body=args)
+        result.pop("spaceId", None)
         return result
     if name == "memory_reflect":
         result = memory_service.reflect_memory(data_root=config["data_dir"], app_config=config, ctx=ctx, body=args)

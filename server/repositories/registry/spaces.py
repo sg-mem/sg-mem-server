@@ -214,6 +214,11 @@ def purge_space(data_root: str, space_id: str, *, actor_user_id: str | None = No
             raise space_not_found()
         if row["status"] != "trashed":
             raise ApiError("conflict", "只能彻底删除回收站里的空间")
+        # Agent 会话没有外键约束：随空间一起清理，避免孤儿数据。
+        conn.execute(
+            "DELETE FROM agent_messages WHERE session_id IN"
+            " (SELECT id FROM agent_sessions WHERE space_id = ?)", (space_id,))
+        conn.execute("DELETE FROM agent_sessions WHERE space_id = ?", (space_id,))
         conn.execute("DELETE FROM spaces WHERE id = ?", (space_id,))
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
           space_id=None, action="space.purge", target=space_id)

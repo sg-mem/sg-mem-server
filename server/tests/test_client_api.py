@@ -52,6 +52,36 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_agent_session_crud(self) -> None:
+        headers = self._headers(self.self_key)
+        created = self.client.post("/api/v1/agent/sessions", json={"title": "API 会话"},
+                                   headers=headers)
+        self.assertEqual(created.status_code, 200, created.text)
+        session_id = created.json()["session"]["id"]
+
+        listed = self.client.get("/api/v1/agent/sessions", headers=headers).json()
+        self.assertEqual([item["id"] for item in listed["sessions"]], [session_id])
+
+        messages = self.client.get(f"/api/v1/agent/sessions/{session_id}/messages",
+                                   headers=headers).json()
+        self.assertEqual(messages["messages"], [])
+
+        renamed = self.client.patch(f"/api/v1/agent/sessions/{session_id}",
+                                    json={"title": "改名"}, headers=headers).json()
+        self.assertEqual(renamed["session"]["title"], "改名")
+
+        truncated = self.client.post(f"/api/v1/agent/sessions/{session_id}/truncate",
+                                     json={"keep": 0}, headers=headers).json()
+        self.assertTrue(truncated["ok"], truncated)
+
+        # 别人（另一个 key）看不到这个会话
+        other_list = self.client.get("/api/v1/agent/sessions",
+                                     headers=self._headers(self.other_key)).json()
+        self.assertEqual(other_list["sessions"], [])
+
+        deleted = self.client.delete(f"/api/v1/agent/sessions/{session_id}", headers=headers)
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+
     def test_single_grant_key_omits_space(self) -> None:
         written = self._write(self.self_key, "唯一空间")
         self.assertTrue(written["ok"], written)

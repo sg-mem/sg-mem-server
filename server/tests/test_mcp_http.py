@@ -70,8 +70,8 @@ class McpHttpTests(unittest.TestCase):
         self.assertIn("serverInfo", init.get("result", {}))
         _, listed = self._post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
-        self.assertEqual(len(names), 7)
-        for expected in ("memory_reflect", "memory_write", "memory_search"):
+        self.assertEqual(len(names), 8)
+        for expected in ("memory_agent", "memory_reflect", "memory_write", "memory_search"):
             self.assertIn(expected, names)
         _, written = self._post({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                  "params": {"name": "memory_write",
@@ -82,6 +82,20 @@ class McpHttpTests(unittest.TestCase):
                                   "params": {"name": "memory_search",
                                              "arguments": {"query": "MCP"}}})
         self.assertIn("MCP 写入", searched["result"]["content"][0]["text"])
+
+    def test_memory_agent_tool(self) -> None:
+        from unittest import mock
+        canned = {"ok": True, "mode": "agent", "answer": "端口 31799。",
+                  "steps": [{"tool": "memory_search", "ok": True}],
+                  "citations": [{"uri": "user/u/x.md", "title": "x", "type": "note"}]}
+        with mock.patch("server.mcp.http.agent_service.chat", return_value=canned):
+            _, payload = self._post({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                     "params": {"name": "memory_agent",
+                                                "arguments": {"message": "端口？"}}})
+        self.assertFalse(payload["result"].get("isError"), payload)
+        text = payload["result"]["content"][0]["text"]
+        self.assertIn("端口 31799", text)
+        self.assertIn("memory_search", text)
 
     def test_space_query_param(self) -> None:
         status, _ = self._post({"jsonrpc": "2.0", "id": 1, "method": "tools/call",

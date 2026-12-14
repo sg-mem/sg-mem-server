@@ -286,7 +286,7 @@ MCP 写工具没有 `layer` 参数、返回不带 `spaceId`，与 REST 的差异
 
 - `memory_reflect`：检索证据 → LLM 综合回答；未启用/失败时 `mode:"retrieval"` + `note`，不报 500。
 - `decision_solve`：检索证据 → LLM 在候选项里选一个 → 写 `decisions/<id>.md`；agent 不可用时明确报错。
-- 完整状态在 `/admin/api/health`；`/api/agent/chat`（多步工具循环）见 `docs/agent-bot.md` 规划，尚未实现。
+- 完整状态在 `/admin/api/health`；`/api/agent/chat`（多步工具循环）见 `docs/agent-bot.md`（已实现）。
 
 ## 7.5 对话自动捕获
 
@@ -353,7 +353,7 @@ python3 -m server serve \
   （存储 / 编辑 / 删除 / 检索 / 向量降级 / 决策记录 / HTTP 鉴权）。
 - **DSH 客户端**：探针与真机清单见 [`../../dsh-sg-mem-client/docs/client.md`](../../dsh-sg-mem-client/docs/client.md) §10
   （`probe-core` / `probe-apply` / `probe-client` / `probe-session` / `probe-proxy`）。
-- 端到端：`curl /health` → MCP `tools/list` 能看到 7 个工具（无决策工具）→ DSH 侧 `memory_*` 闭环 →
+- 端到端：`curl /health` → MCP `tools/list` 能看到 8 个工具（无决策工具）→ DSH 侧 `memory_*` 闭环 →
   `dsh_decision_ask` 返回 `decided + recordPath` → 记忆库里只有 `decision_answer`。
 
 ## 13. 非目标

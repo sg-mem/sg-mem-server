@@ -84,7 +84,7 @@
 | --- | --- | --- | --- |
 | GET | `/admin/api/keys?view=mine\|all&spaceId=&status=` | 本人 | 普通用户只看自己的 |
 | POST | `/admin/api/keys` | 本人 | `{name,grants:[{spaceId,permission}],expiresAt?}`；**至少 1 个 grant** |
-| PATCH | `/admin/api/keys/{id}` | 本人 | 只允许 `name`；改 grants/expires → 409 `key_grants_locked` |
+| PATCH | `/admin/api/keys/{id}` | 本人 | 改 `name` / `grants`；过期时间不可改 → 409 `key_expires_locked` |
 | POST | `/admin/api/keys/{id}/rotate` | 本人 | 换 secret，保留 grants/expiry |
 | POST | `/admin/api/keys/{id}/revoke` | 本人 | 撤销 |
 
@@ -110,7 +110,7 @@
 | GET | `/admin/api/embedding`、POST `…/download`、`…/remove` | 本地模型 |
 | POST | `/admin/api/restart` | 重启进程 |
 | GET | `/admin/api/current-space` | 当前空间（按头/参数或唯一空间） |
-| POST | `/admin/api/memory/search\|list\|read\|edit\|forget\|share\|overview\|tree\|query` | 当前空间记忆 |
+| POST | `/admin/api/memory/search\|list\|read\|edit\|forget\|share\|overview\|tree` | 当前空间记忆 |
 | POST | `/admin/api/decision/solve` | 服务端 agent 决策 |
 | POST | `/admin/api/agent/chat`、`/admin/api/agent/chat/stream` | Agent Bot（工具循环；stream 为 SSE） |
 | GET/POST/PATCH/DELETE | `/admin/api/agent/sessions…` | 会话列表/新建/改名/删除；`…/{id}/messages` 读消息、`…/{id}/truncate` 回滚尾部 |
@@ -160,7 +160,7 @@ POST /admin/api/keys
 
 - 不传 grants → 400 `grants_required`。
 - permission=write 但你在该空间是 reader → 403。
-- 创建后改 grants → 409 `key_grants_locked`。
+- 创建后可改 grants（按 owner 角色重新校验）；过期时间不可改（409 `key_expires_locked`）。
 
 ### 删除空间（进回收站）
 
@@ -221,7 +221,7 @@ GET /admin/api/observability/queues
 | 404 | `space_not_found` | 不是成员 / 空间已删 |
 | 400 | `space_required` | 属于多个空间但未指定当前空间 |
 | 400 | `grants_required` | 建 key 未关联空间 |
-| 409 | `key_grants_locked` | 尝试改 key 授权/过期 |
+| 409 | `key_expires_locked` | 尝试改 key 过期时间 |
 | 409 | `space_limit_reached` | 超过 `spaces.maxPerUser`（0=不限） |
 | 400 | `invalid_storage_path` | 路径绝对/越界/保留/嵌套 |
 | 409 | `trash_disabled` | 回收站关闭时删除空间 |

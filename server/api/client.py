@@ -119,6 +119,49 @@ async def agent_chat_stream(request: Request, ctx=Depends(require_client)) -> An
     return await sse_response(request, events)
 
 
+@router.get("/agent/sessions")
+async def agent_sessions(request: Request, ctx=Depends(require_client)) -> Any:
+    return result_response(agent_service.list_sessions(
+        data_root=request.app.state.config["data_dir"], ctx=ctx))
+
+
+@router.post("/agent/sessions")
+async def agent_session_create(request: Request, ctx=Depends(require_client)) -> Any:
+    return result_response(agent_service.create_session(
+        data_root=request.app.state.config["data_dir"], ctx=ctx,
+        body=await json_body(request, allow_empty=True)))
+
+
+@router.patch("/agent/sessions/{session_id}")
+async def agent_session_rename(request: Request, session_id: str,
+                               ctx=Depends(require_client)) -> Any:
+    return result_response(agent_service.rename_session(
+        data_root=request.app.state.config["data_dir"], ctx=ctx, session_id=session_id,
+        body=await json_body(request)))
+
+
+@router.delete("/agent/sessions/{session_id}")
+async def agent_session_delete(request: Request, session_id: str,
+                               ctx=Depends(require_client)) -> Any:
+    return result_response(agent_service.delete_session(
+        data_root=request.app.state.config["data_dir"], ctx=ctx, session_id=session_id))
+
+
+@router.post("/agent/sessions/{session_id}/truncate")
+async def agent_session_truncate(request: Request, session_id: str,
+                                 ctx=Depends(require_client)) -> Any:
+    return result_response(agent_service.truncate_session(
+        data_root=request.app.state.config["data_dir"], ctx=ctx, session_id=session_id,
+        body=await json_body(request)))
+
+
+@router.get("/agent/sessions/{session_id}/messages")
+async def agent_session_messages(request: Request, session_id: str,
+                                 ctx=Depends(require_client)) -> Any:
+    return result_response(agent_service.session_messages(
+        data_root=request.app.state.config["data_dir"], ctx=ctx, session_id=session_id))
+
+
 @router.post("/memory/recall")
 async def memory_recall(request: Request, ctx=Depends(require_client)) -> Any:
     """会话开始召回：记忆片段 + 人物画像（soul）；不调 LLM。"""

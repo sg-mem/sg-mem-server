@@ -166,7 +166,7 @@
 1. ✅ `server/domain/agent_loop.py`：工具 schema、循环、steps/citations、降级；
 2. ✅ `/api/v1/agent/chat`、`/admin/api/agent/chat`；`memory_reflect` 保留单轮（MCP 仍用它）；
 3. ✅ 管理台 Agent Bot 多轮 + 步骤折叠 + 引用抽屉；
-4. ⬜ MCP `memory_reflect` 暂未加 `steps?`（它仍是单轮检索+回答）；
+4. ✅ MCP 新增 `memory_agent` 工具（工具循环，返回 steps/citations）；`memory_reflect` 仍是单轮；
 5. ✅ 测试：脚本化 LLM 多步（search→read→answer）、写开关与允许清单、maxSteps 超限、LLM 失败降级、越权读他人 self 层、非法参数、未知工具；
 6. ✅ 文档：本文与 `server.md` / `client-api.md` / `design.md` / `frontend.md` 已更新。
 

@@ -4,6 +4,7 @@ import {
   ChatDotRound,
   Close,
   Download,
+  EditPen,
   MagicStick,
   Promotion,
   RefreshLeft,
@@ -648,6 +649,9 @@ onBeforeUnmount(() => {
                 <template v-if="session.messageCount"> · {{ session.messageCount }} 条</template>
               </div>
             </div>
+            <el-icon class="session-edit" title="重命名" @click.stop="renameSession(session)">
+              <EditPen />
+            </el-icon>
             <el-icon class="session-del" title="删除对话" @click.stop="removeSession(session)">
               <Close />
             </el-icon>
@@ -1498,6 +1502,7 @@ onBeforeUnmount(() => {
   color: var(--sgm-muted);
 }
 
+.session-edit,
 .session-del {
   flex: 0 0 14px;
   font-size: 13px;
@@ -1505,8 +1510,13 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
+.session-item:hover .session-edit,
 .session-item:hover .session-del {
   opacity: 1;
+}
+
+.session-edit:hover {
+  color: var(--sgm-accent);
 }
 
 .session-del:hover {

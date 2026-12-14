@@ -101,6 +101,16 @@ def create_mcp_server() -> FastMCP:
         args = {"uri": uri, "confirm": confirm}
         return _tool(_ctx_from(ctx), "memory_forget", args, _config_from(ctx))
 
+    @server.tool(name="memory_agent",
+                 description="服务器端记忆 agent：工具循环回答，返回 steps/citations。")
+    async def memory_agent(message: str, history: list[dict[str, Any]] | None = None,
+                           maxSteps: int | None = None,  # noqa: N803
+                           ctx: Context = None) -> str:
+        args: dict[str, Any] = {"message": message}
+        if history is not None: args["history"] = history
+        if maxSteps is not None: args["maxSteps"] = maxSteps
+        return _tool(_ctx_from(ctx), "memory_agent", args, _config_from(ctx))
+
     @server.tool(name="memory_reflect", description="服务器端记忆 agent 召回；未启用 LLM 时降级为检索。")
     async def memory_reflect(question: str, limit: int | None = None, type: str | None = None,  # noqa: A002
                            ctx: Context = None) -> str:

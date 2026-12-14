@@ -35,7 +35,7 @@ curl -s -H "authorization: Bearer $KEY" -H "x-sg-mem-space: $SPACE" \
 
 - client REST 只认 **API key**：`Authorization: Bearer sgm_...`（格式 `sgm_<key_id>_<secret>`）。
 - key 属于某个用户；创建时必须显式授权一个或多个空间（`read` / `write`）。
-- grants 与过期时间在创建后**不可修改**（要换授权只能新建 key）；轮换只换 secret，保留 grants。
+- grants 创建后可由 owner 修改（服务端按当前角色重新校验）；过期时间不可改；轮换只换 secret，保留 grants。
 - key 继承其 owner 在该空间的角色与 `memoryAccess`；key 自身不配层/范围。
 - 登录 session（Cookie 或 session token）**不能**调用 client API；key 也不能调用后台 API。
 - 以下情况统一 `401 unauthorized`：缺 key、key 无效/过期/撤销、owner 被禁用、
@@ -92,6 +92,9 @@ curl -s -H "authorization: Bearer $KEY" -H "x-sg-mem-space: $SPACE" \
 | POST | `/api/v1/memory/reflect` | 服务器端检索 +（可选）LLM 综合回答；`history` 传多轮上下文 |
 | POST | `/api/v1/agent/chat` | 服务器端 agent 工具循环：LLM 自行检索/读记忆后回答，返回 `steps/citations` |
 | POST | `/api/v1/agent/chat/stream` | 同上，SSE 流式：`reasoning/content/step/done` 事件 |
+| GET/POST/PATCH/DELETE | `/api/v1/agent/sessions…` | agent 会话列表/新建/改名/删除（按空间+用户隔离） |
+| GET | `/api/v1/agent/sessions/{id}/messages` | 会话消息（含 steps/citations/interrupted） |
+| POST | `/api/v1/agent/sessions/{id}/truncate` | 回滚尾部消息（编辑/重新生成前用） |
 | POST | `/api/v1/memory/recall` | 会话开始召回：预算内条目 + 可注入文本 + 人物画像（支持 server/pwd/project_id） |
 | POST | `/api/v1/memory/soul` | 读人物画像（self/space） |
 | POST | `/api/v1/memory/soul/write` | 追加画像信息，服务器 agent 合并进 `SOUL.md` |

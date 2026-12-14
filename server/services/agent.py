@@ -54,7 +54,7 @@ def chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentit
             content=str(result.get("answer") or ""),
             steps=result.get("steps") or [], citations=result.get("citations") or [],
             evidence=result.get("evidence") or [], note=result.get("note"),
-            interrupted=result.get("mode") != "agent")
+            interrupted=False)
     return result
 
 
