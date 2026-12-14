@@ -120,6 +120,10 @@
 
 > 记忆类接口的「当前空间」：请求头 `X-SG-MEM-Space` 或 `?space=`；都没有时，如果用户只属于
 > 1 个空间就自动用它，属于多个返回 400 `space_required`（前端空间选择器负责带）。
+>
+> 空间 `settings.retrieval`（`mode` / `topK` / `minScore` / `keywordWeight` / `vectorWeight`）
+> 已作用于 `memory/search` 和 agent 的 `memory_search`：`topK` 是未显式传 `limit` 时的默认条数。
+> `settings.quota` 与 `settings.backup` 目前是预留字段，不会自动执行。
 
 ## 2. 关键示例
 

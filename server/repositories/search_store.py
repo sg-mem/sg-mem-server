@@ -86,10 +86,22 @@ def snippet_of(entry: dict[str, Any], tokens: list[str], phrase: str) -> str:
     return f"{prefix}{piece}{suffix}"
 
 
+def _number(value: Any, fallback: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
 def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, Any],
            libraries: list[dict[str, Any]] | None = None,
-           vectors_path: str | None = None) -> dict[str, Any]:
-    """检索空间内可见条目，返回 ``{ok, results, mode, note?, total}``。"""
+           vectors_path: str | None = None,
+           retrieval: dict[str, Any] | None = None) -> dict[str, Any]:
+    """检索空间内可见条目，返回 ``{ok, results, mode, note?, total}``。
+
+    ``retrieval`` 是空间设置里的 ``settings.retrieval``：mode（keyword/hybrid）、
+    topK（未显式传 limit 时的默认条数）、minScore、keywordWeight/vectorWeight。
+    """
     query = str(payload.get("query") or "").strip()
     if query == "":
         return {"ok": False, "message": "query 不能为空。"}
@@ -113,8 +125,16 @@ def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
     mode = "keyword"
     note = None
 
+    retrieval = retrieval if isinstance(retrieval, dict) else {}
+    mode_setting = str(retrieval.get("mode") or "").strip().lower()
+    use_vector = mode_setting != "keyword"
+    keyword_weight = _number(retrieval.get("keywordWeight"), KEYWORD_WEIGHT)
+    vector_weight = _number(retrieval.get("vectorWeight"), VECTOR_WEIGHT)
+    min_score = _number(retrieval.get("minScore"), 0.0)
+    default_limit = retrieval.get("topK")
+
     ready, reason = embeddings.embedding_ready(embedding_config, space_dir)
-    if ready:
+    if use_vector and ready:
         try:
             vectors_path = vectors_path or os.path.join(space_dir, ".state", "vectors.json")
             # 缓存键带来源前缀：本地模型 id 与远程模型名可能同名，不能混用向量。
@@ -161,11 +181,16 @@ def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
         keyword = 0.0 if max_keyword == 0 else item["keyword"] / max_keyword
         if "vector_score" not in item:
             return keyword
-        return keyword * KEYWORD_WEIGHT + item["vector_score"] * VECTOR_WEIGHT
+        return keyword * keyword_weight + item["vector_score"] * vector_weight
 
     scored.sort(key=combined, reverse=True)
     limit = payload.get("limit")
-    limit = min(50, max(1, int(limit))) if isinstance(limit, (int, float)) else 8
+    if isinstance(limit, (int, float)):
+        limit = min(50, max(1, int(limit)))
+    elif isinstance(default_limit, (int, float)) and default_limit > 0:
+        limit = min(50, max(1, int(default_limit)))
+    else:
+        limit = 8
     results = []
     for item in scored[:limit]:
         entry = item["entry"]
@@ -184,7 +209,8 @@ def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
         }
         if "vector_score" in item:
             row["vectorScore"] = round(item["vector_score"], 3)
-        results.append(row)
+        if row["score"] >= min_score:
+            results.append(row)
     return {"ok": True, "results": results, "mode": mode, "total": len(entries), "note": note}
 
 

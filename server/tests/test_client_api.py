@@ -52,6 +52,19 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_space_retrieval_settings_apply(self) -> None:
+        patched = self.client.patch(f"/admin/api/spaces/{self.space_id}",
+                                    json={"settings": {"retrieval": {"topK": 2,
+                                                                     "minScore": 0}}})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        for index in range(3):
+            self._write(self.self_key, f"共同主题 {index}")
+        response = self.client.post("/api/v1/memory/search",
+                                    json={"query": "共同主题"},
+                                    headers=self._headers(self.self_key))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["results"]), 2)
+
     def test_agent_session_crud(self) -> None:
         headers = self._headers(self.self_key)
         created = self.client.post("/api/v1/agent/sessions", json={"title": "API 会话"},

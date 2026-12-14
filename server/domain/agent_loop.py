@@ -215,8 +215,11 @@ def _tool_memory_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
     tags = args.get("tags")
     if isinstance(tags, list) and tags:
         payload["tags"] = [str(tag) for tag in tags]
+    settings = (ctx.identity.space or {}).get("settings")
+    retrieval = settings.get("retrieval") if isinstance(settings, dict) else None
     result = search_store.search(ctx.space_dir, payload, ctx.config.get("embedding") or {},
-                                 libraries=ctx.libraries, vectors_path=ctx.vectors_path)
+                                 libraries=ctx.libraries, vectors_path=ctx.vectors_path,
+                                 retrieval=retrieval or {})
     rows = [
         {"uri": row.get("uri"), "type": row.get("type"), "title": row.get("title"),
          "score": row.get("score"), "snippet": row.get("snippet")}

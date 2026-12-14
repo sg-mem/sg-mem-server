@@ -77,10 +77,12 @@ def edit_memory(*, ctx: access.SpaceIdentity, body: dict[str, Any]) -> dict[str,
 
 def search_memory(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentity, body: dict[str, Any]) -> dict[str, Any]:
     libraries = access.libraries(ctx.space_dir, ctx)
+    settings = ctx.space.get("settings") if isinstance(ctx.space.get("settings"), dict) else {}
     result = search_store.search(ctx.space_dir, body,
                                  effective_config(app_config, ctx.space).get("embedding") or {},
                                  libraries=libraries,
-                                 vectors_path=vectors_path(data_root, ctx.space_id))
+                                 vectors_path=vectors_path(data_root, ctx.space_id),
+                                 retrieval=settings.get("retrieval") or {})
     if result.get("ok"):
         result["spaceId"] = ctx.space_id
     return result

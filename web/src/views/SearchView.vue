@@ -43,7 +43,6 @@ async function runSearch(): Promise<void> {
     result.value = await searchMemory({
       query: text,
       type: type.value || undefined,
-      limit: 20,
     })
   } catch (err) {
     result.value = null
