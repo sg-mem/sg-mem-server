@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import concurrent.futures
+import datetime
 import hashlib
 import json
 import os
 import tempfile
 
 import unittest
+from unittest import mock
 
 from server.domain import capture
 from server.domain import distill
@@ -21,7 +23,25 @@ def _read_lines(path: str) -> list[dict]:
         return [json.loads(line) for line in handle if line.strip()]
 
 
-class CaptureTests(unittest.TestCase):
+FIXED_TZ = datetime.timezone(datetime.timedelta(hours=8))
+
+
+class CaptureTestBase(unittest.TestCase):
+    """固定测试用的服务端时区，避免 CI（UTC）与本地（+08）的日目录断言漂移。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._tz_patch = mock.patch("server.domain.capture._local_tz", return_value=FIXED_TZ)
+        cls._tz_patch.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tz_patch.stop()
+        super().tearDownClass()
+
+
+class CaptureTests(CaptureTestBase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.space = os.path.join(self.tmp.name, "space")
@@ -398,7 +418,7 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("未开启", result["note"])
 
 
-class CaptureHttpTests(unittest.TestCase):
+class CaptureHttpTests(CaptureTestBase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.config, self.client, self.admin, self.space_id = bootstrap_client(self.tmp.name)
