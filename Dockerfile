@@ -16,7 +16,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY server/ ./server/
 # 前端产物随镜像提供：/admin 由 FastAPI 同源托管
-COPY --from=web /web/dist ./server/static/admin/
+# web 阶段 WORKDIR=/web，vite.config.ts 的 outDir=../server/static/admin → /server/static/admin
+COPY --from=web /server/static/admin ./server/static/admin/
 COPY README.md ./
 
 ENV PYTHONUNBUFFERED=1
