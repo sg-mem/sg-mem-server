@@ -42,7 +42,7 @@
 ### 2.2 非目标
 
 - ❌ 不把前端拆成独立服务/独立域名（理由见 §3）。
-- ❌ 不引入 SSR / Nuxt，不做多语言，不做 PWA。
+- ❌ 不引入 SSR / Nuxt，不做 PWA。（2026-12-15 变更：管理台已支持多语言，见下方「多语言」补记）
 - ❌ 不改 client API（`/api/v1/*`）与 MCP 契约。
 - ❌ 不重命名 `/admin/api/*` 路径（`docs/admin-api.md` 的契约保持有效）。
 - ❌ 不做视觉重做：配色、圆角、阴影沿用现有 CSS 变量的观感。
@@ -170,7 +170,7 @@ web/
 | 浏览器端凭证 | `localStorage` 里的 Bearer，同时带 Cookie | **只依赖 `sg_mem_admin` Cookie**（HttpOnly / SameSite=Strict / Path=/） |
 | 请求方式 | `Authorization: Bearer <session>` | `axios` 开 `withCredentials: true`，同源自动带 Cookie |
 | 脚本/运维 | Bearer | **保留**：`verify_admin` 继续接受 Bearer，不变 |
-| CSRF | — | 同源 + SameSite=Strict 已足够，不额外加 CSRF token |
+| CSRF | — | 同源 + SameSite=Strict；后台写请求再校验 `Origin` 与 Host 一致（无 Origin 的脚本请求放行） |
 | 会话过期 | 8h、进程重启即失效 | 不变（后端不改） |
 
 ### 7.2 新增：会话探测端点
@@ -409,7 +409,7 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 - 新增 admin 接口：`GET /admin/api/embedding`、`POST /admin/api/embedding/{download,remove}`、`POST /admin/api/config/probe`。
 - 配置新增 `embedding.provider` / `embedding.modelDir`（默认 `<data>/.models`）；可选依赖 `onnxruntime`、`tokenizers`、`numpy` 写进 `requirements.txt`。
 
-模型目录（5 个，量化 ONNX 体积）：bge-small-zh-v1.5（512/512/24MB）、embeddinggemma-300m（768/2048/316MB）、bge-m3（1024/8192/560MB）、jina-embeddings-v2-base-zh（768/8192/156MB）、bge-large-zh-v1.5（1024/512/312MB）。
+模型目录（7 个，量化 ONNX 体积）：bge-small-zh-v1.5（512/512/24MB）、embeddinggemma-300m（768/2048/316MB）、bge-m3（1024/8192/560MB）、jina-embeddings-v2-base-zh（768/8192/156MB）、bge-large-zh-v1.5（1024/512/312MB）、harrier-oss-v1-270m（640/32768/344MB）、granite-embedding-97m-multilingual-r2（384/32768/98MB）。
 
 验证：
 
@@ -425,12 +425,20 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 | 路由 | 页面 | 主要接口 | 说明 |
 | --- | --- | --- | --- |
 | `/admin/spaces` | 我的空间 | `GET/POST /admin/api/spaces` | 管理员可看全部；普通用户只看自己的 |
-| `/admin/spaces/:id` | 空间详情 | `GET/PATCH/DELETE /spaces/{id}`、members、stats、rules、soul | 概览/人物画像（含历史版本/回滚）/成员/设置/空间规则/危险区 |
-| `/admin/keys` | 我的密钥 | `GET/POST /keys`、rotate/revoke | 创建时逐空间勾选 read/write，必须选一个；secret 只显示一次 |
+| `/admin/spaces/:id` | 空间详情 | `GET/PATCH/DELETE /spaces/{id}`、members、stats、rules、soul、skills | 概览/人物画像（含历史版本/回滚）/成员/设置/技能/空间规则/危险区 |
+| `/admin/keys` | 我的密钥 | `GET/POST /keys`、rotate/reveal/revoke | 只展示/管理当前登录用户自己的 key（管理员也不展示他人 key）；创建时逐空间勾选 read/write，必须选一个；secret 可随时「查看密钥」复制（旧 key 需轮换后才有明文） |
 | `/admin/account` | 账号 | `GET /me`、`POST /me/password` | 资料与改密码（不影响 key） |
 | `/admin/trash` | 回收站（管理员） | `GET /trash`、restore/purge | 恢复/彻底删除 |
 | `/admin/users` | 用户（管理员） | `/users` | 新建用户返回一次性密码 + 初始空间；启停/改密/删除 |
 | `/admin/settings` | 系统设置（管理员） | `/config`、`/embedding` | 保持原 6 个页签 |
+
+空间详情「技能」页签（`web/src/components/SkillsPanel.vue`）：
+
+- 团队技能 / 我的技能两个子页；列表支持搜索、状态筛选、待审核角标。
+- 详情抽屉：当前发布 vs 待审核草稿、版本时间线、证据、审核记录、近 30 天使用。
+- 操作：提交审核、发布、驳回、回滚、归档、编辑草稿、拆分；团队层多选后可合并。
+- 设置弹窗：`skills` 全部字段（自动结晶、个人通道、冷却、门槛、模型）。
+- 所有写操作都走后端权限；非审核人按钮不显示（服务端仍会 403 兜底）。
 
 ### 16.2 空间选择与请求头
 
@@ -508,3 +516,14 @@ cd web && npm run lint && npm run test && npm run build  # 前端
 - 后端 `python3 -m unittest discover -s server/tests -t .` → **136 项全绿**（新增 `test_providers.py`：
   注册/默认值/space policy/active 越界/Key 掩码）。
 - 前端 lint/build 通过；`npm run test` → 25 项通过（1 项按环境跳过），设置页测试已改为多服务商 UI。
+
+
+## 多语言（2026-12-15 实施）
+
+- 语言包：`zh-CN`（源语言/默认）、`zh-TW`、`en-US`、`hi-IN`、`es-ES`、`fr-FR`；
+  字典在 `web/src/i18n/locales/*.json`，界面文案键为 `m.<hash>`，由 `web/src/i18n/index.ts` 提供 `t()`。
+- 语言切换：顶栏/登录页/初始化页的 `LocaleSwitcher`；偏好写入 `localStorage['sg-mem.locale']`，
+  登录后同步到 `users.locale`（`PATCH /admin/api/me/locale`），加载会话时以账号为准。
+- Element Plus 组件语言由 `App.vue` 的 `<el-config-provider>` 跟随切换；`<html lang>` 同步更新。
+- 弹窗/提示等接口错误文案由服务端按 `Accept-Language` 渲染（错误目录在 `server/core/i18n_messages.json`）。
+- 空间可设「内容语言」（`settings.language`，默认 `auto`），只影响蒸馏/决策/画像合并/Agent 生成的默认语言，不影响界面语言。

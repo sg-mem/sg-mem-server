@@ -245,12 +245,25 @@ def apply_setup(config: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         path = os.path.join(data_dir, ".state", "service.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         config_path = path
-    temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(file_cfg, ensure_ascii=False, indent=2) + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    fd, temporary = tempfile.mkstemp(prefix=".service-", suffix=".tmp",
+                                     dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(file_cfg, ensure_ascii=False, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o600)  # 配置里可能有服务商 apiKey
+        os.replace(temporary, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(temporary):
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
     restart_required = data_dir != config["data_dir"]
     return {"ok": True, "dataDir": data_dir, "restartRequired": restart_required,
             "configPath": path,

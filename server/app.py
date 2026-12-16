@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -19,9 +20,12 @@ from server.api import auth
 from server.api import client as client_router
 from server.api import keys as keys_router
 from server.api import me as me_router
+from server.api import skills as skills_router
+from server.api import space_contents as space_contents_router
 from server.api import spaces as spaces_router
 from server.api import ui
 from server.core.errors import ApiError
+from server.core.i18n import resolve_locale, translate_error
 from server.jobs import scheduler
 from server.mcp.sdk import create_mcp_server
 from server.repositories import db
@@ -76,6 +80,7 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
                   version=VERSION, lifespan=lifespan)
     app.state.config = config
     app.state.sessions = auth.Sessions(ttl=auth.session_ttl(config))
+    app.state.login_guard = auth.LoginGuard()
     app.state.restart = restart
 
     admins = []
@@ -92,6 +97,36 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
                        allow_headers=["*"], expose_headers=["X-Request-ID", "X-Process-Time"])
 
     @app.middleware("http")
+    async def csrf_origin_guard(request: Request, call_next):
+        """后台写请求校验 Origin（防 CSRF / 登录 CSRF）；无 Origin 的脚本请求放行。"""
+        if (request.method not in ("GET", "HEAD", "OPTIONS")
+                and request.url.path.startswith("/admin/api/")):
+            origin = (request.headers.get("origin") or "").strip()
+            if origin:
+                from urllib.parse import urlsplit
+                origin_host = urlsplit(origin).netloc
+                request_host = (request.headers.get("host") or "").strip()
+                if not origin_host or origin_host.lower() != request_host.lower():
+                    return JSONResponse({"ok": False, "error": "forbidden",
+                                         "message": "跨站请求被拒绝"}, status_code=403)
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if request.url.path.startswith(("/admin/api/", "/api/v1/")):
+            response.headers.setdefault("Cache-Control", "no-store")
+        if request.url.scheme == "https":
+            response.headers.setdefault("Strict-Transport-Security",
+                                        "max-age=31536000; includeSubDomains")
+        return response
+
+    @app.middleware("http")
     async def mcp_auth(request: Request, call_next):
         if request.url.path.rstrip("/") == "/mcp":
             try:
@@ -106,12 +141,15 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
 
     @app.exception_handler(ApiError)
     async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
-        return JSONResponse(exc.payload(), status_code=exc.status)
+        locale = resolve_locale(_request.headers, _request.query_params)
+        return JSONResponse(exc.payload(locale), status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        locale = resolve_locale(_request.headers, _request.query_params)
+        message = translate_error("invalid_argument", locale) or "请求参数校验失败"
         return JSONResponse({"ok": False, "error": "invalid_argument",
-                             "message": "请求参数校验失败", "details": exc.errors()},
+                             "message": message, "details": exc.errors()},
                             status_code=400)
 
     @app.exception_handler(StarletteHTTPException)
@@ -124,7 +162,11 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
 
     @app.exception_handler(Exception)
     async def general_error_handler(_request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"ok": False, "error": "internal", "message": str(exc)}, status_code=500)
+        # 细节只写服务端日志，响应不再回传内部异常文本（可能含文件路径/实现细节）。
+        logging.getLogger("sg-mem").exception("未处理异常 %s %s", _request.method,
+                                             _request.url.path)
+        return JSONResponse({"ok": False, "error": "internal", "message": "服务器内部错误"},
+                            status_code=500)
 
     @app.get("/health", tags=["client"])
     async def health() -> JSONResponse:
@@ -140,9 +182,12 @@ def create_app(config: dict[str, Any], *, restart: Callable[[], None] | None = N
         return RedirectResponse("/admin", status_code=302)
 
     app.include_router(client_router.router)
+    app.include_router(skills_router.router)
+    app.include_router(skills_router.admin_router)
     app.include_router(keys_router.router)
     app.include_router(me_router.router)
     app.include_router(spaces_router.router)
+    app.include_router(space_contents_router.router)
     app.include_router(admin_router.router)
     # SPA 挂载必须在 admin API 路由之后：/admin/{path} 的回退不能吞掉 /admin/api/*。
     ui.mount(app)

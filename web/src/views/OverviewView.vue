@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -30,7 +32,7 @@ async function load(): Promise<void> {
       detail.value = (await fetchSpace(current.value.spaceId)).space
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -50,33 +52,33 @@ onMounted(load)
     <el-card v-if="current" shadow="never" class="block">
       <template #header>
         <div class="card-head">
-          <b>当前空间 · {{ current.space.spaceName || current.space.spaceId }}</b>
+          <b>{{ t("m.4098eb2206", { p0: current.space.spaceName || current.space.spaceId }) }}</b>
           <el-tag size="small">{{ current.space.role }} · {{ current.space.memoryAccess }}</el-tag>
         </div>
       </template>
       <el-descriptions :column="4" border>
-        <el-descriptions-item label="条目">{{ stats?.entries ?? 0 }}</el-descriptions-item>
-        <el-descriptions-item label="成员">{{ stats?.members ?? 0 }}</el-descriptions-item>
-        <el-descriptions-item label="文件">{{ stats?.files ?? 0 }}</el-descriptions-item>
-        <el-descriptions-item label="捕获行数">{{ stats?.captures?.lines ?? 0 }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.8fd578b58a')">{{ stats?.entries ?? 0 }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.ab5dea2979')">{{ stats?.members ?? 0 }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.2a0c4740f1')">{{ stats?.files ?? 0 }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.4499b4634a')">{{ stats?.captures?.lines ?? 0 }}</el-descriptions-item>
       </el-descriptions>
       <div class="quick">
-        <el-button type="primary" @click="goto('/search')">检索记忆</el-button>
-        <el-button @click="goto(`${spaceBase}?tab=members`)">成员与权限</el-button>
-        <el-button @click="goto(`${spaceBase}?tab=settings`)">空间设置</el-button>
-        <el-button @click="goto(`${spaceBase}?tab=rules`)">空间规则</el-button>
-        <el-button v-if="canManage" @click="goto(`${spaceBase}?tab=distill`)">蒸馏审批</el-button>
+        <el-button type="primary" @click="goto('/search')">{{ t("m.3b3605a626") }}</el-button>
+        <el-button @click="goto(`${spaceBase}?tab=members`)">{{ t("m.cfe4e50896") }}</el-button>
+        <el-button @click="goto(`${spaceBase}?tab=settings`)">{{ t("m.2c491fe958") }}</el-button>
+        <el-button @click="goto(`${spaceBase}?tab=rules`)">{{ t("m.054fb09083") }}</el-button>
+        <el-button v-if="canManage" @click="goto(`${spaceBase}?tab=distill`)">{{ t("m.f2b2cd4805") }}</el-button>
       </div>
       <p class="muted mono">{{ current.spaceDir }}</p>
     </el-card>
 
     <el-card v-if="current" shadow="never" class="block">
-      <template #header><b>怎么用</b></template>
+      <template #header><b>{{ t("m.6e5fae5e89") }}</b></template>
       <ul class="tips">
-        <li>个人记忆在 <code>user/&lt;你的用户 ID&gt;/</code>，只默认给你自己看；空间共享内容在 <code>public/</code>。</li>
-        <li>把个人经验共享到公共区是「复制」：原条目不变，副本记 `copiedFrom`。</li>
-        <li>公共区的经验/文档建议由「蒸馏审批」产出，而不是把个人记忆平铺过去。</li>
-        <li>key 与成员权限由右上角账号菜单和「成员与权限」管理，client API 的读写范围跟着 key 授权走。</li>
+        <li>{{ t("m.79cbfb92c2") }} <code>{{ t("m.0e30be2990") }}</code>{{ t("m.8eb0d43f2f") }} <code>public/</code>。</li>
+        <li>{{ t("m.a56356daa3") }}</li>
+        <li>{{ t("m.1eb7673cba") }}</li>
+        <li>{{ t("m.1ad7b34d8a") }}</li>
       </ul>
     </el-card>
   </div>

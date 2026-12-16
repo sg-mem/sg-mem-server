@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { onMounted, ref } from 'vue'
 
 import { fetchAudit } from '@/api'
@@ -16,7 +18,7 @@ async function load(): Promise<void> {
     const result = await fetchAudit(200, spaceId.value.trim() || undefined)
     events.value = result.events
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -29,24 +31,24 @@ onMounted(load)
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>审计日志</h2>
-        <p class="muted">登录、空间/成员/密钥变更、配置与蒸馏审批都会记录；不存正文与密钥。</p>
+        <h2>{{ t("m.a722bf4356") }}</h2>
+        <p class="muted">{{ t("m.ec6fc5110d") }}</p>
       </div>
       <div class="toolbar">
-        <el-input v-model="spaceId" placeholder="按空间 ID 过滤" clearable style="width: 220px" />
-        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-input v-model="spaceId" :placeholder="t('m.204b66a470')" clearable style="width: 220px" />
+        <el-button :loading="loading" @click="load">{{ t("m.694fc5efa9") }}</el-button>
       </div>
     </div>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
     <el-table v-loading="loading" :data="events" class="table">
       <el-table-column prop="id" label="#" width="70" />
-      <el-table-column prop="ts" label="时间" width="190" />
-      <el-table-column prop="actorKind" label="来源" width="110" />
-      <el-table-column prop="actorUserId" label="操作者" min-width="150" />
-      <el-table-column prop="spaceId" label="空间" min-width="150" />
-      <el-table-column prop="action" label="动作" width="200" />
-      <el-table-column prop="target" label="目标" min-width="180" />
-      <el-table-column label="详情" min-width="220">
+      <el-table-column prop="ts" :label="t('m.19fcb9eb25')" width="190" />
+      <el-table-column prop="actorKind" :label="t('m.26ca20b161')" width="110" />
+      <el-table-column prop="actorUserId" :label="t('m.6b0bc6432d')" min-width="150" />
+      <el-table-column prop="spaceId" :label="t('m.1a1d03f3dc')" min-width="150" />
+      <el-table-column prop="action" :label="t('m.c500cfabde')" width="200" />
+      <el-table-column prop="target" :label="t('m.73e82552c8')" min-width="180" />
+      <el-table-column :label="t('m.f26225bde6')" min-width="220">
         <template #default="{ row }">
           <code v-if="row.detail" class="detail">{{ JSON.stringify(row.detail) }}</code>
           <span v-else class="muted">-</span>

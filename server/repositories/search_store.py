@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from typing import Any
 
 from server.domain import scope as scope_utils
@@ -22,29 +23,50 @@ VECTOR_WEIGHT = 0.4
 BATCH = 64
 
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+# 非空白、非 ASCII 标点的连续片段：保留字母、数字、重音与组合符（天城文 matras 等）。
+_WORD_CHUNK_RE = re.compile(r"[^\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+")
+_LATIN_FOLD = str.maketrans({"œ": "oe", "æ": "ae", "ß": "ss", "ø": "o", "ł": "l", "đ": "d"})
+
+
+def normalize_text(text: Any) -> str:
+    """统一大小写、全半角与拉丁重音：café→cafe、DÓNDE→donde；不动中文与天城文。"""
+    value = unicodedata.normalize("NFKC", str(text or "")).lower().translate(_LATIN_FOLD)
+    out: list[str] = []
+    for char in value:
+        if "\u00c0" <= char <= "\u024f":
+            decomposed = unicodedata.normalize("NFKD", char)
+            out.append("".join(part for part in decomposed if not unicodedata.combining(part)))
+        else:
+            out.append(char)
+    return "".join(out)
+
+
 def tokenize(query: str) -> tuple[list[str], str]:
-    """切成关键词：英文单词 + 中文二元组 + 短整段。"""
-    text = str(query or "").strip().lower()
+    """切成关键词：中文二元组 + 短整段；拉丁/天城文等按词切分并折叠重音。"""
+    text = normalize_text(query).strip()
     tokens: set[str] = set()
-    for word in re.findall(r"[a-z0-9_]+", text):
-        if len(word) >= 2:
-            tokens.add(word)
-    for run in re.findall(r"[\u4e00-\u9fff]+", text):
-        if len(run) == 1:
-            tokens.add(run)
-        for index in range(len(run) - 1):
-            tokens.add(run[index:index + 2])
-        if len(run) <= 8:
-            tokens.add(run)
+    for chunk in _WORD_CHUNK_RE.findall(text):
+        for part in re.findall(r"[\u4e00-\u9fff]+|[^\u4e00-\u9fff]+", chunk):
+            if _CJK_RE.fullmatch(part):
+                if len(part) == 1:
+                    tokens.add(part)
+                for index in range(len(part) - 1):
+                    tokens.add(part[index:index + 2])
+                if len(part) <= 8:
+                    tokens.add(part)
+            elif len(part) >= 2:
+                tokens.add(part)
     return sorted(tokens), text
 
 
 def keyword_score(entry: dict[str, Any], tokens: list[str], phrase: str) -> float:
     """按标题 / 标签 / 正文 / uri 命中打分。"""
-    title = str(entry.get("title") or "").lower()
-    tags = [str(tag).lower() for tag in entry.get("tags") or []]
-    body = str(entry.get("body") or "").lower()
-    uri = str(entry.get("uri") or "").lower()
+    title = normalize_text(entry.get("title"))
+    tags = [normalize_text(tag) for tag in entry.get("tags") or []]
+    body = normalize_text(entry.get("body"))
+    uri = normalize_text(entry.get("uri"))
+    phrase = normalize_text(phrase)
     score = 0.0
     for token in tokens:
         if token in title:
@@ -167,7 +189,8 @@ def search(space_dir: str, payload: dict[str, Any], embedding_config: dict[str, 
             store["entries"] = {uri: record for uri, record in store["entries"].items() if uri in live}
             embeddings.save_vectors(vectors_path, store)
 
-            query_vector = embeddings.embed_texts(embedding_config, [query], space_dir)[0]
+            query_vector = embeddings.embed_texts(embedding_config, [query], space_dir,
+                                                  as_query=True)[0]
             mode = "hybrid"
             for item in scored:
                 vector = item.get("vector")

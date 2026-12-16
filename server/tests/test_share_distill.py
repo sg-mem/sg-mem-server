@@ -35,10 +35,12 @@ class DistillUnitTests(unittest.TestCase):
         distill.llm.llm_ready = self._ready
         self.tmp.cleanup()
 
-    def _run(self, output: str, max_entries: int = 6) -> dict:
+    def _run(self, output: str, max_entries: int = 6,
+             user_ids: list[str] | None = None) -> dict:
         distill.llm.chat = lambda config, messages, timeout=60.0: output
         return distill.distill_space(self.space, self.llm, actor="u1",
-                                     actor_name="用户一", max_entries=max_entries)
+                                     actor_name="用户一", max_entries=max_entries,
+                                     user_ids=user_ids or ["u1", "u2"])
 
     def test_valid_experience_draft_is_pending_and_hidden(self) -> None:
         output = ('[{"kind":"experience","title":"端口统一","content":'
@@ -56,6 +58,14 @@ class DistillUnitTests(unittest.TestCase):
         # 默认检索/列表看不到未发布产物
         self.assertFalse(any(item["uri"] == uri for item in memory_store.public_entries(self.space)))
         self.assertIn(uri, [item["uri"] for item in memory_store.list_unpublished(self.space)])
+
+    def test_distill_input_only_uses_visible_user_ids(self) -> None:
+        output = ('[{"kind":"experience","title":"别人的经验","content":'
+                  '"## Situation\\ns\\n## Approach\\na\\n## Reflect\\nr\\n",'
+                  '"sources":["user/u2/memories/experiences/e1.md"]}]')
+        result = self._run(output, user_ids=["u1"])
+        self.assertEqual(result["drafts"], [])
+        self.assertIn("不在输入范围", result["dropped"][0]["reason"])
 
     def test_missing_required_section_rejected(self) -> None:
         output = ('[{"kind":"experience","title":"不完整","content":"## Situation\\n只有一段",'

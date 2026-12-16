@@ -1,9 +1,9 @@
 # sg-mem（简单记忆）· 记忆服务
 
 **sg-mem** 是一个独立运行的本地记忆服务：**记忆空间** + Markdown 记忆库 + 关键词/向量检索 +
-对话自动捕获 + 可选 LLM 蒸馏，对 DSH 插件与任何 MCP 客户端提供统一接口。
+对话自动捕获 + 可选 LLM 蒸馏 + **技能（可复用操作流程）**，对 DSH 插件与任何 MCP 客户端提供统一接口。
 
-- **空间**是记忆边界：每个空间有独立目录、成员与规则；空间内分 `user/<uid>/`（个人层）与
+- **空间**是记忆边界：每个空间有独立目录、成员与规则；空间内分 `user/<username>/`（个人层）与
   `public/`（共享层）。
 - 用户是全局账号，可属于多个空间；API key 创建时授权一个或多个空间，创建后不可改授权。
 - 后台 `/admin` 支持用户自助建空间、拉人、发 key；系统管理员管配置、用户、回收站。
@@ -73,16 +73,17 @@ docs/
   admin-api.md       管理台 API 参考（登录/用户/配置/重启/服务端决策/记忆检索）
   frontend.md        管理台前端方案与实施记录（Vue 3 + Element Plus）
   capture.md         对话自动捕获
+  skill.md           技能系统：两层、版本/审核、客户端/管理端 API、自动结晶
 ```
 
 ## 数据布局
 
 ```
 <data_root>/
-  runtime.db                       用户/空间/成员/key/审计
+  runtime.db                       用户/空间/成员/key/审计/技能使用
   spaces/<space_id>/
     README.md AGENTS.md RESOURCE_POLICY.md rules/
-    user/<uid>/                    self 层
+    user/<username>/                    self 层
       MEMORY.md SOUL.md memories/ resources/ decisions/ captures/ skills/
     public/                        space 层
       MEMORY.md SOUL.md memories/ resources/ decisions/ skills/
@@ -126,14 +127,14 @@ systemctl --user enable --now sg-mem
   一个或多个空间（read/write），创建后不可改授权。
 - 后台用账号密码登录 session（任意 active 用户都能登录；用户/回收站/系统设置等需要系统管理员）。
 - 空间选择：`X-SG-MEM-Space` / `?space=`；单关联 key 可省略，多关联必须显式。
-- 记忆分 `self`（自己的 `user/<uid>/`）与 `space`（`public/`）两层；`memory_access=all`
+- 记忆分 `self`（自己的 `user/<username>/`）与 `space`（`public/`）两层；`memory_access=all`
   额外可读他人 self（只读），写永远只写自己的 self + public。
-- 密码只存 hash，key 只存 SHA-256；接口不返回明文/hash。
+- 密码只存 hash；key 存 SHA-256（校验）和明文（后台可随时查看/复制，列表不返回明文）。
 
 ```
 <data_root>/
-  runtime.db                       用户/空间/成员/key/审计
-  spaces/<space_id>/user/<uid>/    self 层
+  runtime.db                       用户/空间/成员/key/审计/技能使用
+  spaces/<space_id>/user/<username>/    self 层
   spaces/<space_id>/public/        space 层
   spaces/<space_id>/rules/         空间规则
   trash/                           回收站
@@ -149,6 +150,7 @@ systemctl --user enable --now sg-mem
 | GET | `/health` | 轻量健康检查（公开） |
 | GET | `/api/v1/spaces`、`/api/v1/space` | key 可访问的空间 / 当前空间 |
 | POST | `/api/v1/memory/{write,read,edit,search,list,forget,overview,share,reflect,recall,soul}` | 记忆 CRUD、共享、检索、agent 召回与会话开始召回、人物画像 |
+| POST | `/api/v1/skills/{search,read,list}` | 已发布技能检索/读取/列表（团队 + 本人个人技能） |
 | POST | `/api/v1/decision/solve` | 服务器端决策（检索记忆 + LLM 选择，只返回结论） |
 | POST | `/api/v1/capture` | 对话自动捕获（插件 turn/end 上报） |
 | POST | `/mcp` | MCP-HTTP（官方 SDK，Streamable HTTP；见 [`docs/mcp-http.md`](docs/mcp-http.md)） |

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 
+from server.core.i18n import content_language_rule
 from server.integrations import llm
 from server.repositories import memory_store
 from server.repositories import observability
@@ -35,14 +36,14 @@ SYSTEM_PROMPT = """你是记忆库的整理员。从给定原文里抽取**可�
 """
 
 
-def build_prompt(text: str, source: str | None) -> list[dict[str, str]]:
+def build_prompt(text: str, source: str | None, language: str = "auto") -> list[dict[str, str]]:
     """构造蒸馏消息。"""
     body = str(text or "").strip()
     if len(body) > MAX_TEXT:
         body = body[:MAX_TEXT] + "\n…（已截断）"
     hint = f"\n来源：{source}" if source else ""
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": SYSTEM_PROMPT + content_language_rule(language)},
         {"role": "user", "content": f"原文：\n\n{body}{hint}"},
     ]
 
@@ -70,7 +71,8 @@ def normalize_entry(item: object) -> dict | None:
     return {"type": entry_type, "title": title, "content": content, "tags": tags, "confidence": confidence}
 
 
-def distill(text: str, config: dict, source: str | None = None, max_entries: int = MAX_ENTRIES) -> dict:
+def distill(text: str, config: dict, source: str | None = None, max_entries: int = MAX_ENTRIES,
+            language: str = "auto") -> dict:
     """蒸馏并落盘，返回 `{ok, drafted, written, dropped, note?}`。"""
     ready, reason = llm.llm_ready(config)
     if not ready:
@@ -79,7 +81,7 @@ def distill(text: str, config: dict, source: str | None = None, max_entries: int
         return {"ok": False, "drafted": [], "written": [], "dropped": [], "note": "原文为空"}
 
     with observability.calling("distill"):
-        output = llm.chat(config, build_prompt(text, source))
+        output = llm.chat(config, build_prompt(text, source, language))
     try:
         items = llm.extract_json_array(output)
     except RuntimeError as error:
@@ -173,20 +175,25 @@ def validate_kind_content(kind: str, content: str) -> tuple[bool, str]:
     return True, ""
 
 
-def gather_space_input(space_dir: str) -> tuple[str, dict[str, dict]]:
-    """收集全体成员 self + public（已发布）条目，返回文本与 uri→entry 映射。"""
+def gather_space_input(space_dir: str, user_ids: list[str]) -> tuple[str, dict[str, dict]]:
+    """收集 ``user_ids`` 个人层 + public（已发布）条目，返回文本与 uri→entry 映射。
+
+    ``user_ids`` 必须由调用方按当前身份/成员表传入，禁止在这里直接 ``os.listdir(user)``
+    把已移除成员或不可见成员的个人记忆喂给蒸馏。
+    """
     from server.repositories.memory_store import member_dir, public_dir, scan_entries
     libraries = [{"prefix": "public", "base": public_dir(space_dir),
                   "layer": "space", "author": None}]
-    user_root = os.path.join(space_dir, "user")
-    try:
-        for user_id in sorted(os.listdir(user_root)):
-            if os.path.isdir(os.path.join(user_root, user_id)):
-                libraries.append({"prefix": f"user/{user_id}",
-                                  "base": member_dir(space_dir, user_id),
-                                  "layer": "self", "author": user_id})
-    except FileNotFoundError:
-        pass
+    seen: set[str] = set()
+    for raw in user_ids:
+        user_id = str(raw or "").strip()
+        if (not user_id or user_id in {".", ".."} or "/" in user_id or "\\" in user_id
+                or user_id in seen):
+            continue
+        seen.add(user_id)
+        libraries.append({"prefix": f"user/{user_id}",
+                          "base": member_dir(space_dir, user_id),
+                          "layer": "self", "author": user_id})
     entries = scan_entries(space_dir, libraries)
     by_uri = {entry["uri"]: entry for entry in entries}
     chunks: list[str] = []
@@ -201,17 +208,18 @@ def gather_space_input(space_dir: str) -> tuple[str, dict[str, dict]]:
 
 
 def distill_space(space_dir: str, config: dict, *, actor: str,
-                  actor_name: str | None = None, max_entries: int = 6) -> dict:
+                  actor_name: str | None = None, max_entries: int = 6,
+                  language: str = "auto", user_ids: list[str]) -> dict:
     """手动/定时蒸馏：产出 public 草稿（reviewStatus=pending），不直接发布。"""
     ready, reason = llm.llm_ready(config)
     if not ready:
         return {"ok": False, "drafts": [], "dropped": [], "note": reason}
-    source_text, by_uri = gather_space_input(space_dir)
+    source_text, by_uri = gather_space_input(space_dir, user_ids)
     if not source_text.strip():
         return {"ok": False, "drafts": [], "dropped": [], "note": "空间里还没有可蒸馏的记忆"}
     with observability.calling("distill", space_dir=space_dir):
         output = llm.chat(config, [
-            {"role": "system", "content": SPACE_SYSTEM_PROMPT},
+            {"role": "system", "content": SPACE_SYSTEM_PROMPT + content_language_rule(language)},
             {"role": "user", "content": f"输入记忆：\n\n{source_text}"},
         ])
     try:

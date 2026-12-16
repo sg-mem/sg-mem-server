@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t, SUPPORTED_LOCALES, LOCALE_LABELS } from '@/i18n'
+
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -13,9 +15,6 @@ import {
   runDistill,
   fetchRule,
   fetchRules,
-  fetchSoul,
-  fetchSoulHistory,
-  fetchSoulVersion,
   fetchSpace,
   listCaptures,
   fetchSpaceProviders,
@@ -24,9 +23,7 @@ import {
   patchMember,
   patchSpace,
   removeMember,
-  rollbackSoul,
   saveRule,
-  saveSoul,
   saveSpaceProviderActive,
   saveSpaceProviderPolicy,
   restoreSpaceBackup,
@@ -37,13 +34,12 @@ import type {
   MemberRecord,
   ModelProvider,
   RuleFile,
-  SoulInfo,
   SpaceBackup,
-  SoulVersion,
   SpaceDetail,
   SpaceProviderState,
 } from '@/api/types'
 import { useSpaceStore } from '@/stores/space'
+import SkillsPanel from '@/components/SkillsPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -60,8 +56,10 @@ const loading = ref(false)
 const error = ref('')
 const initialTab = String(route.query.tab || 'overview')
 const tab = ref(initialTab === 'danger' ? 'settings' : initialTab)
+if (tab.value === 'soul') void router.replace({ name: 'space-soul' })
 
 const settingsForm = reactive({
+  language: 'auto',
   topK: 8,
   captureEnabled: true,
   autoPublishHours: 0,
@@ -79,17 +77,6 @@ const ruleName = ref('')
 const ruleContent = ref('')
 const ruleSaving = ref(false)
 
-const soul = ref<SoulInfo | null>(null)
-const soulLayer = ref<'self' | 'space'>('self')
-const soulContent = ref('')
-const soulLoading = ref(false)
-const soulSaving = ref(false)
-const soulCanEdit = ref(false)
-const soulHistoryDialog = ref(false)
-const soulHistory = ref<SoulVersion[]>([])
-const soulHistoryLoading = ref(false)
-const soulPreview = ref('')
-
 const backups = ref<SpaceBackup[]>([])
 const backupLoading = ref(false)
 const backupCreating = ref(false)
@@ -101,6 +88,9 @@ const captureLoading = ref(false)
 const captureError = ref('')
 const captureUser = ref('')
 const captureDay = ref('')
+const captureServer = ref('')
+const captureAgent = ref('')
+const captureSession = ref('')
 
 const providerState = ref<SpaceProviderState | null>(null)
 const activeEmbedding = ref('')
@@ -109,13 +99,13 @@ const allowedEmbedding = ref<string[]>([])
 const allowedLlm = ref<string[]>([])
 const savingProviders = ref(false)
 
-const cronPresets = [
-  { label: '每天 03:00', value: '0 3 * * *' },
-  { label: '每周一 09:00', value: '0 9 * * 1' },
-  { label: '每月 1 日 04:00', value: '0 4 1 * *' },
-  { label: '每 6 小时', value: '0 */6 * * *' },
-  { label: '每 30 分钟', value: '*/30 * * * *' },
-]
+const cronPresets = computed(() => [
+  { label: t("m.e6f7b4d2ae"), value: '0 3 * * *' },
+  { label: t("m.bce3dac87e"), value: '0 9 * * 1' },
+  { label: t("m.c677875192"), value: '0 4 1 * *' },
+  { label: t("m.8c5b93a32d"), value: '0 */6 * * *' },
+  { label: t("m.098b767d52"), value: '*/30 * * * *' },
+])
 
 const cronError = computed(() => validateCron(settingsForm.schedule))
 const cronDescription = computed(() => describeCron(settingsForm.schedule))
@@ -153,18 +143,19 @@ async function load(): Promise<void> {
       }
     }
     const settings = (detail.space.settings ?? {}) as {
+      language?: string
       retrieval?: { topK?: number }
       capture?: { enabled?: boolean }
       distill?: { autoPublishHours?: number; schedule?: string; model?: string }
     }
+    settingsForm.language = String(settings.language ?? 'auto')
     settingsForm.topK = Number(settings.retrieval?.topK ?? 8)
     settingsForm.captureEnabled = settings.capture?.enabled !== false
     settingsForm.autoPublishHours = Number(settings.distill?.autoPublishHours ?? 0)
     settingsForm.schedule = String(settings.distill?.schedule ?? '')
     settingsForm.distillModel = String(settings.distill?.model ?? '')
-    if (tab.value === 'soul') await loadSoul()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -174,18 +165,18 @@ function validateCron(expr: string): string {
   const text = expr.trim()
   if (!text) return ''
   const fields = text.split(/\s+/)
-  if (fields.length !== 5) return '需要 5 段：分 时 日 月 周，例如 0 3 * * *'
+  if (fields.length !== 5) return t("m.8426897736")
   const ranges = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
-  const names = ['分', '时', '日', '月', '周']
+  const names = [t("m.daf783c8cd"), t("m.609b5f0a08"), t("m.3edddd85ac"), t("m.e42b99d599"), t("m.a657f46f5b")]
   for (let i = 0; i < 5; i += 1) {
     for (const part of fields[i].split(',')) {
       const base = part.split('/')[0]
       if (base === '*' || base === '?') continue
       const bounds = base.includes('-') ? base.split('-').map(Number) : [Number(base), Number(base)]
-      if (bounds.some((value) => Number.isNaN(value))) return `${names[i]}字段取值非法：${part}`
+      if (bounds.some((value) => Number.isNaN(value))) return t("m.097ae5089e", { p0: names[i], p1: part })
       const [low, high] = ranges[i]
       if (bounds[0] < low || bounds[1] > high || bounds[0] > bounds[1]) {
-        return `${names[i]}字段范围应为 ${low}-${high}：${part}`
+        return t("m.f61f64cba2", { p0: names[i], p1: low, p2: high, p3: part })
       }
     }
   }
@@ -194,18 +185,18 @@ function validateCron(expr: string): string {
 
 function describeCron(expr: string): string {
   const text = expr.trim()
-  if (!text) return '留空 = 关闭定时蒸馏'
+  if (!text) return t("m.db1aaa5cfb")
   const known: Record<string, string> = {
-    '0 3 * * *': '每天 03:00',
-    '0 9 * * 1': '每周一 09:00',
-    '0 4 1 * *': '每月 1 日 04:00',
-    '0 */6 * * *': '每 6 小时整点',
-    '*/30 * * * *': '每 30 分钟',
+    '0 3 * * *': t("m.e6f7b4d2ae"),
+    '0 9 * * 1': t("m.bce3dac87e"),
+    '0 4 1 * *': t("m.c677875192"),
+    '0 */6 * * *': t("m.69e1ef0d53"),
+    '*/30 * * * *': t("m.098b767d52"),
   }
   if (known[text]) return known[text]
   const fields = text.split(/\s+/)
-  if (fields.length !== 5) return '格式不正确'
-  return `分 ${fields[0]} · 时 ${fields[1]} · 日 ${fields[2]} · 月 ${fields[3]} · 周 ${fields[4]}`
+  if (fields.length !== 5) return t("m.79487138d7")
+  return t("m.fd93681511", { p0: fields[0], p1: fields[1], p2: fields[2], p3: fields[3], p4: fields[4] })
 }
 
 async function saveSettings(): Promise<void> {
@@ -217,6 +208,7 @@ async function saveSettings(): Promise<void> {
   try {
     const result = await patchSpace(spaceId.value, {
       settings: {
+        language: settingsForm.language,
         retrieval: { topK: settingsForm.topK },
         capture: { enabled: settingsForm.captureEnabled },
         distill: {
@@ -227,9 +219,9 @@ async function saveSettings(): Promise<void> {
       },
     })
     space.value = result.space
-    ElMessage.success('空间设置已保存并生效')
+    ElMessage.success(t("m.236d5a28ec"))
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.6de920b4e4"))
   } finally {
     savingSettings.value = false
   }
@@ -244,9 +236,9 @@ async function saveProviderActive(): Promise<void> {
       agent: activeLlm.value,
     })
     providerState.value = result
-    ElMessage.success('空间模型服务已更新')
+    ElMessage.success(t("m.9eafe63e89"))
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.6de920b4e4"))
   } finally {
     savingProviders.value = false
   }
@@ -262,9 +254,9 @@ async function saveProviderPolicy(): Promise<void> {
     providerState.value = result
     activeEmbedding.value = result.active.embedding
     activeLlm.value = result.active.llm
-    ElMessage.success('空间可用服务商已更新')
+    ElMessage.success(t("m.68cbfe1c4c"))
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.6de920b4e4"))
   } finally {
     savingProviders.value = false
   }
@@ -276,18 +268,18 @@ function providerName(kind: 'embedding' | 'llm', id: string): string {
 
 async function submitMember(): Promise<void> {
   if (!memberForm.name.trim()) {
-    ElMessage.warning('请输入已有用户的账号名')
+    ElMessage.warning(t("m.35f1a574ba"))
     return
   }
   memberSaving.value = true
   try {
     await addMember(spaceId.value, { name: memberForm.name.trim(), role: memberForm.role, memoryAccess: memberForm.memoryAccess })
-    ElMessage.success('成员已加入')
+    ElMessage.success(t("m.76559d664f"))
     memberDialog.value = false
     memberForm.name = ''
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '添加失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.6452a05591"))
   } finally {
     memberSaving.value = false
   }
@@ -296,18 +288,18 @@ async function submitMember(): Promise<void> {
 async function updateMember(member: MemberRecord, field: 'role' | 'memoryAccess'): Promise<void> {
   try {
     await patchMember(spaceId.value, member.userId, { [field]: member[field] })
-    ElMessage.success('成员权限已更新')
+    ElMessage.success(t("m.9478ac5458"))
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '更新失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.930442e2f4"))
   }
 }
 
 async function dropMember(member: MemberRecord): Promise<void> {
   try {
-    await ElMessageBox.confirm(`移除成员「${member.name}」？其在该空间的所有 key 授权会被撤销。`, '移除成员', { type: 'warning' })
+    await ElMessageBox.confirm(t("m.012987a9d4", { p0: member.nickname || member.name }), t("m.876984970a"), { type: 'warning' })
     await removeMember(spaceId.value, member.userId)
-    ElMessage.success('成员已移除')
+    ElMessage.success(t("m.0b702c05ac"))
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
@@ -326,7 +318,7 @@ async function loadBackups(): Promise<void> {
     const result = await listSpaceBackups(spaceId.value)
     backups.value = result.backups
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '读取备份失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.163be48bea"))
   } finally {
     backupLoading.value = false
   }
@@ -336,10 +328,10 @@ async function createBackup(): Promise<void> {
   backupCreating.value = true
   try {
     const result = await createSpaceBackup(spaceId.value)
-    ElMessage.success(`备份完成：${result.name}`)
+    ElMessage.success(t("m.3b36c5a3d8", { p0: result.name }))
     await loadBackups()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '备份失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.6af9178435"))
   } finally {
     backupCreating.value = false
   }
@@ -348,13 +340,13 @@ async function createBackup(): Promise<void> {
 async function restoreBackup(row: SpaceBackup): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `用备份「${row.name}」覆盖当前空间？恢复前会自动再做一次安全备份。`,
-      '恢复备份',
+      t("m.e0fd22c32c", { p0: row.name }),
+      t("m.554d4999a7"),
       { type: 'warning' },
     )
     backupRestoring.value = row.name
     const result = await restoreSpaceBackup(spaceId.value, row.name)
-    ElMessage.success(`已恢复；安全备份：${result.safetyBackup}`)
+    ElMessage.success(t("m.933e3b58ff", { p0: result.safetyBackup }))
     backupDialog.value = false
     await load()
     await loadBackups()
@@ -378,11 +370,14 @@ async function loadCaptures(): Promise<void> {
     const result = await listCaptures(spaceId.value, {
       user: captureUser.value || undefined,
       day: captureDay.value || undefined,
+      server: captureServer.value || undefined,
+      agent: captureAgent.value || undefined,
+      sessionId: captureSession.value || undefined,
       limit: 50,
     })
     captures.value = result.entries
   } catch (err) {
-    captureError.value = err instanceof Error ? err.message : '加载捕获记录失败'
+    captureError.value = err instanceof Error ? err.message : t("m.08b535421b")
     captures.value = []
   } finally {
     captureLoading.value = false
@@ -393,112 +388,18 @@ function memberLabel(userId: string): string {
   return members.value.find((member) => member.userId === userId)?.name || userId
 }
 
-async function loadSoul(): Promise<void> {
-  soulLoading.value = true
-  try {
-    const result = await fetchSoul(spaceId.value, soulLayer.value)
-    soul.value = result.soul
-    soulContent.value = result.soul.content
-    soulCanEdit.value = result.canEdit
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '读取人物画像失败')
-  } finally {
-    soulLoading.value = false
-  }
-}
-
-async function saveSoulContent(mode: 'replace' | 'merge'): Promise<void> {
-  if (mode === 'replace' && !soulContent.value.trim() && soul.value?.exists) {
-    try {
-      await ElMessageBox.confirm('清空后 recall 将不再返回画像，确定？', '清空人物画像', { type: 'warning' })
-    } catch {
-      return
-    }
-  }
-  soulSaving.value = true
-  try {
-    const result = await saveSoul(spaceId.value, {
-      content: soulContent.value,
-      layer: soulLayer.value,
-      mode,
-      expectedUpdated: soul.value?.updated ?? null,
-    })
-    soul.value = result.soul
-    soulContent.value = result.soul.content
-    ElMessage.success(mode === 'merge' ? '已由服务器 agent 合并' : '人物画像已保存')
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '保存失败')
-    // 并发冲突（409）时刷新，避免继续拿旧版本覆盖。
-    if (err instanceof Error && err.message.includes('已被更新')) await loadSoul()
-  } finally {
-    soulSaving.value = false
-  }
-}
-
-async function openSoulHistory(): Promise<void> {
-  soulHistoryLoading.value = true
-  soulPreview.value = ''
-  try {
-    const result = await fetchSoulHistory(spaceId.value, soulLayer.value)
-    soulHistory.value = result.versions
-    soulHistoryDialog.value = true
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '读取历史版本失败')
-  } finally {
-    soulHistoryLoading.value = false
-  }
-}
-
-async function previewSoulVersion(row: SoulVersion): Promise<void> {
-  try {
-    const result = await fetchSoulVersion(spaceId.value, row.name, soulLayer.value)
-    soulPreview.value = result.version.content
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '读取版本失败')
-  }
-}
-
-async function restoreSoulVersion(row: SoulVersion): Promise<void> {
-  try {
-    await ElMessageBox.confirm(`回滚到 ${row.updatedAt} 的版本？当前版本会进入历史。`, '回滚画像', {
-      type: 'warning',
-    })
-    const result = await rollbackSoul(spaceId.value, {
-      name: row.name,
-      layer: soulLayer.value,
-      expectedUpdated: soul.value?.updated ?? null,
-    })
-    soul.value = result.soul
-    soulContent.value = result.soul.content
-    soulHistoryDialog.value = false
-    ElMessage.success('已回滚到历史版本')
-  } catch (err) {
-    if (err instanceof Error) ElMessage.error(err.message)
-  }
-}
-
-async function clearSoul(): Promise<void> {
-  try {
-    await ElMessageBox.confirm('清空人物画像？recall 将不再返回画像。', '清空人物画像', { type: 'warning' })
-  } catch {
-    return
-  }
-  soulContent.value = ''
-  await saveSoulContent('replace')
-}
-
 async function triggerDistill(): Promise<void> {
   distillRunning.value = true
   try {
     const result = await runDistill(spaceId.value)
     if (result.ok) {
-      ElMessage.success(`蒸馏完成：${result.drafts.length} 条待审批`)
+      ElMessage.success(t("m.7c25948064", { p0: result.drafts.length }))
     } else {
-      ElMessage.warning(result.note || '没有产出草稿（检查 LLM 配置或空间内容）')
+      ElMessage.warning(result.note || t("m.ce73f8196d"))
     }
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '蒸馏失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.baec20c1f2"))
   } finally {
     distillRunning.value = false
   }
@@ -507,20 +408,20 @@ async function triggerDistill(): Promise<void> {
 async function approveDraft(draft: DistillDraft): Promise<void> {
   try {
     await approveDistillDraft(spaceId.value, draft.uri)
-    ElMessage.success('已发布到公共区')
+    ElMessage.success(t("m.798af4d189"))
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '审批失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.9a27ff11a6"))
   }
 }
 
 async function rejectDraft(draft: DistillDraft): Promise<void> {
   try {
-    const { value } = await ElMessageBox.prompt('驳回原因（必填）', '驳回草稿', {
-      inputValidator: (value: string) => Boolean(value.trim()) || '必须填写原因',
+    const { value } = await ElMessageBox.prompt(t("m.00a1905f53"), t("m.b5e2574ccf"), {
+      inputValidator: (value: string) => Boolean(value.trim()) || t("m.2ae2b0ad08"),
     })
     await rejectDistillDraft(spaceId.value, draft.uri, value.trim())
-    ElMessage.success('已驳回')
+    ElMessage.success(t("m.dbf36ddc55"))
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
@@ -534,7 +435,7 @@ async function editRule(rule: RuleFile): Promise<void> {
     ruleContent.value = detail.rule.content
     ruleDialog.value = true
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '读取规则失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.cad35831c0"))
   }
 }
 
@@ -543,10 +444,10 @@ async function submitRule(): Promise<void> {
   try {
     await saveRule(spaceId.value, ruleName.value, ruleContent.value)
     ruleDialog.value = false
-    ElMessage.success('规则已保存')
+    ElMessage.success(t("m.199f2806a2"))
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.6de920b4e4"))
   } finally {
     ruleSaving.value = false
   }
@@ -555,17 +456,17 @@ async function submitRule(): Promise<void> {
 async function removeSpace(): Promise<void> {
   if (!space.value) return
   if (deleteName.value !== space.value.name) {
-    ElMessage.warning('请输入完整空间名以确认')
+    ElMessage.warning(t("m.c3a9cc9245"))
     return
   }
   deleting.value = true
   try {
     await deleteSpace(spaceId.value, deleteName.value)
-    ElMessage.success('空间已移入回收站')
+    ElMessage.success(t("m.9613ae8e2a"))
     await spaceStore.refresh()
     await router.replace({ name: 'spaces' })
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '删除失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.acf0664a54"))
   } finally {
     deleting.value = false
   }
@@ -585,7 +486,6 @@ watch(tab, (value) => {
   if (String(route.query.tab || 'overview') !== value) {
     void router.replace({ query: { ...route.query, tab: value } })
   }
-  if (value === 'soul' && space.value) void loadSoul()
   if (value === 'captures' && space.value) void loadCaptures()
   if (value === 'settings' && space.value) void loadBackups()
 })
@@ -615,86 +515,43 @@ onMounted(async () => {
     <div v-if="space" class="page-head">
       <div>
         <h2>{{ space.name }}</h2>
-        <p class="muted">
-          我的角色：{{ space.role }} · 记忆范围：{{ space.memoryAccess }} ·
-          存储：{{ space.storagePath }}
-        </p>
+        <p class="muted"> {{ t("m.6f09e97be8", { p0: space.role, p1: space.memoryAccess, p2: space.storagePath }) }} </p>
       </div>
       <div>
-        <el-button @click="spaceStore.select(space.id); ElMessage.success('已设为当前空间')">
-          设为当前
-        </el-button>
+        <el-button @click="spaceStore.select(space.id); ElMessage.success(t('m.577865bc2b'))"> {{ t("m.6b7f7569ac") }} </el-button>
       </div>
     </div>
 
     <el-tabs v-if="space" v-model="tab">
-      <el-tab-pane label="概览" name="overview">
+      <el-tab-pane :label="t('m.86385379cf')" name="overview">
         <el-descriptions :column="3" border>
-          <el-descriptions-item label="条目">{{ space.stats?.entries ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item label="成员">{{ space.stats?.members ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item label="文件">{{ space.stats?.files ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item label="字节">{{ space.stats?.bytes ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item label="捕获行数">{{ space.stats?.captures?.lines ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item label="最近写入">{{ space.stats?.lastUpdated ?? '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('m.8fd578b58a')">{{ space.stats?.entries ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item :label="t('m.ab5dea2979')">{{ space.stats?.members ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item :label="t('m.2a0c4740f1')">{{ space.stats?.files ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item :label="t('m.55a8e98da9')">{{ space.stats?.bytes ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item :label="t('m.4499b4634a')">{{ space.stats?.captures?.lines ?? 0 }}</el-descriptions-item>
+          <el-descriptions-item :label="t('m.3716c4eb56')">{{ space.stats?.lastUpdated ?? '-' }}</el-descriptions-item>
         </el-descriptions>
         <el-alert
           class="hint"
           type="info"
           :closable="false"
-          title="空间内部按 user/<成员>/（个人层）与 public/（共享层）组织；个人层默认只对本人可见。"
+          :title="t('m.0d7ba3273e')"
         />
       </el-tab-pane>
 
-      <el-tab-pane label="人物画像" name="soul">
-        <el-alert
-          type="info"
-          :closable="false"
-          title="人物画像 = 性格/语气/价值观，不是记忆；recall 会作为独立 soul 字段返回，不参与检索。"
-        />
+      <el-tab-pane :label="t('m.ab5dea2979')" name="members">
         <div class="toolbar-row">
-          <el-radio-group v-model="soulLayer" @change="loadSoul">
-            <el-radio value="self">个人画像</el-radio>
-            <el-radio value="space">团队画像</el-radio>
-          </el-radio-group>
-          <span class="muted">
-            更新：{{ soul?.updated || '还没写过' }} · {{ soul?.charCount ?? 0 }} 字符
-          </span>
-        </div>
-        <el-input
-          v-model="soulContent"
-          type="textarea"
-          :rows="16"
-          :disabled="!soulCanEdit || soulLoading"
-          placeholder="例如：语气直接，先给结论；不确定时直说；不替用户做不可逆决定。"
-        />
-        <div class="toolbar-row">
-          <el-button
-            type="primary" :disabled="!soulCanEdit || soulLoading" :loading="soulSaving"
-            @click="saveSoulContent('replace')"
-          >
-            保存（直接覆盖）
-          </el-button>
-          <el-button
-            :disabled="!soulCanEdit || soulLoading || !soulContent.trim()" :loading="soulSaving"
-            @click="saveSoulContent('merge')"
-          >
-            提交 agent 合并
-          </el-button>
-          <el-button :disabled="soulLoading" @click="openSoulHistory">历史版本</el-button>
-          <el-button text type="danger" :disabled="!soulCanEdit || !soul?.exists" @click="clearSoul">
-            清空
-          </el-button>
-          <span v-if="!soulCanEdit" class="muted">只读：团队画像仅 owner/admin 可编辑</span>
-        </div>
-      </el-tab-pane>
-
-      <el-tab-pane label="成员" name="members">
-        <div class="toolbar-row">
-          <el-button v-if="canManage" type="primary" @click="memberDialog = true">添加成员</el-button>
+          <el-button v-if="canManage" type="primary" @click="memberDialog = true">{{ t("m.c3514e94cf") }}</el-button>
         </div>
         <el-table :data="members">
-          <el-table-column prop="name" label="成员" min-width="140" />
-          <el-table-column label="角色" width="150">
+          <el-table-column :label="t('m.ab5dea2979')" min-width="160">
+            <template #default="{ row }">
+              <div>{{ row.nickname || row.name }}</div>
+              <div class="muted" style="font-size: 12px">{{ row.name }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('m.464f3d4ea3')" width="150">
             <template #default="{ row }">
               <el-select
                 v-if="canManage && row.role !== 'owner'"
@@ -709,7 +566,7 @@ onMounted(async () => {
               <span v-else>{{ row.role }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="记忆范围" width="150">
+          <el-table-column :label="t('m.995950d68d')" width="150">
             <template #default="{ row }">
               <el-select
                 v-if="canManage && !['owner', 'admin'].includes(row.role)"
@@ -717,13 +574,13 @@ onMounted(async () => {
                 size="small"
                 @change="updateMember(row, 'memoryAccess')"
               >
-                <el-option label="self（自己 + 公共）" value="self" />
-                <el-option label="all（+ 他人个人层只读）" value="all" />
+                <el-option :label="t('m.17b8dffbd8')" value="self" />
+                <el-option :label="t('m.e02756ccb0')" value="all" />
               </el-select>
               <span v-else>{{ row.memoryAccess }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="110">
+          <el-table-column :label="t('m.2b6bc0f293')" width="110">
             <template #default="{ row }">
               <el-button
                 v-if="canManage && row.role !== 'owner'"
@@ -731,35 +588,44 @@ onMounted(async () => {
                 type="danger"
                 @click="dropMember(row)"
               >
-                移除
+                {{ t("m.86048b4fea") }}
               </el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="设置" name="settings" :disabled="!canManage">
+      <el-tab-pane :label="t('m.e366ccf155')" name="settings" :disabled="!canManage">
         <el-form label-position="top" style="max-width: 520px">
-          <el-form-item label="检索条数 topK">
+          <el-form-item :label="t('m.b45d5281f9')">
+            <el-select v-model="settingsForm.language" style="width: 220px">
+              <el-option :label="t('m.b7dfc6aad6')" value="auto" />
+              <el-option
+                v-for="code in SUPPORTED_LOCALES"
+                :key="code"
+                :label="LOCALE_LABELS[code]"
+                :value="code"
+              />
+            </el-select>
+            <div class="cron-help">{{ t('m.74df9b2e28') }}</div>
+          </el-form-item>
+          <el-form-item :label="t('m.123b033f86')">
             <el-input-number v-model="settingsForm.topK" :min="1" :max="50" />
           </el-form-item>
-          <el-form-item label="对话捕获">
+          <el-form-item :label="t('m.ab200b13c0')">
             <el-switch v-model="settingsForm.captureEnabled" />
           </el-form-item>
-          <el-form-item label="蒸馏自动发布（小时，0=不自动）">
+          <el-form-item :label="t('m.31aeaa184a')">
             <el-input-number v-model="settingsForm.autoPublishHours" :min="0" :max="720" />
           </el-form-item>
-          <el-form-item label="蒸馏模型（空=跟随 LLM）">
-            <el-input v-model="settingsForm.distillModel" placeholder="例如 Qwen4-35B-A3B" />
+          <el-form-item :label="t('m.2839ef161b')">
+            <el-input v-model="settingsForm.distillModel" :placeholder="t('m.fae2fa35ab')" />
           </el-form-item>
-          <el-form-item label="蒸馏定时（cron，空=关闭）">
-            <el-input v-model="settingsForm.schedule" placeholder="例如 0 3 * * *" />
+          <el-form-item :label="t('m.ae48242b2b')">
+            <el-input v-model="settingsForm.schedule" :placeholder="t('m.89ac6496dc')" />
             <div class="cron-help">
-              <p>
-                5 段：<b>分 时 日 月 周</b>（周 0/7 = 周日）。支持 <code>*</code>、数字、
-                <code>a-b</code> 范围、<code>*/n</code> 步进、逗号列表；留空关闭。
-              </p>
-              <p class="cron-desc">当前：{{ cronDescription }}</p>
+              <p> {{ t("m.79e3ff20d7") }}<b>{{ t("m.ae08db21ef") }}</b>{{ t("m.0c3ec989f5") }} <code>*</code>{{ t("m.a234adb951") }} <code>a-b</code> {{ t("m.fad60fb550") }}<code>*/n</code> {{ t("m.68b76c711c") }} </p>
+              <p class="cron-desc">{{ t("m.5a79b10033", { p0: cronDescription }) }}</p>
               <p v-if="cronError" class="cron-error">{{ cronError }}</p>
               <div class="cron-presets">
                 <el-button
@@ -768,118 +634,114 @@ onMounted(async () => {
                 >
                   {{ preset.label }}
                 </el-button>
-                <el-button size="small" text @click="settingsForm.schedule = ''">清空</el-button>
+                <el-button size="small" text @click="settingsForm.schedule = ''">{{ t("m.288f0c404c") }}</el-button>
               </div>
             </div>
           </el-form-item>
-          <el-button type="primary" :loading="savingSettings" @click="saveSettings">保存设置</el-button>
+          <el-button type="primary" :loading="savingSettings" @click="saveSettings">{{ t("m.4323be7239") }}</el-button>
         </el-form>
 
         <el-divider />
         <div class="backup-zone">
           <div class="toolbar" style="justify-content: space-between">
-            <h3>空间备份</h3>
+            <h3>{{ t("m.353e825334") }}</h3>
             <div>
-              <el-button :loading="backupCreating" @click="createBackup">立即备份</el-button>
-              <el-button @click="openBackups">备份列表（{{ backups.length }}）</el-button>
+              <el-button :loading="backupCreating" @click="createBackup">{{ t("m.68c4a94dc7") }}</el-button>
+              <el-button @click="openBackups">{{ t("m.91dc8ddc4a", { p0: backups.length }) }}</el-button>
             </div>
           </div>
-          <p class="muted">
-            备份保存在数据目录 backups/ 下，按空间设置保留最近若干份；恢复前会自动再做一次安全备份。
-          </p>
+          <p class="muted"> {{ t("m.1e4f91dcaf") }} </p>
         </div>
 
         <template v-if="space.role === 'owner'">
           <el-divider />
           <div class="danger-zone">
-            <h3>删除空间</h3>
-            <p class="muted">
-              删除会把整个空间目录移入回收站，平台管理员可在保留期内恢复；key 授权不会自动恢复。
-            </p>
+            <h3>{{ t("m.999ee591e6") }}</h3>
+            <p class="muted"> {{ t("m.9f313a0646") }} </p>
             <el-form label-position="top" style="max-width: 420px">
-              <el-form-item :label="`输入空间名「${space.name}」确认`">
+              <el-form-item :label="t('m.4c26883218', { p0: space.name })">
                 <el-input v-model="deleteName" />
               </el-form-item>
-              <el-button type="danger" :loading="deleting" @click="removeSpace">删除空间</el-button>
+              <el-button type="danger" :loading="deleting" @click="removeSpace">{{ t("m.999ee591e6") }}</el-button>
             </el-form>
           </div>
         </template>
       </el-tab-pane>
 
-      <el-tab-pane label="蒸馏审批" name="distill" :disabled="!canManage">
+      <el-tab-pane :label="t('m.f2b2cd4805')" name="distill" :disabled="!canManage">
         <div class="toolbar-row">
-          <el-button type="primary" :loading="distillRunning" @click="triggerDistill">
-            立即蒸馏
-          </el-button>
-          <span class="muted">
-            自动发布：{{ autoPublishHours > 0 ? `${autoPublishHours} 小时后自动发布` : '关闭' }}
-          </span>
+          <el-button type="primary" :loading="distillRunning" @click="triggerDistill"> {{ t("m.d94f776773") }} </el-button>
+          <span class="muted"> {{ t("m.86a88db0b5", { p0: autoPublishHours > 0 ? t("m.60a3b88682", { p0: autoPublishHours }) : t("m.b15d91274e") }) }} </span>
         </div>
         <el-alert
           type="info"
           :closable="false"
-          title="草稿来自全体成员记忆，按空间规则生成；未审批不会进入公共检索。"
+          :title="t('m.4475b3dd2f')"
         />
         <el-table :data="drafts" class="table">
-          <el-table-column prop="title" label="标题" min-width="200" />
-          <el-table-column prop="type" label="类型" width="110" />
-          <el-table-column prop="reviewStatus" label="状态" width="100" />
-          <el-table-column label="来源" min-width="240">
+          <el-table-column prop="title" :label="t('m.32c65d8d74')" min-width="200" />
+          <el-table-column prop="type" :label="t('m.226b091218')" width="110" />
+          <el-table-column prop="reviewStatus" :label="t('m.3fea7ca76c')" width="100" />
+          <el-table-column :label="t('m.26ca20b161')" min-width="240">
             <template #default="{ row }">
               <div v-for="source in row.sources" :key="source" class="source">{{ source }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="160">
+          <el-table-column :label="t('m.2b6bc0f293')" width="160">
             <template #default="{ row }">
-              <el-button text type="primary" @click="approveDraft(row)">发布</el-button>
-              <el-button text type="danger" @click="rejectDraft(row)">驳回</el-button>
+              <el-button text type="primary" @click="approveDraft(row)">{{ t("m.83611abd5f") }}</el-button>
+              <el-button text type="danger" @click="rejectDraft(row)">{{ t("m.32525478cd") }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="模型服务" name="models">
+      <el-tab-pane :label="t('m.699143b15a')" name="skills">
+        <SkillsPanel v-if="space" :space-id="space.id" :can-manage="canManage" />
+      </el-tab-pane>
+
+      <el-tab-pane :label="t('m.36e1a22ae3')" name="models">
         <el-alert
           type="info"
           :closable="false"
-          title="向量 / LLM 服务商由平台管理员维护；空间只能从平台允许的范围内选择。"
+          :title="t('m.b6f5e94650')"
         />
         <div v-if="providerState" class="model-grid">
           <el-card shadow="never">
-            <template #header><b>向量服务（语义检索）</b></template>
+            <template #header><b>{{ t("m.d88a4f8937") }}</b></template>
             <el-radio-group v-if="canManage" v-model="activeEmbedding">
               <el-radio v-for="item in providerState.available.embedding" :key="item.id" :value="item.id">
                 {{ item.name }}（{{ item.type }} · {{ item.model }}）
               </el-radio>
             </el-radio-group>
-            <p v-else class="muted">当前：{{ providerName('embedding', activeEmbedding) }}</p>
-            <el-empty v-if="!providerState.available.embedding.length" description="平台还没有为该空间配置可用向量服务" />
+            <p v-else class="muted">{{ t("m.5a79b10033", { p0: providerName('embedding', activeEmbedding) }) }}</p>
+            <el-empty v-if="!providerState.available.embedding.length" :description="t('m.3304c3025d')" />
             <el-button
               v-if="canManage" type="primary" :loading="savingProviders" style="margin-top: 12px"
               @click="saveProviderActive"
             >
-              保存选择
+              {{ t("m.de5fc15024") }}
             </el-button>
           </el-card>
 
           <el-card shadow="never">
-            <template #header><b>LLM 服务（蒸馏 / Agent）</b></template>
+            <template #header><b>{{ t("m.536c02843e") }}</b></template>
             <el-radio-group v-if="canManage" v-model="activeLlm">
               <el-radio v-for="item in providerState.available.llm" :key="item.id" :value="item.id">
                 {{ item.name }}（{{ item.model }}）
               </el-radio>
             </el-radio-group>
-            <p v-else class="muted">当前：{{ providerName('llm', activeLlm) }}</p>
-            <el-empty v-if="!providerState.available.llm.length" description="平台还没有为该空间配置可用 LLM 服务" />
+            <p v-else class="muted">{{ t("m.5a79b10033", { p0: providerName('llm', activeLlm) }) }}</p>
+            <el-empty v-if="!providerState.available.llm.length" :description="t('m.3d9f139c28')" />
           </el-card>
         </div>
 
         <el-card v-if="providerState?.canManagePolicy" shadow="never" style="margin-top: 16px">
-          <template #header><b>平台允许的服务商（系统管理员）</b></template>
-          <p class="muted">不勾选 = 允许全部已启用服务商；勾选后该空间只能使用所选服务商。</p>
+          <template #header><b>{{ t("m.f4b8601957") }}</b></template>
+          <p class="muted">{{ t("m.645739ff53") }}</p>
           <div class="policy-row">
             <div>
-              <div class="policy-label">向量服务</div>
+              <div class="policy-label">{{ t("m.5d26e68815") }}</div>
               <el-checkbox-group v-model="allowedEmbedding">
                 <el-checkbox v-for="item in providerState.all.embedding" :key="item.id" :value="item.id">
                   {{ item.name }}
@@ -887,7 +749,7 @@ onMounted(async () => {
               </el-checkbox-group>
             </div>
             <div>
-              <div class="policy-label">LLM 服务</div>
+              <div class="policy-label">{{ t("m.9f4dee5d11") }}</div>
               <el-checkbox-group v-model="allowedLlm">
                 <el-checkbox v-for="item in providerState.all.llm" :key="item.id" :value="item.id">
                   {{ item.name }}
@@ -899,31 +761,31 @@ onMounted(async () => {
             type="primary" :loading="savingProviders" style="margin-top: 12px"
             @click="saveProviderPolicy"
           >
-            保存可用范围
+            {{ t("m.d2547b4942") }}
           </el-button>
         </el-card>
       </el-tab-pane>
 
-      <el-tab-pane label="空间规则" name="rules">
+      <el-tab-pane :label="t('m.054fb09083')" name="rules">
         <el-table :data="rules">
-          <el-table-column prop="name" label="规则" width="160" />
-          <el-table-column prop="bytes" label="字节" width="100" />
-          <el-table-column prop="sha256" label="版本（sha256）" min-width="220" />
-          <el-table-column prop="updatedAt" label="更新时间" min-width="180" />
-          <el-table-column label="操作" width="100">
+          <el-table-column prop="name" :label="t('m.b0fae0434b')" width="160" />
+          <el-table-column prop="bytes" :label="t('m.55a8e98da9')" width="100" />
+          <el-table-column prop="sha256" :label="t('m.3e33415ee9')" min-width="220" />
+          <el-table-column prop="updatedAt" :label="t('m.a001a226fd')" min-width="180" />
+          <el-table-column :label="t('m.2b6bc0f293')" width="100">
             <template #default="{ row }">
-              <el-button v-if="canManage" text type="primary" @click="editRule(row)">编辑</el-button>
-              <span v-else class="muted">只读</span>
+              <el-button v-if="canManage" text type="primary" @click="editRule(row)">{{ t("m.95b351c862") }}</el-button>
+              <span v-else class="muted">{{ t("m.85541bd9f7") }}</span>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="对话捕获" name="captures">
+      <el-tab-pane :label="t('m.ab200b13c0')" name="captures">
         <div class="toolbar" style="margin-bottom: 12px">
           <el-select
             v-model="captureUser"
-            placeholder="全部成员"
+            :placeholder="t('m.7c5e966708')"
             clearable
             style="width: 180px"
             @change="loadCaptures"
@@ -931,7 +793,7 @@ onMounted(async () => {
             <el-option
               v-for="member in members"
               :key="member.userId"
-              :label="member.name || member.userId"
+              :label="member.nickname || member.name || member.userId"
               :value="member.userId"
             />
           </el-select>
@@ -939,18 +801,39 @@ onMounted(async () => {
             v-model="captureDay"
             type="date"
             value-format="YYYY-MM-DD"
-            placeholder="按日期"
+            :placeholder="t('m.bc74b5a8c3')"
             clearable
             style="width: 170px"
             @change="loadCaptures"
           />
-          <el-button :loading="captureLoading" @click="loadCaptures">刷新</el-button>
-          <span class="muted">共 {{ captures.length }} 条（最近 50 条）</span>
+          <el-input
+            v-model="captureServer"
+            :placeholder="t('m.7a1c2e3f4b')"
+            clearable
+            style="width: 150px"
+            @change="loadCaptures"
+          />
+          <el-input
+            v-model="captureAgent"
+            :placeholder="t('m.7a1c2e3f4d')"
+            clearable
+            style="width: 150px"
+            @change="loadCaptures"
+          />
+          <el-input
+            v-model="captureSession"
+            :placeholder="t('m.7a1c2e3f4e')"
+            clearable
+            style="width: 190px"
+            @change="loadCaptures"
+          />
+          <el-button :loading="captureLoading" @click="loadCaptures">{{ t("m.694fc5efa9") }}</el-button>
+          <span class="muted">{{ t("m.783008f0bf", { p0: captures.length }) }}</span>
         </div>
         <el-alert v-if="captureError" type="error" :closable="false" :title="captureError" />
         <el-empty
           v-else-if="!captureLoading && captures.length === 0"
-          description="没有捕获记录（客户端上报后出现在这里）"
+          :description="t('m.79c8b5072b')"
         />
         <div v-else class="list">
           <div
@@ -958,10 +841,23 @@ onMounted(async () => {
             :key="`${entry.user}-${entry.day}-${entry.sessionId}-${index}`"
             class="item-card"
           >
-            <h3>{{ entry.title || entry.sessionId || '未命名会话' }}</h3>
+            <h3>{{ entry.title || entry.sessionId || t("m.c33f00dc4d") }}</h3>
             <div class="meta">
               {{ memberLabel(entry.user) }} · {{ entry.day }} ·
+              {{ entry.serverId || '-' }} ·
+              {{ entry.agent?.name || entry.source || '-' }}
+              <template v-if="entry.agent?.kind">（{{ entry.agent.kind }}）</template> ·
               turn {{ entry.turn ?? '-' }} · {{ entry.cwd || '-' }}
+            </div>
+            <div v-if="entry.path || entry.turnMeta?.reason || entry.stats?.estimatedTokens" class="muted">
+              <template v-if="entry.turnMeta?.reason">{{ entry.turnMeta.reason }} · </template>
+              <template v-if="entry.turnMeta?.durationMs !== undefined">
+                {{ entry.turnMeta.durationMs }} ms ·
+              </template>
+              <template v-if="entry.stats?.estimatedTokens !== undefined">
+                ~{{ entry.stats.estimatedTokens }} tokens ·
+              </template>
+              <template v-if="entry.path">{{ entry.path }}</template>
             </div>
             <div class="capture-messages">
               <div v-for="(message, msgIndex) in entry.messages" :key="msgIndex">
@@ -969,23 +865,21 @@ onMounted(async () => {
                 <pre class="block capture-content">{{ message.content }}</pre>
               </div>
             </div>
-            <div v-if="entry.redacted?.length" class="muted">
-              已脱敏：{{ entry.redacted.join('、') }}
-            </div>
+            <div v-if="entry.redacted?.length" class="muted"> {{ t("m.ca8be7aa07", { p0: entry.redacted.join('、') }) }} </div>
           </div>
         </div>
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="backupDialog" title="空间备份" width="700px">
+    <el-dialog v-model="backupDialog" :title="t('m.353e825334')" width="700px">
       <el-table v-loading="backupLoading" :data="backups">
-        <el-table-column prop="name" label="备份" min-width="160" />
-        <el-table-column prop="createdAt" label="时间" min-width="180" />
-        <el-table-column prop="files" label="文件" width="80" />
-        <el-table-column label="大小" width="100">
+        <el-table-column prop="name" :label="t('m.664b37da22')" min-width="160" />
+        <el-table-column prop="createdAt" :label="t('m.19fcb9eb25')" min-width="180" />
+        <el-table-column prop="files" :label="t('m.2a0c4740f1')" width="80" />
+        <el-table-column :label="t('m.58f9666705')" width="100">
           <template #default="{ row }">{{ formatBytes(row.bytes) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="100">
+        <el-table-column :label="t('m.2b6bc0f293')" width="100">
           <template #default="{ row }">
             <el-button
               text
@@ -993,72 +887,44 @@ onMounted(async () => {
               :loading="backupRestoring === row.name"
               @click="restoreBackup(row)"
             >
-              恢复
+              {{ t("m.c7db6d4f1a") }}
             </el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!backupLoading && backups.length === 0" description="还没有备份" />
+      <el-empty v-if="!backupLoading && backups.length === 0" :description="t('m.6f92fd8674')" />
     </el-dialog>
 
-    <el-dialog v-model="soulHistoryDialog" title="人物画像历史" width="760px">
-      <el-table v-loading="soulHistoryLoading" :data="soulHistory">
-        <el-table-column prop="name" label="版本" min-width="220" />
-        <el-table-column prop="updatedAt" label="时间" min-width="180" />
-        <el-table-column prop="bytes" label="字节" width="90" />
-        <el-table-column label="操作" width="150">
-          <template #default="{ row }">
-            <el-button text type="primary" @click="previewSoulVersion(row)">查看</el-button>
-            <el-button v-if="soulCanEdit" text type="danger" @click="restoreSoulVersion(row)">
-              回滚
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <el-empty v-if="!soulHistoryLoading && !soulHistory.length" description="还没有历史版本" />
-      <el-input
-        v-if="soulPreview"
-        v-model="soulPreview"
-        type="textarea"
-        :rows="10"
-        readonly
-        style="margin-top: 12px"
-      />
-      <template #footer>
-        <el-button @click="soulHistoryDialog = false">关闭</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="memberDialog" title="添加成员" width="440px">
+    <el-dialog v-model="memberDialog" :title="t('m.c3514e94cf')" width="440px">
       <el-form label-position="top">
-        <el-form-item label="账号名（已存在用户）">
+        <el-form-item :label="t('m.534ca001c3')">
           <el-input v-model="memberForm.name" />
         </el-form-item>
-        <el-form-item label="角色">
+        <el-form-item :label="t('m.464f3d4ea3')">
           <el-select v-model="memberForm.role">
-            <el-option label="writer（读写）" value="writer" />
-            <el-option label="reader（只读）" value="reader" />
-            <el-option label="admin（管理 + 读写）" value="admin" />
+            <el-option :label="t('m.ddeb3b871a')" value="writer" />
+            <el-option :label="t('m.974571358a')" value="reader" />
+            <el-option :label="t('m.6f5d7d9917')" value="admin" />
           </el-select>
         </el-form-item>
-        <el-form-item label="记忆范围">
+        <el-form-item :label="t('m.995950d68d')">
           <el-select v-model="memberForm.memoryAccess" :disabled="['owner', 'admin'].includes(memberForm.role)">
-            <el-option label="self（自己 + 公共）" value="self" />
-            <el-option label="all（+ 他人个人层只读）" value="all" />
+            <el-option :label="t('m.17b8dffbd8')" value="self" />
+            <el-option :label="t('m.e02756ccb0')" value="all" />
           </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="memberDialog = false">取消</el-button>
-        <el-button type="primary" :loading="memberSaving" @click="submitMember">添加</el-button>
+        <el-button @click="memberDialog = false">{{ t("m.625fb26b4b") }}</el-button>
+        <el-button type="primary" :loading="memberSaving" @click="submitMember">{{ t("m.b58c7549c0") }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="ruleDialog" :title="`编辑规则 · ${ruleName}`" width="760px">
+    <el-dialog v-model="ruleDialog" :title="t('m.38a395b66e', { p0: ruleName })" width="760px">
       <el-input v-model="ruleContent" type="textarea" :rows="22" />
       <template #footer>
-        <el-button @click="ruleDialog = false">取消</el-button>
-        <el-button type="primary" :loading="ruleSaving" @click="submitRule">保存</el-button>
+        <el-button @click="ruleDialog = false">{{ t("m.625fb26b4b") }}</el-button>
+        <el-button type="primary" :loading="ruleSaving" @click="submitRule">{{ t("m.be5fbbe34c") }}</el-button>
       </template>
     </el-dialog>
   </div>

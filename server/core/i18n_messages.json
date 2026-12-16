@@ -1,0 +1,266 @@
+{
+  "invalid_argument": {
+    "zh-CN": "请求参数不正确",
+    "zh-TW": "請求參數無效",
+    "en-US": "Invalid request parameters",
+    "hi-IN": "अमान्य अनुरोध पैरामीटर",
+    "es-ES": "Parámetros de la solicitud no válidos",
+    "fr-FR": "Paramètres de requête invalides"
+  },
+  "unauthorized": {
+    "zh-CN": "需要登录认证",
+    "zh-TW": "需要身分驗證",
+    "en-US": "Authentication required",
+    "hi-IN": "प्रमाणीकरण आवश्यक है",
+    "es-ES": "Se requiere autenticación",
+    "fr-FR": "Authentification requise"
+  },
+  "forbidden": {
+    "zh-CN": "没有权限执行该操作",
+    "zh-TW": "您沒有執行此操作的權限",
+    "en-US": "You do not have permission to perform this action",
+    "hi-IN": "आपको यह कार्रवाई करने की अनुमति नहीं है",
+    "es-ES": "No tienes permiso para realizar esta acción",
+    "fr-FR": "Vous n'avez pas la permission d'effectuer cette action"
+  },
+  "not_found": {
+    "zh-CN": "请求的资源不存在",
+    "zh-TW": "找不到要求的資源",
+    "en-US": "The requested resource was not found",
+    "hi-IN": "अनुरोधित संसाधन नहीं मिला",
+    "es-ES": "No se ha encontrado el recurso solicitado",
+    "fr-FR": "Ressource demandée introuvable"
+  },
+  "conflict": {
+    "zh-CN": "操作与当前状态冲突",
+    "zh-TW": "此操作與目前狀態衝突",
+    "en-US": "The operation conflicts with the current state",
+    "hi-IN": "यह ऑपरेशन वर्तमान स्थिति से मेल नहीं खाता",
+    "es-ES": "La operación entra en conflicto con el estado actual",
+    "fr-FR": "L'opération entre en conflit avec l'état actuel"
+  },
+  "internal": {
+    "zh-CN": "服务器内部错误",
+    "zh-TW": "伺服器內部錯誤",
+    "en-US": "Internal server error",
+    "hi-IN": "आंतरिक सर्वर त्रुटि",
+    "es-ES": "Error interno del servidor",
+    "fr-FR": "Erreur interne du serveur"
+  },
+  "space_required": {
+    "zh-CN": "该 API key 关联了多个空间，请指定本次操作的空间",
+    "zh-TW": "此 API 金鑰已綁定多個空間；請為此次請求指定空間",
+    "en-US": "This API key is bound to multiple spaces; specify the space for this request",
+    "hi-IN": "यह API कुंजी कई स्पेस से जुड़ी है; कृपया इस अनुरोध के लिए स्पेस निर्दिष्ट करें",
+    "es-ES": "Esta clave de API está vinculada a varios espacios; indica el espacio para esta solicitud",
+    "fr-FR": "Cette clé d'API est associée à plusieurs espaces ; spécifiez l'espace pour cette requête"
+  },
+  "space_not_found": {
+    "zh-CN": "空间不存在或无权访问",
+    "zh-TW": "找不到空間或存取被拒",
+    "en-US": "Space not found or access denied",
+    "hi-IN": "स्पेस नहीं मिला या एक्सेस अस्वीकृत है",
+    "es-ES": "Espacio no encontrado o acceso denegado",
+    "fr-FR": "Espace introuvable ou accès refusé"
+  },
+  "space_not_writable": {
+    "zh-CN": "空间当前不可写",
+    "zh-TW": "此空間無法寫入",
+    "en-US": "The space is not writable",
+    "hi-IN": "यह स्पेस लेखनीय नहीं है",
+    "es-ES": "El espacio no se puede escribir",
+    "fr-FR": "L'espace n'est pas accessible en écriture"
+  },
+  "entry_not_found": {
+    "zh-CN": "记忆不存在或不可见",
+    "zh-TW": "找不到記憶項目，或該項目不可見",
+    "en-US": "Memory entry not found or not visible",
+    "hi-IN": "मेमोरी एंट्री नहीं मिली या दृश्यमान नहीं है",
+    "es-ES": "No se ha encontrado la entrada de memoria o no es visible",
+    "fr-FR": "Entrée de mémoire introuvable ou non visible"
+  },
+  "skill_not_found": {
+    "zh-CN": "技能不存在或不可见",
+    "zh-TW": "找不到技能，或該技能不可見",
+    "en-US": "Skill not found or not visible",
+    "hi-IN": "स्किल नहीं मिली या दृश्यमान नहीं है",
+    "es-ES": "No se ha encontrado la skill o no es visible",
+    "fr-FR": "Compétence introuvable ou non visible"
+  },
+  "skill_corrupted": {
+    "zh-CN": "技能内容损坏",
+    "zh-TW": "技能內容已損毀",
+    "en-US": "Skill content is corrupted",
+    "hi-IN": "स्किल सामग्री दूषित हो गई है",
+    "es-ES": "El contenido de la skill está dañado",
+    "fr-FR": "Le contenu de la compétence est corrompu"
+  },
+  "draft_exists": {
+    "zh-CN": "已有未处理的草稿",
+    "zh-TW": "已存在待處理的草稿",
+    "en-US": "A pending draft already exists",
+    "hi-IN": "एक लंबित ड्राफ़्ट पहले से मौजूद है",
+    "es-ES": "Ya existe un borrador pendiente",
+    "fr-FR": "Un brouillon en attente existe déjà"
+  },
+  "version_locked": {
+    "zh-CN": "版本已锁定",
+    "zh-TW": "版本已鎖定",
+    "en-US": "The version is locked",
+    "hi-IN": "यह वर्शन लॉक है",
+    "es-ES": "La versión está bloqueada",
+    "fr-FR": "La version est verrouillée"
+  },
+  "no_open_draft": {
+    "zh-CN": "没有可操作的草稿",
+    "zh-TW": "沒有可操作的開啟中草稿",
+    "en-US": "No open draft to operate on",
+    "hi-IN": "कार्रवाई के लिए कोई खुला ड्राफ़्ट नहीं है",
+    "es-ES": "No hay ningún borrador abierto con el que trabajar",
+    "fr-FR": "Aucun brouillon ouvert sur lequel agir"
+  },
+  "grants_required": {
+    "zh-CN": "新建 API key 必须至少关联一个空间",
+    "zh-TW": "新的 API 金鑰至少需授予一個空間",
+    "en-US": "New API keys must be granted at least one space",
+    "hi-IN": "नई API कुंजियों को कम से कम एक स्पेस की अनुमति दी जानी चाहिए",
+    "es-ES": "Las nuevas claves de API deben tener asignado al menos un espacio",
+    "fr-FR": "Les nouvelles clés d'API doivent être associées à au moins un espace"
+  },
+  "key_grants_locked": {
+    "zh-CN": "该 API key 的空间授权已锁定",
+    "zh-TW": "此 API 金鑰的空間授予已鎖定",
+    "en-US": "The API key's space grants are locked",
+    "hi-IN": "API कुंजी के स्पेस ग्रांट लॉक हैं",
+    "es-ES": "Los espacios asignados a la clave de API están bloqueados",
+    "fr-FR": "Les autorisations d'espace de la clé d'API sont verrouillées"
+  },
+  "key_expires_locked": {
+    "zh-CN": "该 API key 的过期时间创建后不可修改",
+    "zh-TW": "API 金鑰的到期時間建立後無法變更",
+    "en-US": "The API key expiration cannot be changed after creation",
+    "hi-IN": "API कुंजी की समाप्ति तिथि बनने के बाद नहीं बदली जा सकती",
+    "es-ES": "La caducidad de la clave de API no se puede cambiar después de crearla",
+    "fr-FR": "L'expiration de la clé d'API ne peut pas être modifiée après sa création"
+  },
+  "quota_exceeded": {
+    "zh-CN": "超出空间配额",
+    "zh-TW": "已超出空間配額",
+    "en-US": "Space quota exceeded",
+    "hi-IN": "स्पेस कोटा पार हो गया",
+    "es-ES": "Se ha superado la cuota del espacio",
+    "fr-FR": "Quota de l'espace dépassé"
+  },
+  "entry_too_large": {
+    "zh-CN": "记忆条目过大",
+    "zh-TW": "記憶項目過大",
+    "en-US": "Memory entry is too large",
+    "hi-IN": "मेमोरी एंट्री बहुत बड़ी है",
+    "es-ES": "La entrada de memoria es demasiado grande",
+    "fr-FR": "L'entrée de mémoire est trop volumineuse"
+  },
+  "invalid_memory_access": {
+    "zh-CN": "无效的记忆可见范围设置",
+    "zh-TW": "記憶可見性設定無效",
+    "en-US": "Invalid memory visibility setting",
+    "hi-IN": "अमान्य मेमोरी दृश्यता सेटिंग",
+    "es-ES": "Configuración de visibilidad de la memoria no válida",
+    "fr-FR": "Paramètre de visibilité de la mémoire invalide"
+  },
+  "invalid_storage_path": {
+    "zh-CN": "存储路径无效",
+    "zh-TW": "儲存路徑無效",
+    "en-US": "Invalid storage path",
+    "hi-IN": "अमान्य स्टोरेज पाथ",
+    "es-ES": "Ruta de almacenamiento no válida",
+    "fr-FR": "Chemin de stockage invalide"
+  },
+  "space_limit_reached": {
+    "zh-CN": "空闲空间数量已达上限",
+    "zh-TW": "已達空間數量上限",
+    "en-US": "Space limit reached",
+    "hi-IN": "स्पेस सीमा पूरी हो गई",
+    "es-ES": "Se ha alcanzado el límite de espacios",
+    "fr-FR": "Limite d'espaces atteinte"
+  },
+  "trash_path_required": {
+    "zh-CN": "需要提供回收站路径",
+    "zh-TW": "必須指定垃圾桶路徑",
+    "en-US": "A trash path is required",
+    "hi-IN": "ट्रैश पाथ आवश्यक है",
+    "es-ES": "Se requiere una ruta de papelera",
+    "fr-FR": "Un chemin de corbeille est requis"
+  },
+  "trash_disabled": {
+    "zh-CN": "回收站未开启",
+    "zh-TW": "垃圾桶已停用",
+    "en-US": "Trash is disabled",
+    "hi-IN": "ट्रैश अक्षम है",
+    "es-ES": "La papelera está desactivada",
+    "fr-FR": "La corbeille est désactivée"
+  },
+  "migration_failed": {
+    "zh-CN": "数据迁移失败",
+    "zh-TW": "資料移轉失敗",
+    "en-US": "Data migration failed",
+    "hi-IN": "डेटा माइग्रेशन विफल रहा",
+    "es-ES": "Error en la migración de datos",
+    "fr-FR": "Échec de la migration des données"
+  },
+  "http_error": {
+    "zh-CN": "请求失败",
+    "zh-TW": "請求失敗",
+    "en-US": "Request failed",
+    "hi-IN": "अनुरोध विफल रहा",
+    "es-ES": "La solicitud ha fallado",
+    "fr-FR": "Échec de la requête"
+  },
+  "invalid_credentials": {
+    "zh-CN": "账号或密码错误，或账号已禁用",
+    "zh-TW": "使用者名稱或密碼無效，或帳號已停用",
+    "en-US": "Invalid username or password, or the account is disabled",
+    "hi-IN": "उपयोगकर्ता नाम या पासवर्ड अमान्य है, या खाता अक्षम है",
+    "es-ES": "Usuario o contraseña no válidos, o la cuenta está desactivada",
+    "fr-FR": "Nom d'utilisateur ou mot de passe invalide, ou compte désactivé"
+  },
+  "password_wrong": {
+    "zh-CN": "当前密码不正确",
+    "zh-TW": "目前密碼不正確",
+    "en-US": "Current password is incorrect",
+    "hi-IN": "वर्तमान पासवर्ड गलत है",
+    "es-ES": "La contraseña actual no es correcta",
+    "fr-FR": "Le mot de passe actuel est incorrect"
+  },
+  "password_updated": {
+    "zh-CN": "密码已更新；API key 不受影响",
+    "zh-TW": "密碼已更新；API 金鑰不受影響",
+    "en-US": "Password updated; API keys are unaffected",
+    "hi-IN": "पासवर्ड अपडेट हो गया; API कुंजियों पर कोई असर नहीं पड़ा",
+    "es-ES": "Contraseña actualizada; las claves de API no se ven afectadas",
+    "fr-FR": "Mot de passe mis à jour ; les clés d'API ne sont pas affectées"
+  },
+  "password_required": {
+    "zh-CN": "新密码不能为空",
+    "zh-TW": "新密碼不能空白",
+    "en-US": "The new password cannot be empty",
+    "hi-IN": "नया पासवर्ड खाली नहीं हो सकता",
+    "es-ES": "La nueva contraseña no puede estar vacía",
+    "fr-FR": "Le nouveau mot de passe ne peut pas être vide"
+  },
+  "session_busy": {
+    "zh-CN": "这个会话正在生成回答，请等上一轮结束或开新对话",
+    "zh-TW": "此工作階段正在產生回覆；請等待完成或開始新對話",
+    "en-US": "This session is generating a reply; wait for it to finish or start a new chat",
+    "hi-IN": "यह सत्र उत्तर तैयार कर रहा है; पूरा होने तक प्रतीक्षा करें या नई चैट शुरू करें",
+    "es-ES": "Esta sesión está generando una respuesta; espera a que termine o inicia un chat nuevo",
+    "fr-FR": "Cette session génère une réponse ; attendez sa fin ou démarrez une nouvelle conversation"
+  },
+  "session_not_found": {
+    "zh-CN": "会话不存在或不属于当前空间",
+    "zh-TW": "找不到工作階段，或其不屬於此空間",
+    "en-US": "Session not found or does not belong to this space",
+    "hi-IN": "सत्र नहीं मिला या यह इस स्पेस से नहीं है",
+    "es-ES": "No se ha encontrado la sesión o no pertenece a este espacio",
+    "fr-FR": "Session introuvable ou n'appartenant pas à cet espace"
+  }
+}

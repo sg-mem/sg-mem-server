@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { t } from '@/i18n'
+
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { fetchAudit, fetchHealth } from '@/api'
@@ -11,12 +13,12 @@ const error = ref('')
 const health = ref<HealthInfo | null>(null)
 const events = ref<AuditEvent[]>([])
 
-const cards = [
-  { key: 'users', label: '用户', path: '/platform/users' },
-  { key: 'spaces', label: '空间', path: '/platform/spaces' },
-  { key: 'keys', label: '有效 key', path: '/platform/spaces' },
-  { key: 'trashedSpaces', label: '回收站空间', path: '/platform/trash' },
-]
+const cards = computed(() => [
+  { key: 'users', label: t("m.1fd02a90c3"), path: '/platform/users' },
+  { key: 'spaces', label: t("m.1a1d03f3dc"), path: '/platform/spaces' },
+  { key: 'keys', label: t("m.2f4d60d114"), path: '/platform/spaces' },
+  { key: 'trashedSpaces', label: t("m.7f5fb232b5"), path: '/platform/trash' },
+])
 
 async function load(): Promise<void> {
   loading.value = true
@@ -26,7 +28,7 @@ async function load(): Promise<void> {
     health.value = h
     events.value = a.events
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -37,8 +39,8 @@ onMounted(load)
 
 <template>
   <div v-loading="loading" class="page">
-    <h2>平台概览</h2>
-    <p class="muted">全平台运行数据与审计；这里不操作具体空间的记忆内容。</p>
+    <h2>{{ t("m.36b8f9e771") }}</h2>
+    <p class="muted">{{ t("m.30754eb429") }}</p>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
 
     <div class="cards">
@@ -49,29 +51,29 @@ onMounted(load)
     </div>
 
     <el-card shadow="never" class="block">
-      <template #header><b>运行信息</b></template>
+      <template #header><b>{{ t("m.a226e84228") }}</b></template>
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="版本">{{ health?.version }}</el-descriptions-item>
-        <el-descriptions-item label="数据目录">{{ health?.dataDir }}</el-descriptions-item>
-        <el-descriptions-item label="配置文件">{{ health?.configPath || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="健康状态">
-          <el-tag :type="health?.ok ? 'success' : 'danger'">{{ health?.ok ? '正常' : '异常' }}</el-tag>
+        <el-descriptions-item :label="t('m.fe2df04a16')">{{ health?.version }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.0d50838436')">{{ health?.dataDir }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.15c64aa0b4')">{{ health?.configPath || '-' }}</el-descriptions-item>
+        <el-descriptions-item :label="t('m.fb844b8b5a')">
+          <el-tag :type="health?.ok ? 'success' : 'danger'">{{ health?.ok ? t("m.fd6e80f1e0") : t("m.c195df6308") }}</el-tag>
         </el-descriptions-item>
       </el-descriptions>
       <div class="quick">
-        <el-button type="primary" @click="router.push('/platform/settings')">系统设置</el-button>
-        <el-button @click="router.push('/platform/audit')">审计日志</el-button>
+        <el-button type="primary" @click="router.push('/platform/settings')">{{ t("m.1409769510") }}</el-button>
+        <el-button @click="router.push('/platform/audit')">{{ t("m.a722bf4356") }}</el-button>
       </div>
     </el-card>
 
     <el-card shadow="never" class="block">
-      <template #header><b>最近审计</b></template>
+      <template #header><b>{{ t("m.dc48c860a9") }}</b></template>
       <el-table :data="events" size="small">
-        <el-table-column prop="ts" label="时间" width="190" />
-        <el-table-column prop="action" label="动作" width="180" />
-        <el-table-column prop="actorUserId" label="操作者" min-width="140" />
-        <el-table-column prop="spaceId" label="空间" min-width="150" />
-        <el-table-column prop="target" label="目标" min-width="180" />
+        <el-table-column prop="ts" :label="t('m.19fcb9eb25')" width="190" />
+        <el-table-column prop="action" :label="t('m.c500cfabde')" width="180" />
+        <el-table-column prop="actorUserId" :label="t('m.6b0bc6432d')" min-width="140" />
+        <el-table-column prop="spaceId" :label="t('m.1a1d03f3dc')" min-width="150" />
+        <el-table-column prop="target" :label="t('m.73e82552c8')" min-width="180" />
       </el-table>
     </el-card>
   </div>

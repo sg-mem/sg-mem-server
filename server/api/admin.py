@@ -49,11 +49,26 @@ async def bootstrap_init_admin(request: Request) -> Any:
 async def admin_auth_login(request: Request) -> Any:
     body = await json_body(request)
     config = _config(request)
-    user = users_service.login_user(data_root=config["data_dir"], body=body)
+    guard = request.app.state.login_guard
+    login_key = (request.client.host if request.client else "",
+                 str(body.get("name") or "").strip().lower())
+    retry_after = guard.retry_after(login_key)
+    if retry_after:
+        raise ApiError("too_many_attempts",
+                       f"登录尝试过于频繁，请 {retry_after} 秒后再试", status=429)
+    try:
+        user = users_service.login_user(data_root=config["data_dir"], body=body)
+    except ApiError as error:
+        if error.code == "invalid_credentials":
+            guard.fail(login_key)
+        raise
+    guard.success(login_key)
     sessions = request.app.state.sessions
     token, expires = sessions.create(user["id"])
     response = JSONResponse({"ok": True, "user": user, "token": token, "expiresAt": expires})
-    response.set_cookie(ADMIN_COOKIE, token, httponly=True, samesite="strict", max_age=int(session_ttl(config)))
+    response.set_cookie(ADMIN_COOKIE, token, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https", path="/",
+                        max_age=int(session_ttl(config)))
     return response
 
 
@@ -95,8 +110,11 @@ async def patch_user(request: Request, user_id: str, session: SessionContext = D
 
 @router.post("/api/users/{user_id}/password")
 async def set_user_password(request: Request, user_id: str, session: SessionContext = Depends(require_system_admin)) -> Any:
-    return result_response(users_service.set_user_password(data_root=_data_root(request), user_id=user_id,
-                                                           body=await json_body(request), actor_user_id=session.user_id))
+    result = users_service.set_user_password(data_root=_data_root(request), user_id=user_id,
+                                             body=await json_body(request), actor_user_id=session.user_id)
+    request.app.state.sessions.revoke_user(
+        user_id, keep_token=session.session_id if user_id == session.user_id else None)
+    return result_response(result)
 
 
 @router.delete("/api/users/{user_id}")
@@ -108,14 +126,16 @@ async def delete_user(request: Request, user_id: str, session: SessionContext = 
 # 当前账号
 # ---------------------------------------------------------------------------
 
-@router.get("/api/me")
-async def me(request: Request, session: SessionContext = Depends(require_session)) -> Any:
-    return JSONResponse(users_service.me_view(data_root=_data_root(request), session=session))
+@router.patch("/api/me/nickname")
+async def set_my_nickname(request: Request, session: SessionContext = Depends(require_session)) -> Any:
+    return JSONResponse(users_service.set_my_nickname(
+        data_root=_data_root(request), session=session, body=await json_body(request)))
 
 
-@router.post("/api/me/password")
-async def change_my_password(request: Request, session: SessionContext = Depends(require_session)) -> Any:
-    return JSONResponse(users_service.change_my_password(data_root=_data_root(request), session=session, body=await json_body(request)))
+@router.patch("/api/me/locale")
+async def set_my_locale(request: Request, session: SessionContext = Depends(require_session)) -> Any:
+    return JSONResponse(users_service.set_my_locale(
+        data_root=_data_root(request), session=session, body=await json_body(request)))
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +293,7 @@ async def admin_memory_forget(request: Request, ctx: access.SpaceIdentity = Depe
 async def admin_memory_share(request: Request, ctx: access.SpaceIdentity = Depends(resolve_admin_space)) -> Any:
     return result_response(memory_service.share_memory(
         data_root=_data_root(request), ctx=ctx, body=await json_body(request),
-        actor_kind="admin_session", actor_user_id=ctx.user_id, audit=False, require_write=False))
+        actor_kind="admin_session", actor_user_id=ctx.user_id, audit=True, require_write=False))
 
 
 @router.post("/api/memory/overview")

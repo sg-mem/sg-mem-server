@@ -7,6 +7,7 @@
 - ``user_cmd`` / ``key_cmd``：账号与密钥
 - ``space_cmd``：空间与成员
 - ``memory_cmd``：记忆查询
+- ``skill_cmd``：技能查询/结晶/校验/导出
 - ``admin_cmd``：运维观测（stats/observability/capture/audit）
 
 运行：``python -m server``（或仓库根目录的 ``./sg-mem-server``）。
@@ -19,6 +20,7 @@ from . import (  # noqa: F401  导入即注册命令
     init_cmd,
     key_cmd,
     memory_cmd,
+    skill_cmd,
     serve_cmd,
     space_cmd,
     user_cmd,

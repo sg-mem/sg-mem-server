@@ -416,7 +416,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual([entry["title"] for entry in by_server["entries"]], ["Linux 项目"])
 
     def test_soul_write_merges_via_server_agent(self) -> None:
-        def fake_merge(space_dir, layer, user_id, content, config):
+        def fake_merge(space_dir, layer, user_id, content, config, **kwargs):
             return soul.write_soul(space_dir, layer, user_id, content)
 
         empty = self.client.post("/api/v1/memory/soul", json={},
@@ -461,7 +461,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertIn("未启用", response.json()["message"])
 
     def test_soul_space_layer_is_shared(self) -> None:
-        def fake_merge(space_dir, layer, user_id, content, config):
+        def fake_merge(space_dir, layer, user_id, content, config, **kwargs):
             return soul.write_soul(space_dir, layer, user_id, content)
 
         with mock.patch("server.domain.agent.merge_soul", side_effect=fake_merge):

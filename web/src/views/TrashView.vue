@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -18,7 +20,7 @@ async function load(): Promise<void> {
     spaces.value = result.spaces
     retentionDays.value = result.trash.retentionDays
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -26,9 +28,9 @@ async function load(): Promise<void> {
 
 async function restore(space: SpaceSummary): Promise<void> {
   try {
-    await ElMessageBox.confirm(`恢复空间「${space.name}」到原路径？key 授权不会自动恢复，需要新建 key。`, '恢复空间', { type: 'warning' })
+    await ElMessageBox.confirm(t("m.f8d4d0971b", { p0: space.name }), t("m.453635c581"), { type: 'warning' })
     await restoreTrash(space.id)
-    ElMessage.success('空间已恢复')
+    ElMessage.success(t("m.453a601770"))
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
@@ -37,12 +39,12 @@ async function restore(space: SpaceSummary): Promise<void> {
 
 async function purge(space: SpaceSummary): Promise<void> {
   try {
-    await ElMessageBox.confirm(`彻底删除「${space.name}」？目录会被物理删除，不可恢复。`, '彻底删除', {
+    await ElMessageBox.confirm(t("m.d90db694ea", { p0: space.name }), t("m.7327966572"), {
       type: 'error',
-      confirmButtonText: '彻底删除',
+      confirmButtonText: t("m.7327966572"),
     })
     await purgeTrash(space.id)
-    ElMessage.success('已彻底删除')
+    ElMessage.success(t("m.557a52f9bb"))
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
@@ -54,19 +56,19 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <h2>回收站</h2>
-    <p class="muted">保留期 {{ retentionDays }} 天；0 表示不自动清理，需要手动彻底删除。</p>
+    <h2>{{ t("m.2896bd79f2") }}</h2>
+    <p class="muted">{{ t("m.3edc5bd75b", { p0: retentionDays }) }}</p>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
 
     <el-table v-loading="loading" :data="spaces" class="table">
-      <el-table-column prop="name" label="空间" min-width="160" />
-      <el-table-column prop="ownerName" label="原 owner" width="130" />
-      <el-table-column prop="trashedFrom" label="原路径" min-width="200" />
-      <el-table-column prop="trashedAt" label="删除时间" min-width="180" />
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column prop="name" :label="t('m.1a1d03f3dc')" min-width="160" />
+      <el-table-column prop="ownerName" :label="t('m.b01ecc8ca0')" width="130" />
+      <el-table-column prop="trashedFrom" :label="t('m.49473dbdb6')" min-width="200" />
+      <el-table-column prop="trashedAt" :label="t('m.3b89bb87a1')" min-width="180" />
+      <el-table-column :label="t('m.2b6bc0f293')" width="180" fixed="right">
         <template #default="{ row }">
-          <el-button text type="primary" @click="restore(row)">恢复</el-button>
-          <el-button text type="danger" @click="purge(row)">彻底删除</el-button>
+          <el-button text type="primary" @click="restore(row)">{{ t("m.c7db6d4f1a") }}</el-button>
+          <el-button text type="danger" @click="purge(row)">{{ t("m.7327966572") }}</el-button>
         </template>
       </el-table-column>
     </el-table>

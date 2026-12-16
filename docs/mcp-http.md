@@ -73,7 +73,7 @@ HTTP 400
 
 ## 3. 工具清单
 
-共 **8 个**工具（定义在 `server/mcp/sdk.py`；`server/mcp/http.py` 只负责工具执行）：
+共 **11 个**工具（定义在 `server/mcp/sdk.py`；`server/mcp/http.py` 只负责工具执行）：
 
 | 工具 | 必填参数 | 可选参数 | 说明 |
 | --- | --- | --- | --- |
@@ -85,11 +85,16 @@ HTTP 400
 | `memory_forget` | `uri`、`confirm` | — | 删除；`confirm:true` 才执行 |
 | `memory_agent` | `message` | `history`、`maxSteps` | 服务器端 agent 工具循环；返回 steps/citations |
 | `memory_reflect` | `question` | `limit`、`type` | 服务器端召回；未启用 LLM 时降级检索 |
+| `skill_search` | `query` | `layer`、`tags`、`limit` | 检索已发布技能（团队 + 本人个人技能） |
+| `skill_read` | `name` | `layer` | 读一条已发布技能；`layer` 省略时 self 优先 |
+| `skill_list` | — | `layer`、`limit`、`offset`、`tag` | 列出已发布技能 |
 
 要点：
 
-- 参数语义与 REST 同名端点一致（见 [client-api.md](client-api.md) §3、§4），但**没有** `layer` 参数：
-  MCP 写入固定落当前用户的 `self` 层，无法通过 MCP 写 `public/`；写工具也不暴露 `links/source`。
+- 记忆工具的参数语义与 REST 同名端点一致（见 [client-api.md](client-api.md) §3、§4），但**记忆写工具没有**
+  `layer` 参数：MCP 写入固定落当前用户的 `self` 层，无法通过 MCP 写 `public/`；写工具也不暴露 `links/source`。
+- `skill_*` 只读已发布：`layer=all`（默认，本人 self + 空间 space）/ `self` / `space`；self 只返回
+  key 所属用户自己的。没有技能写/发布工具。
 - 写工具在只读 key 下不执行，直接返回工具错误（`isError:true`，文本
   `Error executing tool memory_write: {"ok":false,"error":"forbidden",...}`）。
 - `memory_list` 默认 20 条、上限 100；`memory_search` 默认 8 条、上限 50（与 REST 一致）。

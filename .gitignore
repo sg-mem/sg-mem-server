@@ -35,3 +35,6 @@ server/static/admin/
 .ag-mem/
 AiWork/
 /AiWork/openviking-vfs.md
+
+# 测试数据
+/demo/

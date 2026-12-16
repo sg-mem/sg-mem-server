@@ -7,6 +7,7 @@ from typing import Any
 from server.domain import access
 from server.services import agent as agent_service
 from server.services import memory as memory_service
+from server.services import skills as skills_service
 
 
 WRITE_TOOLS = {"memory_write", "memory_edit", "memory_forget"}
@@ -63,6 +64,19 @@ def call_tool(ctx: access.SpaceIdentity, name: str, args: dict[str, Any], config
     if name == "memory_agent":
         result = agent_service.chat(data_root=config["data_dir"], app_config=config,
                                     ctx=ctx, body=args)
+        result.pop("spaceId", None)
+        return result
+    if name == "skill_search":
+        result = skills_service.search_client(data_root=config["data_dir"], ctx=ctx, body=args)
+        result.pop("spaceId", None)
+        return result
+    if name == "skill_read":
+        result = skills_service.read_client(data_root=config["data_dir"], ctx=ctx, body=args,
+                                            surface="mcp")
+        result.pop("spaceId", None)
+        return result
+    if name == "skill_list":
+        result = skills_service.list_client(data_root=config["data_dir"], ctx=ctx, body=args)
         result.pop("spaceId", None)
         return result
     if name == "memory_reflect":

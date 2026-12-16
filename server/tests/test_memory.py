@@ -180,7 +180,7 @@ class SpaceStoreTests(unittest.TestCase):
                                  layer="space", author="u1")
         calls = []
 
-        def fake_embed(config, texts, timeout=20.0):
+        def fake_embed(config, texts, timeout=20.0, **kwargs):
             calls.append(list(texts))
             return [[1.0, 0.0] if "alpha" in text else [0.0, 1.0] for text in texts]
 

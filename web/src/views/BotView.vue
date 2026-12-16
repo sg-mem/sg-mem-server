@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ChatDotRound,
@@ -35,15 +37,15 @@ import type {
 import { useSpaceStore } from '@/stores/space'
 import { renderMarkdown } from '@/utils/markdown'
 
-const SUMMARY_QUESTION = '请总结这个记忆库当前的核心内容（偏好、实体、事件、经验、决策）。'
+const SUMMARY_QUESTION = computed(() => t("m.978e83ca76"))
 const HISTORY_TURNS = 10
 
-const SUGGESTIONS = [
-  { label: '总结记忆库', prompt: SUMMARY_QUESTION },
-  { label: '我有哪些偏好和约定？', prompt: '这个记忆库里记录了我哪些偏好和约定？' },
-  { label: '我们做过哪些决策？', prompt: '我们之前做过哪些决策？各自的原因是什么？' },
-  { label: '部署相关的记忆', prompt: '关于部署，记忆库里都记了些什么？' },
-]
+const SUGGESTIONS = computed(() => [
+  { label: t("m.8a2896800a"), prompt: SUMMARY_QUESTION.value },
+  { label: t("m.d0690c4201"), prompt: t("m.cec831b0fc") },
+  { label: t("m.7072bbfcec"), prompt: t("m.bb64c81813") },
+  { label: t("m.22b173571d"), prompt: t("m.38931e83bd") },
+])
 
 interface ChatMessage {
   id: number
@@ -150,7 +152,7 @@ function toChatMessage(message: AgentSessionMessage): ChatMessage {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : '请求失败'
+  return error instanceof Error ? error.message : t("m.f50bf41832")
 }
 
 async function loadSessions(): Promise<void> {
@@ -245,7 +247,7 @@ async function ensureSession(): Promise<boolean> {
 
 async function newConversation(): Promise<void> {
   if (sending.value) {
-    ElMessage.warning('等这一轮回答结束再新建对话')
+    ElMessage.warning(t("m.3c86780890"))
     return
   }
   try {
@@ -263,7 +265,7 @@ async function newConversation(): Promise<void> {
 
 async function switchSession(id: string): Promise<void> {
   if (sending.value) {
-    ElMessage.warning('等这一轮回答结束再切换对话')
+    ElMessage.warning(t("m.6dafc7e685"))
     return
   }
   if (id === activeId.value) return
@@ -273,14 +275,14 @@ async function switchSession(id: string): Promise<void> {
 
 async function removeSession(session: AgentSessionSummary): Promise<void> {
   if (sending.value) {
-    ElMessage.warning('等这一轮回答结束再删除对话')
+    ElMessage.warning(t("m.1e9f490a08"))
     return
   }
   try {
-    await ElMessageBox.confirm(`删除「${session.title}」？记录不可恢复。`, '删除对话', {
+    await ElMessageBox.confirm(t("m.64b8caa5a1", { p0: session.title }), t("m.1021bde029"), {
       type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
+      confirmButtonText: t("m.2f4aaddde3"),
+      cancelButtonText: t("m.625fb26b4b"),
     })
   } catch {
     return
@@ -300,11 +302,11 @@ async function removeSession(session: AgentSessionSummary): Promise<void> {
 
 async function renameSession(session: AgentSessionSummary): Promise<void> {
   try {
-    const result = await ElMessageBox.prompt('给这个对话起个名字', '重命名对话', {
+    const result = await ElMessageBox.prompt(t("m.20ffc4a57c"), t("m.ea7a732c91"), {
       inputValue: session.title,
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputValidator: (value: string) => (value.trim() !== '' ? true : '标题不能为空'),
+      confirmButtonText: t("m.be5fbbe34c"),
+      cancelButtonText: t("m.625fb26b4b"),
+      inputValidator: (value: string) => (value.trim() !== '' ? true : t("m.7bcb6e9879")),
     })
     const title = String(result.value || '').trim()
     if (!title) return
@@ -397,7 +399,7 @@ function applyResult(message: ChatMessage, result: AgentChatResult): void {
   message.citations = result.citations ?? []
   const answer = (result.answer ?? '').trim()
   message.content =
-    answer || message.content || (result.mode === 'agent' ? '（模型这次没有给出文字回答）' : '')
+    answer || message.content || (result.mode === 'agent' ? t("m.ab8961b578") : '')
 }
 
 function formatStepArgs(args: Record<string, string> | undefined): string {
@@ -511,7 +513,7 @@ async function submit(text: string, clearDraft = false): Promise<void> {
     placeholder.streaming = false
     if (isAbortError(error)) {
       placeholder.aborted = true
-      placeholder.content = placeholder.content || '（已停止回答）'
+      placeholder.content = placeholder.content || t("m.f927f58b85")
     } else {
       placeholder.error = true
       placeholder.content = errorText(error)
@@ -534,7 +536,7 @@ function sendDraft(): void {
 }
 
 function sendSummary(): void {
-  void submit(SUMMARY_QUESTION)
+  void submit(SUMMARY_QUESTION.value)
 }
 
 async function retry(message: ChatMessage): Promise<void> {
@@ -554,12 +556,12 @@ async function editMessage(message: ChatMessage): Promise<void> {
   const index = messages.value.findIndex((item) => item.id === message.id)
   if (index < 0) return
   try {
-    const result = await ElMessageBox.prompt('编辑后重新发送，这条之后的对话会被移除。', '编辑提问', {
+    const result = await ElMessageBox.prompt(t("m.5343c53417"), t("m.0a222b79a3"), {
       inputValue: message.content,
       inputType: 'textarea',
-      confirmButtonText: '发送',
-      cancelButtonText: '取消',
-      inputValidator: (value: string) => (value.trim() !== '' ? true : '内容不能为空'),
+      confirmButtonText: t("m.1535fcfa4c"),
+      cancelButtonText: t("m.625fb26b4b"),
+      inputValidator: (value: string) => (value.trim() !== '' ? true : t("m.9f0dc1288a")),
     })
     const text = String(result.value || '').trim()
     if (!text) return
@@ -585,18 +587,18 @@ async function copyText(text: string): Promise<void> {
       document.execCommand('copy')
       document.body.removeChild(area)
     }
-    ElMessage.success('已复制')
+    ElMessage.success(t("m.52e6abbe5c"))
   } catch {
-    ElMessage.error('复制失败，请手动选中文本')
+    ElMessage.error(t("m.42c11077e1"))
   }
 }
 
 function exportConversation(): void {
   if (messages.value.length === 0) return
-  const title = activeSession.value?.title || 'Agent Bot 对话'
+  const title = activeSession.value?.title || t("m.ae2095e5e5")
   const body = messages.value
     .filter((item) => !item.pending && (item.content || item.note))
-    .map((item) => `### ${item.role === 'user' ? '我' : 'Agent'}\n\n${item.content || item.note || ''}`)
+    .map((item) => `### ${item.role === 'user' ? t("m.1681525453") : 'Agent'}\n\n${item.content || item.note || ''}`)
     .join('\n\n---\n\n')
   const blob = new Blob([`# ${title}\n\n${body}\n`], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -646,31 +648,27 @@ onBeforeUnmount(() => {
     <div class="page-header">
       <div>
         <h1>Agent Bot</h1>
-        <p class="sub">
-          agent 会先检索记忆、按需调用工具，再基于证据回答；思考过程、每一步工具调用和引用都会附在回答里。
-        </p>
+        <p class="sub"> {{ t("m.3fd2c7eb87") }} </p>
       </div>
       <div class="toolbar">
         <el-button :icon="ChatDotRound" @click="sessionsOpen = !sessionsOpen">
-          {{ sessionsOpen ? '收起对话' : '对话记录' }}
+          {{ sessionsOpen ? t("m.073040aa02") : t("m.50161b0859") }}
         </el-button>
         <el-tag v-if="space.current" type="info" effect="plain">{{ space.current.name }}</el-tag>
-        <el-button :icon="MagicStick" :disabled="sending" @click="sendSummary">总结记忆库</el-button>
-        <el-button :icon="Download" :disabled="messages.length === 0" @click="exportConversation">
-          导出
-        </el-button>
-        <el-button :icon="RefreshLeft" :disabled="sending" @click="newConversation">新对话</el-button>
+        <el-button :icon="MagicStick" :disabled="sending" @click="sendSummary">{{ t("m.8a2896800a") }}</el-button>
+        <el-button :icon="Download" :disabled="messages.length === 0" @click="exportConversation"> {{ t("m.55405ea6ff") }} </el-button>
+        <el-button :icon="RefreshLeft" :disabled="sending" @click="newConversation">{{ t("m.1ac07a4bb2") }}</el-button>
       </div>
     </div>
 
     <div class="chat-body">
       <aside v-if="sessionsOpen" class="sessions">
         <div class="sessions-head">
-          <span>对话记录</span>
-          <el-button link type="primary" :disabled="sending" @click="newConversation">新建</el-button>
+          <span>{{ t("m.50161b0859") }}</span>
+          <el-button link type="primary" :disabled="sending" @click="newConversation">{{ t("m.26bb841878") }}</el-button>
         </div>
         <div class="sessions-search">
-          <el-input v-model="sessionQuery" size="small" placeholder="搜索对话" clearable />
+          <el-input v-model="sessionQuery" size="small" :placeholder="t('m.92a62b4740')" clearable />
         </div>
         <div v-loading="loadingSessions" class="session-list">
           <div
@@ -686,18 +684,18 @@ onBeforeUnmount(() => {
               </div>
               <div class="session-meta">
                 {{ formatSessionTime(session.updatedAt) }}
-                <template v-if="session.messageCount"> · {{ session.messageCount }} 条</template>
+                <template v-if="session.messageCount"> {{ t("m.1295de155f", { p0: session.messageCount }) }}</template>
               </div>
             </div>
-            <el-icon class="session-edit" title="重命名" @click.stop="renameSession(session)">
+            <el-icon class="session-edit" :title="t('m.c8ce4b36cb')" @click.stop="renameSession(session)">
               <EditPen />
             </el-icon>
-            <el-icon class="session-del" title="删除对话" @click.stop="removeSession(session)">
+            <el-icon class="session-del" :title="t('m.1021bde029')" @click.stop="removeSession(session)">
               <Close />
             </el-icon>
           </div>
           <div v-if="!loadingSessions && sessions.length === 0" class="muted sessions-empty">
-            {{ sessionQuery ? '没有匹配的对话' : '还没有对话记录' }}
+            {{ sessionQuery ? t("m.1923634a49") : t("m.873b1744a8") }}
           </div>
           <el-button
             v-if="sessions.length < sessionTotal"
@@ -706,7 +704,7 @@ onBeforeUnmount(() => {
             class="sessions-more"
             @click="loadMoreSessions"
           >
-            加载更多（共 {{ sessionTotal }} 条）
+            {{ t("m.01ec39def9", { p0: sessionTotal }) }}
           </el-button>
         </div>
       </aside>
@@ -717,8 +715,8 @@ onBeforeUnmount(() => {
             <div class="orb">
               <el-icon><ChatDotRound /></el-icon>
             </div>
-            <h3>和记忆库聊两句</h3>
-            <p>它会按你的问题检索当前空间里的记忆，需要时继续读取原文、盘点决策，再基于证据回答。</p>
+            <h3>{{ t("m.eadf9129f9") }}</h3>
+            <p>{{ t("m.6762c94b51") }}</p>
             <div class="suggestions">
               <button
                 v-for="item in SUGGESTIONS"
@@ -732,7 +730,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-for="item in messages" :key="item.id" class="msg" :class="item.role">
-            <div class="avatar" :class="item.role">{{ item.role === 'user' ? '我' : 'AI' }}</div>
+            <div class="avatar" :class="item.role">{{ item.role === 'user' ? t("m.1681525453") : 'AI' }}</div>
             <div class="body">
               <div class="bubble" :class="{ 'bubble-error': item.error, 'bubble-aborted': item.aborted }">
                 <div v-if="item.pending && !item.content && !item.reasoning" class="typing">
@@ -744,7 +742,7 @@ onBeforeUnmount(() => {
                     class="note"
                     type="warning"
                     :closable="false"
-                    title="上次回答没有完成（页面刷新或连接中断），可以重新生成。"
+                    :title="t('m.4691cc5004')"
                   />
                   <div v-if="item.reasoning" class="thinking">
                     <button
@@ -752,9 +750,9 @@ onBeforeUnmount(() => {
                       type="button"
                       @click="item.showReasoning = !item.showReasoning"
                     >
-                      <span class="thinking-label">思考过程</span>
+                      <span class="thinking-label">{{ t("m.0178ef0681") }}</span>
                       <span class="muted">
-                        {{ item.streaming ? '正在思考…' : item.showReasoning ? '收起' : '展开' }}
+                        {{ item.streaming ? t("m.4cd7a41809") : item.showReasoning ? t("m.def9e98b60") : t("m.e2edde5adb") }}
                       </span>
                     </button>
                     <pre v-if="item.showReasoning" class="thinking-body">{{ item.reasoning }}</pre>
@@ -762,7 +760,7 @@ onBeforeUnmount(() => {
                   <el-collapse v-if="item.steps?.length" class="steps">
                     <el-collapse-item :name="`steps-${item.id}`">
                       <template #title>
-                        <span class="steps-title">工具调用 <b>{{ item.steps.length }}</b> 次</span>
+                        <span class="steps-title">{{ t("m.850b4e4dcc") }} <b>{{ item.steps.length }}</b> {{ t("m.7229ecc631") }}</span>
                       </template>
                       <div
                         v-for="(step, index) in item.steps"
@@ -773,7 +771,7 @@ onBeforeUnmount(() => {
                           <span class="step-index">{{ index + 1 }}</span>
                           <span class="step-tool mono">{{ step.tool }}</span>
                           <span class="step-status" :class="{ failed: !step.ok }">
-                            {{ step.running ? '运行中…' : step.ok ? 'ok' : '失败' }}
+                            {{ step.running ? t("m.8d11c5c893") : step.ok ? 'ok' : t("m.acd5cb847a") }}
                           </span>
                           <span v-if="step.ms !== undefined" class="muted">{{ step.ms }} ms</span>
                         </div>
@@ -792,10 +790,10 @@ onBeforeUnmount(() => {
                     v-else-if="!item.pending && !item.note && !item.evidence?.length && !item.interrupted"
                     class="muted"
                   >
-                    （没有返回内容）
+                    {{ t("m.2f9bdd14cd") }}
                   </div>
                   <div v-if="item.citations?.length" class="citations">
-                    <span class="citations-label muted">引用</span>
+                    <span class="citations-label muted">{{ t("m.3b61c966c8") }}</span>
                     <button
                       v-for="citation in item.citations"
                       :key="citation.uri"
@@ -811,7 +809,7 @@ onBeforeUnmount(() => {
                   <el-collapse v-if="item.evidence && item.evidence.length" class="evidence">
                     <el-collapse-item :name="String(item.id)">
                       <template #title>
-                        <span class="evidence-head">检索证据 <b>{{ item.evidence.length }}</b></span>
+                        <span class="evidence-head">{{ t("m.83145fc88f") }} <b>{{ item.evidence.length }}</b></span>
                       </template>
                       <div v-for="hit in item.evidence" :key="hit.uri" class="evidence-item">
                         <div class="evidence-title">
@@ -826,7 +824,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="meta">
                 <template v-if="item.role === 'assistant' && !item.error">
-                  <span v-if="item.mode">{{ item.mode === 'agent' ? 'agent' : '检索' }}</span>
+                  <span v-if="item.mode">{{ item.mode === 'agent' ? 'agent' : t("m.8bedce4e54") }}</span>
                   <template v-if="item.model">
                     <span class="dot">·</span>
                     <span>{{ item.model }}</span>
@@ -839,7 +837,7 @@ onBeforeUnmount(() => {
                     <span class="dot">·</span>
                     <span>{{ (item.durationMs / 1000).toFixed(1) }}s</span>
                   </template>
-                  <span v-if="item.streaming" class="muted">生成中…</span>
+                  <span v-if="item.streaming" class="muted">{{ t("m.069491f75d") }}</span>
                 </template>
                 <span class="time">{{ item.time }}</span>
                 <button
@@ -848,7 +846,7 @@ onBeforeUnmount(() => {
                   type="button"
                   @click="editMessage(item)"
                 >
-                  编辑
+                  {{ t("m.95b351c862") }}
                 </button>
                 <button
                   v-if="item.role === 'assistant' && item.content && !item.pending && !item.error && !item.aborted"
@@ -856,7 +854,7 @@ onBeforeUnmount(() => {
                   type="button"
                   @click="copyText(item.content)"
                 >
-                  复制
+                  {{ t("m.79d3abe929") }}
                 </button>
                 <button
                   v-if="item.error || item.interrupted || canRegenerate(item)"
@@ -864,7 +862,7 @@ onBeforeUnmount(() => {
                   type="button"
                   @click="retry(item)"
                 >
-                  {{ item.error ? '重试' : '重新生成' }}
+                  {{ item.error ? t("m.132c5cdcce") : t("m.a7c23201a2") }}
                 </button>
               </div>
             </div>
@@ -879,10 +877,10 @@ onBeforeUnmount(() => {
             :autosize="{ minRows: 2, maxRows: 6 }"
             resize="none"
             :disabled="sending"
-            placeholder="问记忆库一个问题，例如：上次定的部署方案是什么？"
+            :placeholder="t('m.d1ce48c982')"
             @keydown="onComposerKeydown"
           />
-          <el-button v-if="sending" @click="stopGeneration">停止</el-button>
+          <el-button v-if="sending" @click="stopGeneration">{{ t("m.095e938e2a") }}</el-button>
           <el-button
             v-else
             type="primary"
@@ -890,18 +888,18 @@ onBeforeUnmount(() => {
             :disabled="!canSend"
             @click="sendDraft"
           >
-            发送
+            {{ t("m.1535fcfa4c") }}
           </el-button>
         </div>
         <div class="composer-hint">
-          <span>Enter 发送 · Shift+Enter 换行 · 工具会按需检索，引用可点开看全文</span>
-          <span v-if="sending">agent 正在调用工具并组织回答…</span>
+          <span>{{ t("m.78fec2220a") }}</span>
+          <span v-if="sending">{{ t("m.6ef3a67fa4") }}</span>
         </div>
       </div>
     </div>
 
-    <el-drawer v-model="citationVisible" title="记忆全文" size="min(560px, 94vw)">
-      <div v-if="citationLoading" class="muted">加载中…</div>
+    <el-drawer v-model="citationVisible" :title="t('m.bfcdae3cab')" size="min(560px, 94vw)">
+      <div v-if="citationLoading" class="muted">{{ t("m.fb4ca1cf1b") }}</div>
       <el-alert v-else-if="citationError" type="error" :closable="false" :title="citationError" />
       <template v-else-if="citationEntry">
         <h3 class="citation-title">{{ citationEntry.title }}</h3>

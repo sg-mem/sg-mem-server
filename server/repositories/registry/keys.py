@@ -38,6 +38,7 @@ def _key_view(conn: sqlite3.Connection, row: sqlite3.Row, *,
         "expiresAt": row["expires_at"],
         "revokedAt": row["revoked_at"],
         "grants": _key_grants(conn, row["id"]),
+        "canReveal": bool(row["key_secret"]),
     }
     if include_owner:
         owner = _get_user_row(conn, row["owner_user_id"])
@@ -106,9 +107,9 @@ def create_key(data_root: str, owner_id: str, name: str, grants: list[dict[str, 
         token = new_token(key_id)
         now = iso_now()
         conn.execute(
-            "INSERT INTO api_keys(id, name, owner_user_id, key_hash, key_hint, status, "
-            "created_at, expires_at) VALUES(?,?,?,?,?, 'active', ?, ?)",
-            (key_id, name, owner_id, hash_secret(token), token[:24], now, expires_at))
+            "INSERT INTO api_keys(id, name, owner_user_id, key_hash, key_hint, key_secret, "
+            "status, created_at, expires_at) VALUES(?,?,?,?,?,?, 'active', ?, ?)",
+            (key_id, name, owner_id, hash_secret(token), token[:24], token, now, expires_at))
         for space_id, permission in seen.items():
             conn.execute(
                 "INSERT INTO api_key_grants(key_id, space_id, permission, created_at) "
@@ -170,8 +171,8 @@ def rotate_key(data_root: str, key_id: str, *,
         if row["status"] != "active":
             raise ApiError("conflict", "已撤销的 key 不能轮换")
         token = new_token(key_id)
-        conn.execute("UPDATE api_keys SET key_hash = ?, key_hint = ? WHERE id = ?",
-                     (hash_secret(token), token[:24], key_id))
+        conn.execute("UPDATE api_keys SET key_hash = ?, key_hint = ?, key_secret = ? WHERE id = ?",
+                     (hash_secret(token), token[:24], token, key_id))
         row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
         view = _key_view(conn, row, include_owner=True)
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
@@ -217,6 +218,24 @@ def revoke_key(data_root: str, key_id: str, *,
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
           action="key.revoke", target=key_id)
     return {"ok": True, "id": key_id, "status": "revoked"}
+
+
+def reveal_key(data_root: str, key_id: str, *,
+               actor_user_id: str | None = None) -> dict[str, Any]:
+    """返回已保存的明文 secret，供后台随时查看/复制。"""
+    with db.connection(data_root) as conn:
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        if row is None:
+            raise not_found("key 不存在")
+        if row["status"] != "active":
+            raise ApiError("conflict", "已撤销的 key 不能查看")
+        if not row["key_secret"]:
+            raise ApiError("key_secret_unavailable",
+                           "这把 key 创建于旧版本，没有保存明文；轮换后可查看和复制")
+        token = row["key_secret"]
+    audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
+          action="key.reveal", target=key_id)
+    return {"ok": True, "token": token}
 
 
 def verify_key(data_root: str, token: str) -> dict[str, Any] | None:

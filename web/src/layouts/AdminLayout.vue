@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ChatDotRound,
   DataAnalysis,
+  FolderOpened,
+  UserFilled,
   Key,
   Menu as MenuIcon,
   Setting,
@@ -13,6 +17,7 @@ import {
   Van,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 
 import { useSessionStore } from '@/stores/session'
 import { useSpaceStore } from '@/stores/space'
@@ -22,23 +27,25 @@ const router = useRouter()
 const session = useSessionStore()
 const space = useSpaceStore()
 
-const workItems = [
-  { path: '/', label: '概览', icon: DataAnalysis },
-  { path: '/search', label: '记忆检索', icon: Search },
+const workItems = computed(() => [
+  { path: '/', label: t("m.86385379cf"), icon: DataAnalysis },
+  { path: '/contents', label: t("m.7e997eab2f"), icon: FolderOpened },
+  { path: '/soul', label: t("m.d341ee8e02"), icon: UserFilled },
+  { path: '/search', label: t("m.d5b35e0235"), icon: Search },
   { path: '/bot', label: 'Agent Bot', icon: ChatDotRound },
-  { path: '/decision', label: '决策', icon: Van },
-]
+  { path: '/decision', label: t("m.5fd3a15c36"), icon: Van },
+])
 
 const manageItems = computed(() => {
   if (!space.currentId) return []
   const base = `/spaces/${space.currentId}`
   return [
-    { path: `${base}?tab=overview`, label: '空间信息', icon: DataAnalysis },
-    { path: `${base}?tab=members`, label: '成员与权限', icon: User },
-    { path: `${base}?tab=settings`, label: '空间设置', icon: Setting },
-    { path: `${base}?tab=models`, label: '模型服务', icon: Setting },
-    { path: `${base}?tab=rules`, label: '空间规则', icon: MenuIcon },
-    { path: `${base}?tab=distill`, label: '蒸馏审批', icon: DataAnalysis },
+    { path: `${base}?tab=overview`, label: t("m.29a3759428"), icon: DataAnalysis },
+    { path: `${base}?tab=members`, label: t("m.cfe4e50896"), icon: User },
+    { path: `${base}?tab=settings`, label: t("m.2c491fe958"), icon: Setting },
+    { path: `${base}?tab=models`, label: t("m.36e1a22ae3"), icon: Setting },
+    { path: `${base}?tab=rules`, label: t("m.054fb09083"), icon: MenuIcon },
+    { path: `${base}?tab=distill`, label: t("m.f2b2cd4805"), icon: DataAnalysis },
   ]
 })
 
@@ -53,7 +60,7 @@ const isAdmin = computed(() => session.user?.role === 'admin')
 
 function onSpaceChange(value: string): void {
   space.select(value)
-  ElMessage.success('已切换空间')
+  ElMessage.success(t("m.428c41b7b4"))
   if (route.name === 'space-detail') {
     void router.replace({ name: 'space-detail', params: { id: value }, query: route.query })
     return
@@ -69,9 +76,9 @@ async function handleUserCommand(command: string): Promise<void> {
   if (command === 'logout') {
     try {
       await session.signOut()
-      ElMessage.success('已退出登录')
+      ElMessage.success(t("m.4113d391c3"))
     } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : '退出失败')
+      ElMessage.error(error instanceof Error ? error.message : t("m.e31ebb65cf"))
     }
     await router.replace({ name: 'login' })
     return
@@ -84,70 +91,69 @@ async function handleUserCommand(command: string): Promise<void> {
   <el-container class="shell">
     <el-aside width="228px" class="sidebar">
       <div class="space-box">
-        <div class="space-label">当前空间</div>
+        <div class="space-label">{{ t("m.418beac7e4") }}</div>
         <el-select
           v-if="space.spaces.length"
           :model-value="space.currentId"
           class="space-select"
-          placeholder="选择空间"
+          :placeholder="t('m.bd5f3d189b')"
           @change="onSpaceChange"
         >
           <el-option v-for="item in space.spaces" :key="item.id" :label="item.name" :value="item.id" />
         </el-select>
-        <el-button v-else text type="primary" @click="go('/spaces')">还没有空间，去创建</el-button>
+        <el-button v-else text type="primary" @click="go('/spaces')">{{ t("m.4fdf8fdf0a") }}</el-button>
         <div class="space-meta">
           {{ space.current?.role ?? '' }}
-          <template v-if="space.current?.memoryAccess"> · 记忆范围 {{ space.current.memoryAccess }}</template>
+          <template v-if="space.current?.memoryAccess"> {{ t("m.4fbdade5c6", { p0: space.current.memoryAccess }) }}</template>
         </div>
       </div>
 
       <el-menu :default-active="activePath" router class="menu">
-        <div class="menu-group">工作台</div>
+        <div class="menu-group">{{ t("m.1bb3393452") }}</div>
         <el-menu-item v-for="item in workItems" :key="item.path" :index="item.path">
           <el-icon><component :is="item.icon" /></el-icon>
           <span>{{ item.label }}</span>
         </el-menu-item>
 
         <template v-if="manageItems.length">
-          <div class="menu-group">当前空间管理</div>
+          <div class="menu-group">{{ t("m.7f6b69a7c1") }}</div>
           <el-menu-item v-for="item in manageItems" :key="item.path" :index="item.path">
             <el-icon><component :is="item.icon" /></el-icon>
             <span>{{ item.label }}</span>
           </el-menu-item>
         </template>
 
-        <div class="menu-group">空间与密钥</div>
+        <div class="menu-group">{{ t("m.accc25662a") }}</div>
         <el-menu-item index="/spaces">
           <el-icon><Van /></el-icon>
-          <span>空间列表</span>
+          <span>{{ t("m.73b96f861d") }}</span>
         </el-menu-item>
         <el-menu-item index="/keys">
           <el-icon><Key /></el-icon>
-          <span>我的密钥</span>
+          <span>{{ t("m.cb680da898") }}</span>
         </el-menu-item>
       </el-menu>
     </el-aside>
 
     <el-container>
       <el-header class="topbar">
-        <div class="topbar-title">{{ route.meta.title ?? '概览' }}</div>
+        <div class="topbar-title">{{ route.meta.titleKey ? t(route.meta.titleKey) : t("m.86385379cf") }}</div>
         <div class="toolbar">
-          <el-button v-if="isAdmin" type="primary" plain @click="go('/platform')">
-            平台管理
-          </el-button>
+          <LocaleSwitcher persist />
+          <el-button v-if="isAdmin" type="primary" plain @click="go('/platform')"> {{ t("m.06778dbf05") }} </el-button>
           <el-dropdown trigger="click" @command="handleUserCommand">
             <span class="user-trigger">
               <el-icon><User /></el-icon>
-              {{ session.user?.name }}
-              <el-tag v-if="isAdmin" size="small" effect="plain" type="warning">管理员</el-tag>
+              {{ session.user?.nickname || session.user?.name }}
+              <el-tag v-if="isAdmin" size="small" effect="plain" type="warning">{{ t("m.b1dae9bc5c") }}</el-tag>
             </span>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="/spaces">我的空间</el-dropdown-item>
-                <el-dropdown-item command="/keys">我的密钥</el-dropdown-item>
-                <el-dropdown-item command="/account">账号与密码</el-dropdown-item>
+                <el-dropdown-item command="/spaces">{{ t("m.0c62bc2620") }}</el-dropdown-item>
+                <el-dropdown-item command="/keys">{{ t("m.cb680da898") }}</el-dropdown-item>
+                <el-dropdown-item command="/account">{{ t("m.2695018e1c") }}</el-dropdown-item>
                 <el-dropdown-item divided command="logout">
-                  <el-icon><SwitchButton /></el-icon> 退出登录
+                  <el-icon><SwitchButton /></el-icon> {{ t("m.44efd179aa") }}
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>

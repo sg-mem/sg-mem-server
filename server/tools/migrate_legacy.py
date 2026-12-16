@@ -25,6 +25,7 @@ from typing import Any
 from server.repositories import db
 from server.repositories import memory_store
 from server.repositories import storage
+from server.repositories.registry.common import clean_username
 
 
 ROOT_MEMORY_ITEMS = ("MEMORY.md", "AGENTS.md", "memories", "resources", "decisions", "captures")
@@ -40,11 +41,6 @@ def _read_registry(path: str) -> dict[str, Any]:
     if not isinstance(parsed, dict) or not isinstance(parsed.get("users"), list):
         raise SystemExit("users.json 结构不合法")
     return parsed
-
-
-def _slug(name: str) -> str:
-    token = "".join(ch for ch in str(name).lower() if ch.isalnum() or ch in "-_")[:12].strip("-_")
-    return token or "user"
 
 
 def _renumber(path: str, suffix: str) -> str:
@@ -132,6 +128,18 @@ def migrate(data_root: str, apply: bool) -> dict[str, Any]:
     users = [user for user in old.get("users", []) if user.get("id") and user.get("name")]
     if not users:
         raise SystemExit("users.json 里没有用户，无需迁移")
+    # 新模型：用户 ID 就是用户名（同时作为 user/<username>/ 目录名）。
+    # 旧 users/<id>/ 目录名记在 legacyId 里，仅用于定位待搬迁的源目录。
+    seen_names: set[str] = set()
+    for user in users:
+        legacy_id = str(user["id"])
+        username = clean_username(user.get("name"))
+        if username.lower() in seen_names:
+            raise SystemExit(f"users.json 里存在重复用户名（忽略大小写）：{username}")
+        seen_names.add(username.lower())
+        user["legacyId"] = legacy_id
+        user["id"] = username
+        user["name"] = username
     admins = [user for user in users if user.get("role") == "admin"]
     if not admins:
         raise SystemExit("旧注册表里没有 admin，无法确定根目录记忆归属")
@@ -151,7 +159,7 @@ def migrate(data_root: str, apply: bool) -> dict[str, Any]:
 
     # 预检目录
     for user in users:
-        source = os.path.join(data_root, "users", user["id"])
+        source = os.path.join(data_root, "users", user["legacyId"])
         report["planned"].append({"user": user["name"], "from": source,
                                   "space": space_ids[user["id"]]})
     root_items = [name for name in ROOT_MEMORY_ITEMS
@@ -180,7 +188,7 @@ def migrate(data_root: str, apply: bool) -> dict[str, Any]:
             space_dir = os.path.join(data_root, "spaces", view["id"])
             os.makedirs(space_dir, exist_ok=True)
             target = memory_store.member_dir(space_dir, user["id"])
-            source = os.path.join(data_root, "users", user["id"])
+            source = os.path.join(data_root, "users", user["legacyId"])
             if os.path.isdir(source):
                 _move(source, target)
                 moved.append((source, target))
@@ -218,10 +226,10 @@ def migrate(data_root: str, apply: bool) -> dict[str, Any]:
             now = iso_now()
             for user in users:
                 conn.execute(
-                    "INSERT INTO users(id, name, role, password_hash, status, created_at, updated_at) "
-                    "VALUES(?,?,?,?, 'active', ?, ?)",
-                    (user["id"], user["name"], user.get("role") or "user",
-                     str(user.get("passwordHash") or ""), now, now))
+                    "INSERT INTO users(id, name, nickname, role, password_hash, status, "
+                    "created_at, updated_at) VALUES(?,?,?,?,?, 'active', ?, ?)",
+                    (user["id"], user["name"], user.get("nickname") or user["name"],
+                     user.get("role") or "user", str(user.get("passwordHash") or ""), now, now))
             for user in users:
                 view = space_views[space_ids[user["id"]]]
                 conn.execute(

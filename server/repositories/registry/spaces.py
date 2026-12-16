@@ -89,7 +89,8 @@ def list_spaces(data_root: str, *, user_id: str | None = None, view: str = "mine
     with db.connection(data_root) as conn:
         params: list[Any] = []
         sql = ("SELECT s.*, m.role AS member_role, m.memory_access AS member_access, "
-               "u.name AS owner_name FROM spaces s "
+               "u.name AS owner_username, "
+               "COALESCE(NULLIF(u.nickname, ''), u.name) AS owner_name FROM spaces s "
                "JOIN users u ON u.id = s.owner_user_id ")
         if view == "all" and user_id is None:
             sql += "LEFT JOIN space_members m ON m.space_id = s.id AND 1=0 "
@@ -113,6 +114,7 @@ def list_spaces(data_root: str, *, user_id: str | None = None, view: str = "mine
         for row in rows:
             view_row = _space_view(row)
             view_row["ownerName"] = row["owner_name"]
+            view_row["ownerUsername"] = row["owner_username"]
             view_row["role"] = row["member_role"] if "member_role" in row.keys() else None
             memory_access = row["member_access"] if "member_access" in row.keys() else None
             if view_row["role"] in ADMIN_ROLES:
@@ -219,6 +221,7 @@ def purge_space(data_root: str, space_id: str, *, actor_user_id: str | None = No
             "DELETE FROM agent_messages WHERE session_id IN"
             " (SELECT id FROM agent_sessions WHERE space_id = ?)", (space_id,))
         conn.execute("DELETE FROM agent_sessions WHERE space_id = ?", (space_id,))
+        conn.execute("DELETE FROM skill_usage WHERE space_id = ?", (space_id,))
         conn.execute("DELETE FROM spaces WHERE id = ?", (space_id,))
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id,
           space_id=None, action="space.purge", target=space_id)

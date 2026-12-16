@@ -111,6 +111,33 @@ def create_mcp_server() -> FastMCP:
         if maxSteps is not None: args["maxSteps"] = maxSteps
         return _tool(_ctx_from(ctx), "memory_agent", args, _config_from(ctx))
 
+    @server.tool(name="skill_search", description="检索已发布技能（团队 + 本人个人技能）。")
+    async def skill_search(query: str, layer: str | None = None,
+                           tags: list[str] | None = None, limit: int | None = None,
+                           ctx: Context = None) -> str:
+        args: dict[str, Any] = {"query": query}
+        if layer is not None: args["layer"] = layer
+        if tags is not None: args["tags"] = tags
+        if limit is not None: args["limit"] = limit
+        return _tool(_ctx_from(ctx), "skill_search", args, _config_from(ctx))
+
+    @server.tool(name="skill_read", description="读取一条已发布技能的元信息与正文。")
+    async def skill_read(name: str, layer: str | None = None, ctx: Context = None) -> str:
+        args: dict[str, Any] = {"name": name}
+        if layer is not None: args["layer"] = layer
+        return _tool(_ctx_from(ctx), "skill_read", args, _config_from(ctx))
+
+    @server.tool(name="skill_list", description="列出已发布技能（团队 + 本人个人技能）。")
+    async def skill_list(layer: str | None = None, limit: int | None = None,
+                         offset: int | None = None, tag: str | None = None,
+                         ctx: Context = None) -> str:
+        args: dict[str, Any] = {}
+        if layer is not None: args["layer"] = layer
+        if limit is not None: args["limit"] = limit
+        if offset is not None: args["offset"] = offset
+        if tag is not None: args["tag"] = tag
+        return _tool(_ctx_from(ctx), "skill_list", args, _config_from(ctx))
+
     @server.tool(name="memory_reflect", description="服务器端记忆 agent 召回；未启用 LLM 时降级为检索。")
     async def memory_reflect(question: str, limit: int | None = None, type: str | None = None,  # noqa: A002
                            ctx: Context = None) -> str:

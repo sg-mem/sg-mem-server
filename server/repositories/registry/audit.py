@@ -28,15 +28,26 @@ def audit(data_root: str, *, actor_kind: str, action: str,
         pass
 
 
-def list_audit(data_root: str, *, limit: int = 100, space_id: str | None = None) -> list[dict[str, Any]]:
+def list_audit(data_root: str, *, limit: int = 100, space_id: str | None = None,
+               action_prefix: str | None = None,
+               target_prefix: str | None = None) -> list[dict[str, Any]]:
     limit = min(500, max(1, int(limit or 100)))
+    clauses: list[str] = []
+    params: list[Any] = []
+    if space_id:
+        clauses.append("space_id = ?")
+        params.append(space_id)
+    if action_prefix:
+        clauses.append("action LIKE ?")
+        params.append(f"{action_prefix}%")
+    if target_prefix:
+        clauses.append("target LIKE ?")
+        params.append(f"{target_prefix}%")
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     with db.connection(data_root) as conn:
-        if space_id:
-            rows = conn.execute("SELECT * FROM audit_events WHERE space_id = ? ORDER BY id DESC LIMIT ?",
-                                (space_id, limit)).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM audit_events ORDER BY id DESC LIMIT ?",
-                                (limit,)).fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM audit_events{where} ORDER BY id DESC LIMIT ?",
+            (*params, limit)).fetchall()
         result = []
         for row in rows:
             detail = None

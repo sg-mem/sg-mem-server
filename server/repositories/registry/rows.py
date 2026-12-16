@@ -11,11 +11,13 @@ def _user_view(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
+        "nickname": (row["nickname"] or row["name"]) if "nickname" in row.keys() else row["name"],
         "role": row["role"],
         "status": row["status"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "lastLoginAt": row["last_login_at"],
+        "locale": row["locale"] if "locale" in row.keys() else "",
         "disabled": row["status"] != "active",
     }
 
@@ -59,6 +61,12 @@ def _get_user_row(conn: sqlite3.Connection, user_id: str) -> sqlite3.Row | None:
 
 def _get_user_by_name(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
+
+
+def _get_user_by_name_ci(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
+    """用户名全局唯一：查重时忽略大小写，避免 Admin / admin 并存。"""
+    return conn.execute(
+        "SELECT * FROM users WHERE lower(name) = lower(?)", (name,)).fetchone()
 
 
 def _json_obj(raw: Any) -> dict[str, Any]:

@@ -15,7 +15,7 @@ from typing import Any, Iterator
 
 
 DB_NAME = "runtime.db"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 12
 
 # 单进程内串行化写事务，避免自动重启窗口/多线程下 BEGIN IMMEDIATE 互相等待。
 _WRITE_LOCK = threading.RLock()
@@ -140,6 +140,26 @@ CREATE TABLE IF NOT EXISTS embed_calls (
 );
 CREATE INDEX IF NOT EXISTS idx_embed_calls_ts ON embed_calls(ts);
 CREATE INDEX IF NOT EXISTS idx_embed_calls_space ON embed_calls(space_id, ts)
+"""
+
+
+SCHEMA_V9 = """
+CREATE TABLE IF NOT EXISTS skill_usage (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts              TEXT NOT NULL,
+  space_id        TEXT NOT NULL,
+  layer           TEXT NOT NULL DEFAULT 'space' CHECK (layer IN ('self','space')),
+  skill_name      TEXT NOT NULL,
+  skill_owner_id  TEXT NOT NULL DEFAULT '',
+  version         INTEGER NOT NULL,
+  event           TEXT NOT NULL CHECK (event IN ('recall','read')),
+  user_id         TEXT,
+  api_key_id      TEXT,
+  surface         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_skill_usage_skill
+  ON skill_usage(space_id, layer, skill_name, ts);
+CREATE INDEX IF NOT EXISTS idx_skill_usage_ts ON skill_usage(ts)
 """
 
 
@@ -289,6 +309,25 @@ def init_db(data_root: str) -> dict[str, Any]:
             conn.execute("ALTER TABLE embed_calls ADD COLUMN request_json TEXT")
             conn.execute("ALTER TABLE embed_calls ADD COLUMN response_json TEXT")
             set_meta(conn, "schema_version", "8")
+            current = 8
+        if current < 9:
+            for statement in _statements(SCHEMA_V9):
+                conn.execute(statement)
+            set_meta(conn, "schema_version", "9")
+            current = 9
+        if current < 10:
+            conn.execute("ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''")
+            set_meta(conn, "schema_version", "10")
+            current = 10
+        if current < 11:
+            conn.execute("ALTER TABLE api_keys ADD COLUMN key_secret TEXT NOT NULL DEFAULT ''")
+            set_meta(conn, "schema_version", "11")
+            current = 11
+        if current < 12:
+            conn.execute("ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''")
+            conn.execute("UPDATE users SET nickname = name WHERE nickname = ''")
+            set_meta(conn, "schema_version", "12")
+            current = 12
     return {"created": created, "version": SCHEMA_VERSION, "path": db_path(data_root)}
 
 

@@ -15,6 +15,6 @@ def capture_event(*, app_config: dict[str, Any], ctx: access.SpaceIdentity, body
     effective = effective_config(app_config, ctx.space)
     result = capture_mod.store_capture(ctx.space_dir, ctx.user_id, body,
                                        effective.get("capture") or {}, effective.get("llm") or {},
-                                       author_name=ctx.user_name)
+                                       author_name=ctx.user_name, space_id=ctx.space_id)
     result["spaceId"] = ctx.space_id
     return result

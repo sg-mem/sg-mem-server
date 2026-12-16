@@ -7,7 +7,12 @@
 
 ## 空间模型（v0.6+）
 - 运行数据在 `<data_root>/runtime.db`：用户、空间、成员、API key、grant、审计。
-- 记忆内容在 `<data_root>/spaces/<space_id>/`：`user/<uid>/`（self 层）+ `public/`（space 层）；
+- 用户规则：`users.name` 是全局唯一（忽略大小写查重）、创建后不可修改的用户名，同时就是用户 ID；
+  `users.nickname` 是可修改的显示昵称，留空回退用户名。空间内个人层固定为 `user/<username>/`，
+  不要用昵称当路径。历史 slug-hex 用户 ID（如 `admin-7539ca`）用
+  `python3 -m server.tools.migrate_usernames --data-dir <data_root> --apply` 迁移（先停服务）。
+- API key 严格按 owner 隔离：列表、reveal、轮换、撤销、改名/授权都只能由本人操作；系统管理员也不能查看或代管他人的 key（他人 key 一律 404），不能代建。
+- 记忆内容在 `<data_root>/spaces/<space_id>/`：`user/<username>/`（self 层）+ `public/`（space 层）；
   `rules/` 是空间规则（经验/wiki/蒸馏模板）。
 - 权限由 `space_members.role`（owner/admin/writer/reader）+ `memory_access`（self/all）决定；
   写永远只写自己的 self + public；owner/admin 可代删他人 self 并写审计。
@@ -16,6 +21,13 @@
 - 空间选择：`X-SG-MEM-Space` / `?space=`；单关联 key 可省略，多关联必须显式。
 - 旧 `users.json` + `users/<id>/` 必须先迁移：
   `python3 -m server.tools.migrate_legacy --data-dir <data_root> --dry-run` → 停服务 → `--apply`。
+
+## 安全不变量
+- 密码只存 PBKDF2-HMAC-SHA256（`hash_password`），旧 SHA-256 只在登录成功时升级；不要用 `hash_secret` 存新密码。
+- API key 严格按 owner 隔离（列表、reveal、轮换、撤销、改授权都只允许本人；系统管理员也不例外），他人 key 一律 404；不能代他人创建 key。
+- 后台 `/admin/api/*` 的写请求校验 `Origin` 与 Host 一致（无 Origin 的脚本请求放行）；安全响应头统一在 `server/app.py` middleware 加。
+- 管理台初始化管理员只允许真实回环地址；不要把 `ipaddress.is_private` 当回环。
+- 任何空间/记忆/技能/画像读取都必须经过 `access.libraries()` / `SpaceIdentity`，不要绕开权限直接扫目录。
 
 ## 数据库记录运行数据
 - rag / 用户 / 空间 / 成员 / key / 日志 / 请求数据 / 审计 / 其他运行数据

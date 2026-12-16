@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import tempfile
+from types import SimpleNamespace
 
 import unittest
 from fastapi.testclient import TestClient
 
+from server.api.auth import is_loopback
 from server.app import create_app
 from server.repositories import memory_store
 from server.repositories import registry
@@ -115,6 +117,81 @@ class WebHostTests(unittest.TestCase):
         self.assertTrue(body["hasAdmin"])
         self.assertIsNone(body["user"])
         self.assertIsNone(body["expiresAt"])
+
+    def test_loopback_helper_rejects_private_network(self) -> None:
+        def request(host: str) -> SimpleNamespace:
+            return SimpleNamespace(client=SimpleNamespace(host=host))
+
+        for host in ("127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1"):
+            self.assertTrue(is_loopback(request(host)), host)
+        for host in ("192.168.4.107", "10.0.0.5", "172.16.0.2", "testclient", ""):
+            self.assertFalse(is_loopback(request(host)), host)
+
+    def test_security_headers(self) -> None:
+        client = self._client(None)
+        response = client.get("/health")
+        self.assertEqual(response.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(response.headers.get("x-frame-options"), "DENY")
+        self.assertEqual(response.headers.get("referrer-policy"), "no-referrer")
+        self.assertIn("frame-ancestors 'none'",
+                      response.headers.get("content-security-policy", ""))
+
+    def test_cross_origin_admin_write_rejected_with_cookie(self) -> None:
+        client = self._client(None)
+        self.assertEqual(client.post("/admin/api/auth/login", json={
+            "name": "root", "password": "root-pass-123"}).status_code, 200)
+        before = len(registry.list_spaces(self.data, user_id=None, view="all"))
+        blocked = client.post("/admin/api/spaces", json={"name": "csrf-space"},
+                              headers={"origin": "http://evil.example"})
+        self.assertEqual(blocked.status_code, 403, blocked.text)
+        self.assertEqual(len(registry.list_spaces(self.data, user_id=None, view="all")), before)
+        allowed = client.post("/admin/api/spaces", json={"name": "same-origin-space"},
+                              headers={"origin": "http://testserver"})
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+
+    def test_login_rate_limited_after_repeated_failures(self) -> None:
+        client = self._client(None)
+        for _ in range(5):
+            failed = client.post("/admin/api/auth/login",
+                                 json={"name": "root", "password": "wrong-pass"})
+            self.assertEqual(failed.status_code, 401)
+        blocked = client.post("/admin/api/auth/login",
+                              json={"name": "root", "password": "root-pass-123"})
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked.json()["error"], "too_many_attempts")
+
+    def test_password_change_requires_old_password_and_revokes_other_sessions(self) -> None:
+        client = self._client(None)
+        first = client.post("/admin/api/auth/login", json={
+            "name": "root", "password": "root-pass-123"}).json()["token"]
+        client.cookies.clear()
+        second = client.post("/admin/api/auth/login", json={
+            "name": "root", "password": "root-pass-123"}).json()["token"]
+        client.cookies.clear()
+        first_headers = {"authorization": f"Bearer {first}"}
+        second_headers = {"authorization": f"Bearer {second}"}
+        self.assertEqual(client.get("/admin/api/auth/session",
+                                    headers=second_headers).json()["user"]["name"], "root")
+
+        missing_old = client.post("/admin/api/me/password", headers=first_headers,
+                                  json={"password": "new-root-pass-123"})
+        self.assertEqual(missing_old.status_code, 400)
+        wrong_old = client.post("/admin/api/me/password", headers=first_headers, json={
+            "oldPassword": "not-the-password", "password": "new-root-pass-123"})
+        self.assertEqual(wrong_old.status_code, 401)
+
+        changed = client.post("/admin/api/me/password", headers=first_headers, json={
+            "oldPassword": "root-pass-123", "password": "new-root-pass-123"})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        # 当前会话保留；另一会话被立即撤销。
+        self.assertEqual(client.get("/admin/api/auth/session",
+                                    headers=first_headers).json()["user"]["name"], "root")
+        self.assertIsNone(client.get("/admin/api/auth/session",
+                                     headers=second_headers).json()["user"])
+        self.assertEqual(client.post("/admin/api/auth/login", json={
+            "name": "root", "password": "root-pass-123"}).status_code, 401)
+        self.assertEqual(client.post("/admin/api/auth/login", json={
+            "name": "root", "password": "new-root-pass-123"}).status_code, 200)
 
     def test_session_probe_after_login_and_logout(self) -> None:
         client = self._client(None)

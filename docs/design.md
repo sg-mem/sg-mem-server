@@ -43,12 +43,12 @@ DSH 侧插件只做客户端（工具注册 + 决策会话 + 设置页）；其�
 ### 2.1 后端服务（`server/`，Python 3 标准库，独立进程）
 
 - **存储**：Markdown 条目 + `MEMORY.md` 总览；单进程单写入者，写操作串行、原子替换。
-- **检索**：关键词（中文二元组 + 英文单词）打分；可选向量层融合（OpenAI 兼容
+- **检索**：关键词（中文二元组 + 拉丁/天城文等按词切分 + 拉丁重音折叠）打分；可选向量层融合（OpenAI 兼容
   `/v1/embeddings`，默认关）。
 - **会话开始召回**：`/api/v1/memory/recall` 返回预算内的条目 + 可直接注入的 Markdown
   （有 query 走检索，没有 query 按类型优先级 + 最近更新；不调 LLM、不写入）。
   支持 `server/pwd/project_id` 作用域；机制对比与路线图见 [`recall.md`](recall.md)。
-- **人物画像（soul）**：每层一个 `SOUL.md`（`user/<uid>/` 个人、`public/` 团队），
+- **人物画像（soul）**：每层一个 `SOUL.md`（`user/<username>/` 个人、`public/` 团队），
   存性格、价值观、语气与默认行为偏好；`memory/soul` 读写，`recall` 随包返回。
   **不参与检索/蒸馏/捕获/MEMORY.md**，与具体记忆严格分开。详见 [`soul.md`](soul.md)。
 - **决策记录**：后台 `POST /admin/api/decision/solve`（或内部流程）写 `decisions/<id>.md`
@@ -94,16 +94,22 @@ DSH 自己**不**走 MCP，走 REST + 会话工具，
   api_key_grants / audit_events`；记忆正文仍是 Markdown。
 - **用户**是全局身份；**空间**是记忆容器（目录 + 设置 + 成员 + key 授权范围）。一个用户可属于
   多个空间；每个空间恰好一个 owner。建号自动创建初始空间，但没有「默认空间」字段。
+- **用户标识规则（全局）**：`name` 是用户名，全局唯一（查重忽略大小写）、创建后任何接口都不可修改，
+  同时就是用户 ID，用于登录、稳定身份与 `user/<username>/` 存储路径；`nickname` 是昵称，可随时由本人或
+  系统管理员修改，留空回退为用户名，仅用于展示，不参与路径。用户 ID 与空间目录的旧 slug-hex 值由
+  `server/tools/migrate_usernames.py` 一次性迁移。
 - **成员** = 用户 × 空间：`role`（owner/admin/writer/reader）+ `memory_access`（`self`/`all`）。
   新成员默认 `self`；owner/admin 强制 `all`。
-- **记忆两层**：`self` = `user/<uid>/`，`space` = `public/`。
+- **记忆两层**：`self` = `user/<username>/`，`space` = `public/`。
   `self` 读自己的 self + public；`all` 额外读其他成员 self（只读）；写只写自己的 self + public；
   owner/admin 可代删他人 self（写审计），但不代写/代改；决策记录不可删。
-- **API key**：属于用户，创建时必须授权 ≥1 个空间（read/write）；创建后 grants/过期时间不可改，
-  只能轮换/撤销/新建。key 继承 owner 的 `memory_access`，不单独配层。
+- **API key**：属于用户本人，创建时必须授权 ≥1 个空间（read/write）；创建后 grants/过期时间不可改，
+  只能轮换/撤销/新建。key 继承 owner 的 `memory_access`，不单独配层。key 管理严格按 owner 隔离：
+  列表、查看明文、轮换、撤销、改名/改授权都只允许本人，系统管理员也不能代管或代建他人 key。
 - 空间选择：请求头 `X-SG-MEM-Space` → URL `?space=` → 单关联 key 自动推导；多关联缺空间 400。
 - 认证：client 只认 key；后台只认账号密码 session（任意 active 用户可登录，系统接口再校验
-  `role=admin`）。两域凭证互不通用。
+  `role=admin`）。两域凭证互不通用。密码用 PBKDF2-HMAC-SHA256（旧 SHA-256 登录时升级）；登录失败按
+  (客户端地址, 用户名) 限流；后台 Cookie 写请求校验 Origin；初始化管理员只允许严格回环地址。
 - 旧数据必须先跑 `server/tools/migrate_legacy.py`（users.json + users/<id>/ → runtime.db +
   spaces/<sid>/），服务启动时发现未迁移会拒绝启动。
 
@@ -114,7 +120,7 @@ DSH 自己**不**走 MCP，走 REST + 会话工具，
   runtime.db                 注册表/空间/成员/key/审计
   spaces/<space_id>/
     README.md AGENTS.md RESOURCE_POLICY.md rules/
-    user/<uid>/              self 层：MEMORY.md SOUL.md memories/ resources/ decisions/ captures/ skills/
+    user/<username>/              self 层：MEMORY.md SOUL.md memories/ resources/ decisions/ captures/ skills/
     public/                  space 层：MEMORY.md SOUL.md memories/ resources/ decisions/ skills/
   trash/spaces/<id>-<ts>/    回收站
   state/vectors/<space_id>.json
@@ -136,6 +142,9 @@ DSH 自己**不**走 MCP，走 REST + 会话工具，
 | note | resources | 客户端 / MCP |
 | resource | resources | 客户端 / MCP |
 | decision | decisions | 后台 solve / 内部流程（client `decision/solve` 不落库） |
+
+**技能不是记忆类型**：它以 `public/skills/` 与 `user/<username>/skills/` 独立存放（`meta.json` + `versions/vN.md`），
+有独立的版本/审核状态与只读 API；不参与记忆检索、蒸馏与 `MEMORY.md`。详见 [`skill.md`](skill.md)。
 
 ### 3.1 一条记忆
 
@@ -198,7 +207,7 @@ source: "session:<决策会话 id>"
 
 ## 4. 检索
 
-1. **关键词**：查询按空白切英文词；中文连续段取二元组 + 短整段（≤8 字）。
+1. **关键词**：中文连续段取二元组 + 短整段（≤8 字）；拉丁/天城文等按词切分（NFKC + 拉丁重音折叠，如 café→cafe）；印地语按词精确匹配。
    标题命中 ×6、标签 ×4、uri ×2、正文 ×1；整句命中标题 +8 / 正文 +3；轻微时间偏好。
 2. **向量（可选）**：`entry_hash(title, tags, body[:4000])` 变化才重算；查询向量与条目
    余弦相似度映射到 0..1；合并 `0.6 * 关键词归一化 + 0.4 * 向量`。
@@ -228,7 +237,8 @@ source: "session:<决策会话 id>"
 | POST | `/api/v1/memory/reflect` | `question,limit?,type?,history?` | `{ok,mode,answer,evidence[],note?,model?,searchMode}` |
 | POST | `/api/v1/agent/chat` | `message,history?,maxSteps?` | `{ok,mode,answer,citations[],steps[],usage,note?}`（工具循环） |
 | POST | `/api/v1/agent/chat/stream` | 同上 | SSE：`reasoning/content/step_start/step/reset_content/done`（逐字 + 思考 + 工具步骤） |
-| POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,limit?,maxChars?,type?,layer?` | `{ok,mode,query,total,count,entries[],text,truncated,fallback,scope,soul,note?}` |
+| POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,includeSkills?,skillsLimit?,skillsBudgetChars?,limit?,maxChars?,type?,layer?` | `{ok,mode,query,total,count,entries[],text,truncated,fallback,scope,soul,skills[],skillText,skillsTruncated,note?}` |
+| POST | `/api/v1/skills/search`、`/read`、`/list` | 见 [`skill.md`](skill.md) | 已发布技能的检索/读取/列表 |
 | POST | `/api/v1/memory/soul` | `layer?` | `{ok,soul:{exists,content,updated,charCount,layer}}` |
 | POST | `/api/v1/memory/soul/write` | `content,layer?` | `{ok,merged,exists,charCount,updated,model}`（服务器 agent 合并） |
 | POST | `/api/v1/decision/solve` | `question,options,context?,limit?,timeout?` | `{ok,selected,answer,rationale,confidence,evidence[],model,searchMode}`（不落库） |

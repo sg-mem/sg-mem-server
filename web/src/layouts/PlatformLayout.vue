@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -12,6 +14,7 @@ import {
   Van,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 
 import { useSessionStore } from '@/stores/session'
 
@@ -19,15 +22,15 @@ const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 
-const items = [
-  { path: '/platform', label: '平台概览', icon: DataAnalysis },
-  { path: '/platform/spaces', label: '空间管理', icon: Van },
-  { path: '/platform/users', label: '用户管理', icon: User },
-  { path: '/platform/trash', label: '回收站', icon: Delete },
-  { path: '/platform/audit', label: '审计日志', icon: Document },
-  { path: '/platform/observability', label: '运行观测', icon: Monitor },
-  { path: '/platform/settings', label: '系统设置', icon: Setting },
-]
+const items = computed(() => [
+  { path: '/platform', label: t("m.36b8f9e771"), icon: DataAnalysis },
+  { path: '/platform/spaces', label: t("m.e876b943e0"), icon: Van },
+  { path: '/platform/users', label: t("m.7d94de1cdb"), icon: User },
+  { path: '/platform/trash', label: t("m.2896bd79f2"), icon: Delete },
+  { path: '/platform/audit', label: t("m.a722bf4356"), icon: Document },
+  { path: '/platform/observability', label: t("m.2fa3f46e6f"), icon: Monitor },
+  { path: '/platform/settings', label: t("m.1409769510"), icon: Setting },
+])
 
 const activePath = computed(() => (route.path === '/platform/' ? '/platform' : route.path))
 
@@ -38,9 +41,9 @@ async function backToSpace(): Promise<void> {
 async function logout(): Promise<void> {
   try {
     await session.signOut()
-    ElMessage.success('已退出登录')
+    ElMessage.success(t("m.4113d391c3"))
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '退出失败')
+    ElMessage.error(error instanceof Error ? error.message : t("m.e31ebb65cf"))
   }
   await router.replace({ name: 'login' })
 }
@@ -50,8 +53,8 @@ async function logout(): Promise<void> {
   <el-container class="shell">
     <el-aside width="228px" class="sidebar">
       <div class="brand">
-        <div class="brand-title">平台管理</div>
-        <el-tag size="small" type="warning" effect="plain">系统管理员</el-tag>
+        <div class="brand-title">{{ t("m.06778dbf05") }}</div>
+        <el-tag size="small" type="warning" effect="plain">{{ t("m.181f1ab4e4") }}</el-tag>
       </div>
       <el-menu :default-active="activePath" router class="menu">
         <el-menu-item v-for="item in items" :key="item.path" :index="item.path">
@@ -59,23 +62,24 @@ async function logout(): Promise<void> {
           <span>{{ item.label }}</span>
         </el-menu-item>
       </el-menu>
-      <div class="sidebar-foot muted">全平台配置、用户与空间</div>
+      <div class="sidebar-foot muted">{{ t("m.48bd56dbf1") }}</div>
     </el-aside>
 
     <el-container>
       <el-header class="topbar">
-        <div class="topbar-title">{{ route.meta.title ?? '平台管理' }}</div>
+        <div class="topbar-title">{{ route.meta.titleKey ? t(route.meta.titleKey) : t("m.06778dbf05") }}</div>
         <div class="toolbar">
-          <el-button @click="backToSpace">返回空间</el-button>
+          <LocaleSwitcher persist />
+          <el-button @click="backToSpace">{{ t("m.76fa59f442") }}</el-button>
           <el-dropdown trigger="click" @command="logout">
             <span class="user-trigger">
               <el-icon><User /></el-icon>
-              {{ session.user?.name }}
+              {{ session.user?.nickname || session.user?.name }}
             </span>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="logout">
-                  <el-icon><SwitchButton /></el-icon> 退出登录
+                  <el-icon><SwitchButton /></el-icon> {{ t("m.44efd179aa") }}
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>

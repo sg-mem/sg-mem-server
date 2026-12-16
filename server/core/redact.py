@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 
@@ -36,9 +37,14 @@ def redact(text: str) -> tuple[str, list[str]]:
     return redacted, kinds
 
 
-def redact_messages(messages: list[dict], max_chars: int = 4000) -> tuple[list[dict], list[str]]:
-    """逐条脱敏并截断（保留角色与时间）。"""
+def redact_messages(messages: list[dict], max_chars: int = 4000) -> tuple[list[dict], list[str], dict[str, int]]:
+    """逐条脱敏并截断（保留角色、时间、id、seq），附带消息统计。
+
+    返回 ``(messages, kinds, counts)``：``kinds`` 是命中的类型（去重），
+    ``counts`` 是每类命中次数；每条消息补 ``chars/truncated/sha256``。
+    """
     kinds: list[str] = []
+    counts: dict[str, int] = {}
     output = []
     for message in messages:
         if not isinstance(message, dict):
@@ -49,9 +55,17 @@ def redact_messages(messages: list[dict], max_chars: int = 4000) -> tuple[list[d
         for kind in hit:
             if kind not in kinds:
                 kinds.append(kind)
-        row = {"role": role, "content": safe[:max_chars]}
-        for key in ("time", "id"):
+            counts[kind] = counts.get(kind, 0) + 1
+        stored = safe[:max_chars]
+        row = {
+            "role": role,
+            "content": stored,
+            "chars": len(stored),
+            "truncated": len(safe) > max_chars,
+            "sha256": hashlib.sha256(stored.encode("utf-8")).hexdigest(),
+        }
+        for key in ("time", "id", "seq"):
             if message.get(key) is not None:
                 row[str(key)] = message[key]
         output.append(row)
-    return output, kinds
+    return output, kinds, counts

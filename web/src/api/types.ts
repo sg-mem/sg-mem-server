@@ -3,9 +3,11 @@
 export interface AdminUser {
   id: string
   name: string
+  nickname?: string
   role: string
   createdAt?: string
   disabled?: boolean
+  locale?: string
 }
 
 export interface SessionInfo {
@@ -220,6 +222,7 @@ export interface DecisionResult {
 export interface UserRecord {
   id: string
   name: string
+  nickname?: string
   role: string
   createdAt?: string
   disabled?: boolean
@@ -329,6 +332,7 @@ export interface MemberRecord {
   userId: string
   spaceId: string
   name: string
+  nickname?: string
   role: string
   memoryAccess: string
   joinedAt?: string
@@ -340,7 +344,40 @@ export interface MemberRecord {
 export interface CaptureMessage {
   role: string
   content: string
-  time?: number | null
+  time?: string | number | null
+  id?: string
+  seq?: number
+  chars?: number
+  truncated?: boolean
+  sha256?: string
+}
+
+export interface CaptureAgent {
+  id?: string
+  name?: string
+  preset?: string
+  kind?: string
+  origin?: string | null
+  parentSessionId?: string | null
+  delegationDepth?: number
+  source?: string
+}
+
+export interface CaptureTurnMeta {
+  startedAt?: string
+  endedAt?: string
+  durationMs?: number
+  steps?: number
+  reason?: string
+  interrupted?: boolean
+  usage?: Record<string, number>
+}
+
+export interface CaptureStats {
+  messages?: number
+  chars?: number
+  estimatedTokens?: number
+  redacted?: Record<string, number>
 }
 
 export interface CaptureEntry {
@@ -350,8 +387,20 @@ export interface CaptureEntry {
   turn?: number | null
   title?: string
   cwd?: string
+  pwd?: string
+  projectId?: string
   source?: string
   receivedAt?: string | null
+  occurredAt?: string | null
+  serverId?: string
+  agent?: CaptureAgent | null
+  session?: Record<string, unknown>
+  client?: Record<string, unknown>
+  model?: Record<string, unknown>
+  turnMeta?: CaptureTurnMeta
+  stats?: CaptureStats
+  metadata?: Record<string, unknown>
+  path?: string
   redacted?: string[]
   messages: CaptureMessage[]
 }
@@ -384,6 +433,7 @@ export interface ApiKeyRecord {
   expiresAt?: string | null
   revokedAt?: string | null
   grants: KeyGrant[]
+  canReveal: boolean
 }
 
 export interface KeyList {
@@ -681,4 +731,194 @@ export interface ObservabilityQueues {
   inflight: Record<string, number>
   spaces: QueueSpaceRow[]
   downloads: DownloadItem[]
+}
+
+// ---- 技能 ----
+
+export interface SkillSummary {
+  name: string
+  layer: 'self' | 'space'
+  ownerUserId?: string | null
+  title: string
+  description: string
+  tags: string[]
+  status: 'draft' | 'in_review' | 'published' | 'rejected' | 'archived'
+  currentVersion: number
+  latestVersion: number
+  draftVersion: number
+  evidenceCount: number
+  sessionCount: number
+  confidence?: number | null
+  createdAt?: string | null
+  updatedAt?: string | null
+  canManage?: boolean
+  canForceArchive?: boolean
+}
+
+export interface SkillListResult {
+  ok: boolean
+  spaceId?: string
+  skills: SkillSummary[]
+  total: number
+  pendingReview: number
+  canManage: boolean
+}
+
+export interface SkillVersion {
+  version: number
+  status: string
+  hash?: string
+  createdAt?: string | null
+  updatedAt?: string | null
+  publishedAt?: string | null
+  archivedAt?: string | null
+  rejectedAt?: string | null
+  reviewedBy?: string | null
+  reviewNote?: string | null
+  confidence?: number | null
+  rulesVersion?: string | null
+  model?: string | null
+  promptVersion?: string | null
+  mergedFrom?: string[]
+  splitFrom?: string | null
+  evidenceCount?: number
+}
+
+export interface SkillUsage {
+  days: number
+  recalls: number
+  reads: number
+  lastRecallAt?: string | null
+  lastReadAt?: string | null
+}
+
+export interface SkillDetailResult {
+  ok: boolean
+  spaceId?: string
+  skill: SkillSummary
+  versions: SkillVersion[]
+  currentContent?: string | null
+  draftContent?: string | null
+  evidence: Array<{ uri: string; summary?: string; sessionId?: string; at?: string }>
+  usage: SkillUsage
+  stale?: boolean
+  reviews: Array<{ action: string; target?: string; actor?: string; ts?: string; detail?: Record<string, unknown> }>
+}
+
+export interface SkillSettings {
+  enabled: boolean
+  auto: boolean
+  schedule: string
+  minIntervalHours: number
+  selfEnabled: boolean
+  selfMinIntervalHours: number
+  selfMaxUsersPerRun: number
+  minEvidence: number
+  minDistinctSessions: number
+  minConfidence: number
+  maxDraftsPerRun: number
+  maxEvidencePerRun: number
+  model: string
+}
+
+export interface SkillSettingsResult {
+  ok: boolean
+  spaceId?: string
+  settings: SkillSettings
+  canManage: boolean
+}
+
+export interface SkillCrystallizeResult {
+  ok: boolean
+  spaceId?: string
+  dryRun?: boolean
+  created?: Array<{ name: string; version: number; title?: string }>
+  updated?: Array<{ name: string; version: number }>
+  submitted?: Array<{ name: string; version: number }>
+  proposed?: Array<Record<string, unknown>>
+  skipped?: Array<Record<string, unknown>>
+  note?: string
+  message?: string
+}
+
+// ---- 空间内容浏览（真实文件 / 虚拟文件 / 数据库快照） ----
+
+export interface SpaceFileEntry {
+  path: string
+  size: number
+  mtime: string
+  symlink?: boolean
+  kind?: string
+  layer?: string
+  author?: string | null
+  authorName?: string | null
+}
+
+export interface SpaceRealFilesResult {
+  ok: boolean
+  spaceId: string
+  scope: 'real'
+  path: string
+  dirs: Array<{ path: string }>
+  files: SpaceFileEntry[]
+  truncated: boolean
+  count: number
+}
+
+export interface SpaceVirtualTarget {
+  userId: string
+  name?: string
+  nickname?: string
+  role?: string
+  memoryAccess?: string
+}
+
+export interface SpaceVirtualLibrary {
+  prefix: string
+  layer?: string
+  author?: string | null
+  authorName?: string | null
+  writable?: boolean
+}
+
+export interface SpaceVirtualTreeResult {
+  ok: boolean
+  spaceId: string
+  scope: 'virtual'
+  targetUser: SpaceVirtualTarget
+  libraries: SpaceVirtualLibrary[]
+  files: SpaceFileEntry[]
+  truncated: boolean
+  count: number
+}
+
+export interface SpaceFileContent {
+  ok: boolean
+  spaceId: string
+  scope: 'real' | 'virtual'
+  path: string
+  size: number
+  mtime: string
+  binary: boolean
+  truncated: boolean
+  content?: string | null
+  kind?: string
+  layer?: string
+  author?: string | null
+  targetUser?: SpaceVirtualTarget
+}
+
+export interface SpaceDatabaseTable {
+  name: string
+  columns: string[]
+  rows: Array<Record<string, unknown>>
+  total: number
+  truncated: boolean
+}
+
+export interface SpaceDatabaseResult {
+  ok: boolean
+  spaceId: string
+  limit: number
+  tables: SpaceDatabaseTable[]
 }

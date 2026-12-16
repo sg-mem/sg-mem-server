@@ -24,7 +24,7 @@ def member_of(data_root: str, space_id: str, user_id: str) -> dict[str, Any] | N
 def list_members(data_root: str, space_id: str) -> list[dict[str, Any]]:
     with db.connection(data_root) as conn:
         rows = conn.execute(
-            "SELECT m.*, u.name, u.role AS user_role, u.status AS user_status "
+            "SELECT m.*, u.name, u.nickname, u.role AS user_role, u.status AS user_status "
             "FROM space_members m JOIN users u ON u.id = m.user_id "
             "WHERE m.space_id = ? ORDER BY CASE m.role "
             "WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'writer' THEN 2 ELSE 3 END, u.name",
@@ -33,6 +33,7 @@ def list_members(data_root: str, space_id: str) -> list[dict[str, Any]]:
         for row in rows:
             view = _member_view(row)
             view["name"] = row["name"]
+            view["nickname"] = row["nickname"] or row["name"]
             view["userRole"] = row["user_role"]
             view["disabled"] = row["user_status"] != "active"
             result.append(view)

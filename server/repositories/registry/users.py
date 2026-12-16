@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import secrets
 import sqlite3
 from typing import Any
@@ -11,10 +10,32 @@ from server.core.errors import ApiError, invalid_argument, not_found
 from server.repositories import db
 
 from .audit import audit
-from .common import hash_secret, iso_now, new_user_id
-from .rows import _get_user_by_name, _get_user_row, _user_view
+from .common import clean_username, hash_password, iso_now, verify_password_hash
+from .rows import _get_user_by_name, _get_user_by_name_ci, _get_user_row, _user_view
 from .spaces import _create_space_tx
 from .types import USER_ROLES
+
+_DUMMY_PASSWORD_HASH: str | None = None
+
+
+def _dummy_password_hash() -> str:
+    """用户名不存在时也跑一次等价校验，降低按响应时间枚举用户名的风险。"""
+    global _DUMMY_PASSWORD_HASH
+    if _DUMMY_PASSWORD_HASH is None:
+        _DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(16))
+    return _DUMMY_PASSWORD_HASH
+
+
+def _clean_nickname(raw: Any, fallback: str) -> str:
+    """昵称可改、可为空（空则回退用户名）；不允许换行等控制字符。"""
+    value = str(raw or "").strip()
+    if not value:
+        return fallback
+    if len(value) > 64:
+        raise invalid_argument("昵称不能超过 64 个字符")
+    if any(char in value for char in "\r\n\t"):
+        raise invalid_argument("昵称不能包含换行或制表符")
+    return value
 
 
 def get_user(data_root: str, user_id: str) -> dict[str, Any] | None:
@@ -48,28 +69,30 @@ def list_users(data_root: str) -> list[dict[str, Any]]:
 
 def create_user(data_root: str, name: str, role: str = "user", password: str | None = None,
                 *, with_space: bool = True, space_name: str | None = None,
-                settings: dict[str, Any] | None = None) -> dict[str, Any]:
-    """建账号 + 初始空间 + owner 成员，一条事务。返回一次明文密码与初始空间。"""
-    name = str(name or "").strip()
-    if not name:
-        raise invalid_argument("name 不能为空")
+                settings: dict[str, Any] | None = None,
+                nickname: str | None = None) -> dict[str, Any]:
+    """建账号 + 初始空间 + owner 成员，一条事务。返回一次明文密码与初始空间。
+
+    用户名是全局唯一身份（同时就是用户 ID 与 ``user/<username>/`` 目录名），创建后不可修改；
+    昵称只是可修改的显示名。
+    """
+    name = clean_username(name)
     if role not in USER_ROLES:
         raise invalid_argument(f"role 只能是 {'/'.join(USER_ROLES)}")
     password = str(password or secrets.token_urlsafe(12))
     if len(password) < 6:
         raise invalid_argument("密码至少 6 位")
+    nickname_value = _clean_nickname(nickname, fallback=name)
 
     with db.write_tx(data_root) as conn:
-        if _get_user_by_name(conn, name) is not None:
+        if _get_user_by_name_ci(conn, name) is not None:
             raise ApiError("conflict", f"用户名已存在：{name}")
-        user_id = new_user_id(name)
-        while _get_user_row(conn, user_id) is not None:
-            user_id = new_user_id(name)
+        user_id = name
         now = iso_now()
         conn.execute(
-            "INSERT INTO users(id, name, role, password_hash, status, created_at, updated_at) "
-            "VALUES(?,?,?,?, 'active', ?, ?)",
-            (user_id, name, role, hash_secret(password), now, now),
+            "INSERT INTO users(id, name, nickname, role, password_hash, status, created_at, updated_at) "
+            "VALUES(?,?,?,?,?, 'active', ?, ?)",
+            (user_id, name, nickname_value, role, hash_password(password), now, now),
         )
         space = None
         if with_space:
@@ -78,6 +101,31 @@ def create_user(data_root: str, name: str, role: str = "user", password: str | N
                                      settings=settings, is_initial=True)
         user = _user_view(_get_user_row(conn, user_id))
     return {"ok": True, "user": user, "password": password, "space": space}
+
+
+def set_user_locale(data_root: str, user_id: str, locale: str) -> None:
+    """保存管理台界面语言偏好（空串表示跟随浏览器）。"""
+    with db.write_tx(data_root) as conn:
+        row = _get_user_row(conn, user_id)
+        if row is None:
+            raise not_found(f"用户不存在：{user_id}")
+        conn.execute("UPDATE users SET locale = ?, updated_at = ? WHERE id = ?",
+                     (locale, iso_now(), user_id))
+
+
+def set_user_nickname(data_root: str, user_id: str, nickname: str,
+                      *, actor_user_id: str | None = None) -> dict[str, Any]:
+    """修改昵称；空串回退为用户名。用户名（name）不在此处、也不允许任何接口修改。"""
+    with db.write_tx(data_root) as conn:
+        row = _get_user_row(conn, user_id)
+        if row is None:
+            raise not_found(f"用户不存在：{user_id}")
+        value = _clean_nickname(nickname, fallback=str(row["name"]))
+        conn.execute("UPDATE users SET nickname = ?, updated_at = ? WHERE id = ?",
+                     (value, iso_now(), user_id))
+    audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id or user_id,
+          action="user.nickname", target=user_id, detail={"nickname": value})
+    return {"ok": True, "id": user_id, "nickname": value, "user": get_user(data_root, user_id)}
 
 
 def change_password(data_root: str, user_id: str, password: str, *,
@@ -89,7 +137,7 @@ def change_password(data_root: str, user_id: str, password: str, *,
         if _get_user_row(conn, user_id) is None:
             raise not_found(f"用户不存在：{user_id}")
         conn.execute("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
-                     (hash_secret(password), iso_now(), user_id))
+                     (hash_password(password), iso_now(), user_id))
     audit(data_root, actor_kind="admin_session", actor_user_id=actor_user_id or user_id,
           action="user.password", target=user_id)
     return {"ok": True, "id": user_id}
@@ -171,9 +219,8 @@ def delete_user(data_root: str, user_id: str, *,
 
 
 def verify_password(data_root: str, name: str, password: str) -> dict[str, Any] | None:
-    """任意 active 用户用账号密码登录。"""
+    """任意 active 用户用账号密码登录；旧版裸 SHA-256 在成功登录后自动升级。"""
     name = str(name or "").strip()
-    digest = hash_secret(str(password or ""))
     if not name or not password:
         return None
     try:
@@ -182,9 +229,23 @@ def verify_password(data_root: str, name: str, password: str) -> dict[str, Any] 
     except sqlite3.DatabaseError:
         return None
     if row is None or row["status"] != "active":
+        # 不存在/禁用的用户也做一次等价耗时的校验，避免时间差枚举账号。
+        try:
+            verify_password_hash(_dummy_password_hash(), str(password))
+        except Exception:  # noqa: BLE001 - 脱敏兜底
+            pass
         return None
-    if not hmac.compare_digest(digest, str(row["password_hash"] or "")):
+    ok, needs_upgrade = verify_password_hash(str(row["password_hash"] or ""), str(password))
+    if not ok:
         return None
+    if needs_upgrade:
+        try:
+            with db.write_tx(data_root) as conn:
+                conn.execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                    (hash_password(str(password)), row["id"], row["password_hash"]))
+        except sqlite3.DatabaseError:
+            pass
     return _user_view(row)
 
 

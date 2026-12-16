@@ -24,6 +24,8 @@ from server.repositories import db
 from server.repositories import memory_store
 from server.repositories import registry
 from server.repositories import storage
+from server.repositories.skill_store import cleanup_usage
+from server.services import skills as skills_service
 
 
 log = logging.getLogger("sg-mem.scheduler")
@@ -63,8 +65,11 @@ def _run_space(config: dict, space: dict, resolved: dict) -> dict:
     data_root = config["data_dir"]
     space_dir = storage.ensure_space_dir(space, data_root, registry.all_spaces(data_root))
     llm_config = dict((providers.config_for_space(space, config).get("llm") or {}))
+    member_ids = [str(row.get("userId")) for row in registry.list_members(data_root, space["id"])]
     result = distill.distill_space(space_dir, llm_config, actor="system:scheduler",
-                                   actor_name="定时蒸馏", max_entries=6)
+                                   actor_name="定时蒸馏", max_entries=6,
+                                   language=str(resolved.get("language") or "auto"),
+                                   user_ids=member_ids)
     registry.audit(data_root, actor_kind="system", action="space.distill.schedule",
                    space_id=space["id"], target=None,
                    detail={"drafts": len(result.get("drafts") or []),
@@ -80,6 +85,7 @@ def run_once(config: dict, now: datetime.datetime | None = None) -> dict:
     triggered: list[str] = []
     auto_published: list[str] = []
     purged: list[str] = []
+    skills_runs: list[dict[str, Any]] = []
     trashed = [space for space in spaces if space.get("status") == "trashed"]
     if trashed:
         try:
@@ -107,6 +113,15 @@ def run_once(config: dict, now: datetime.datetime | None = None) -> dict:
                 auto_published.extend(memory_store.auto_publish_due(space_dir, hours))
             except Exception as error:  # noqa: BLE001
                 log.warning("自动发布失败 %s：%s", space["id"], error)
+        # 技能结晶（公共通道 + 个人通道）
+        try:
+            skill_result = skills_service.run_scheduled(
+                data_root=data_root, config=config, space=space,
+                space_dir=space_dir, resolved=resolved, now=now)
+            if skill_result:
+                skills_runs.append({"spaceId": space["id"], **skill_result})
+        except Exception as error:  # noqa: BLE001 - 技能失败不影响蒸馏
+            log.warning("技能结晶失败 %s：%s", space["id"], error)
         # 定时蒸馏
         schedule = str(distill_cfg.get("schedule") or "").strip()
         if not schedule or distill_cfg.get("enabled") is False:
@@ -122,7 +137,12 @@ def run_once(config: dict, now: datetime.datetime | None = None) -> dict:
             triggered.append(space["id"])
         except Exception as error:  # noqa: BLE001
             log.warning("定时蒸馏失败 %s：%s", space["id"], error)
-    return {"triggered": triggered, "autoPublished": auto_published, "purged": purged}
+    try:
+        cleanup_usage(data_root, 180)
+    except Exception as error:  # noqa: BLE001
+        log.warning("技能使用记录清理失败：%s", error)
+    return {"triggered": triggered, "autoPublished": auto_published, "purged": purged,
+            "skills": skills_runs}
 
 
 def start(app_state, interval: int = TICK_SECONDS) -> threading.Event:

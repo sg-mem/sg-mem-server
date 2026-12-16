@@ -119,6 +119,7 @@ class SetupFunctionTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertFalse(result["restartRequired"])
         written = json.load(open(path, encoding="utf-8"))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         self.assertEqual(written["custom"], {"x": 1})
         self.assertIn("completedAt", written["setup"])
         self.assertTrue(setup.completed(written))

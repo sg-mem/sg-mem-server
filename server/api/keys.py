@@ -19,11 +19,10 @@ def _root(request: Request) -> str:
 
 
 @router.get("/keys")
-async def list_keys(request: Request, view: str = "mine", userId: str | None = None,
-                    spaceId: str | None = None, status: str | None = None,
+async def list_keys(request: Request, spaceId: str | None = None, status: str | None = None,
                     session: SessionContext = Depends(require_session)) -> Any:
-    return keys_service.list_keys(data_root=_root(request), session=session, view=view,
-                                  user_id=userId, space_id=spaceId, status=status)
+    return keys_service.list_keys(data_root=_root(request), session=session,
+                                  space_id=spaceId, status=status)
 
 
 @router.post("/keys")
@@ -39,6 +38,11 @@ async def patch_key(request: Request, key_id: str, session: SessionContext = Dep
 @router.post("/keys/{key_id}/rotate")
 async def rotate_key(request: Request, key_id: str, session: SessionContext = Depends(require_session)) -> Any:
     return keys_service.rotate_key(data_root=_root(request), session=session, key_id=key_id)
+
+
+@router.post("/keys/{key_id}/reveal")
+async def reveal_key(request: Request, key_id: str, session: SessionContext = Depends(require_session)) -> Any:
+    return keys_service.reveal_key(data_root=_root(request), session=session, key_id=key_id)
 
 
 @router.post("/keys/{key_id}/revoke")

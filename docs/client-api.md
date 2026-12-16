@@ -95,7 +95,10 @@ curl -s -H "authorization: Bearer $KEY" -H "x-sg-mem-space: $SPACE" \
 | GET/POST/PATCH/DELETE | `/api/v1/agent/sessions…` | agent 会话列表（`q/limit/offset`）/新建/改名/删除（按空间+用户隔离） |
 | GET | `/api/v1/agent/sessions/{id}/messages` | 会话消息（含 steps/citations/interrupted） |
 | POST | `/api/v1/agent/sessions/{id}/truncate` | 回滚尾部消息（编辑/重新生成前用） |
-| POST | `/api/v1/memory/recall` | 会话开始召回：预算内条目 + 可注入文本 + 人物画像（支持 server/pwd/project_id） |
+| POST | `/api/v1/memory/recall` | 会话开始召回：预算内条目 + 可注入文本 + 人物画像 +（可选）技能摘要 |
+| POST | `/api/v1/skills/search` | 检索已发布技能（团队 + 本人个人技能） |
+| POST | `/api/v1/skills/read` | 读取一条已发布技能（摘要 + 正文 + 证据） |
+| POST | `/api/v1/skills/list` | 列出已发布技能 |
 | POST | `/api/v1/memory/soul` | 读人物画像（self/space） |
 | POST | `/api/v1/memory/soul/write` | 追加画像信息，服务器 agent 合并进 `SOUL.md` |
 | POST | `/api/v1/decision/solve` | 服务器端决策：检索记忆 + LLM 选择（只返回结论） |
@@ -378,6 +381,9 @@ POST /api/v1/memory/share
 | `includeSoul` | 可选；`false` 时不返回画像（默认返回） |
 | `limit` | 1–30，默认 8 |
 | `maxChars` | `text` 预算 200–10000，默认 3000 |
+| `includeSkills` | 可选；`true` 时额外返回 `skills[]` 与 `skillText`（默认 false） |
+| `skillsLimit` | 可选；技能摘要条数，1–10，默认 3 |
+| `skillsBudgetChars` | 可选；技能块独立预算，100–2000，默认 800 |
 | `type` / `layer` | 可选过滤 |
 
 作用域优先级：`project_id` > `pwd` > `server` > 全局。
@@ -405,6 +411,10 @@ POST /api/v1/memory/share
           "projectVia":"project_id"},
  "soul":{"exists":true,"layer":"self","content":"# 人物画像\n\n语气直接…",
    "updated":"2026-12-12T22:00:00+08:00","charCount":42},
+ "skills":[{"name":"release-check","layer":"space","title":"发布前检查",
+   "description":"…","tags":["release"],"version":2,"updatedAt":"…"}],
+ "skillText":"## 可用技能（1 个；需要时用 skill_read / skills/read 读取正文）\n- …",
+ "skillsTruncated":false,
  "note":null,"spaceId":"sp_..."}
 ```
 
@@ -454,6 +464,32 @@ POST /api/v1/memory/share
 - 每层一个 `SOUL.md`，不落 front-matter；`updated` 取 mtime；审计 `soul.update`。
 - `recall` 默认返回 `soul`（`self`）；`soulLayer:"space"` 取团队画像，
   `includeSoul:false` 关闭。
+
+### 3.11 技能（skills）
+
+技能是独立对象，不是记忆类型；客户端只能看到 `published`。两层：`space`（团队）与 `self`（个人）。
+
+```json
+{"query":"发布 回滚","layer":"all","limit":8,"tags":["release"]}
+→ {"ok":true,"spaceId":"sp_…","mode":"keyword","total":3,
+   "results":[{"name":"release-check","layer":"space","title":"发布前检查",
+     "description":"发布/上线前做测试、迁移、重启与回滚检查时使用。",
+     "tags":["release"],"version":2,"updatedAt":"…","score":0.87,"snippet":"…"}]}
+```
+
+```json
+{"name":"release-check","layer":"space"}
+→ {"ok":true,"spaceId":"sp_…","skill":{"name":"release-check","layer":"space",
+   "title":"发布前检查","description":"…","tags":["release"],"version":2,
+   "updatedAt":"…","publishedAt":"…","content":"## 何时使用\n…",
+   "evidence":[{"uri":"public/memories/experiences/x.md","summary":"…","at":"…"}]}}
+```
+
+- `layer`：`all`（默认）/ `self` / `space`；read 省略时 self 优先，返回体带实际层。
+- 同名跨层允许；search/list 会各出一条，用 `layer` 区分。
+- `self` 只返回 key 所属用户自己的；`space` 空间成员可读。
+- 未发布/无权看 → `404 skill_not_found`；文件校验失败 → `409 skill_corrupted`。
+- 详见 [skill.md](skill.md)。
 
 ## 4. 决策与捕获
 
@@ -533,14 +569,27 @@ POST /api/v1/memory/share
 ### 4.3 capture
 
 ```json
-{"sessionId":"s-1","turn":1,"cwd":"/data/ai/sg-mem","title":"会话标题",
- "source":"dsh","messages":[{"role":"user","content":"你好","time":"..."}]}
+{"sessionId":"s-1","turn":1,"cwd":"/data/ai/sg-mem","pwd":"/data/ai/sg-mem",
+ "title":"会话标题","source":"dsh","server":"linux-dev",
+ "occurredAt":"2026-12-15T16:51:40+08:00",
+ "agent":{"id":"session-…","name":"lead","preset":"lead","kind":"primary",
+          "parentSessionId":null,"delegationDepth":0},
+ "client":{"name":"@dongasai/dsh-sg-mem-client","version":"0.6.6","host":"dsh"},
+ "turnMeta":{"reason":"completed","durationMs":18000,"steps":2,
+             "usage":{"inputTokens":1200,"outputTokens":300}},
+ "messages":[{"id":"msg_…","seq":12,"role":"user","content":"你好","time":1765…}]}
 ```
 
-- `sessionId` 必填；`messages` 非空数组；服务端按 `capture.maxMessageChars` 截断并脱敏。
-- 返回 `{"ok":true,"stored":1,"path":".../captures/2026-12-12.jsonl","redacted":[],"spaceId":"sp_..."}`。
+- `sessionId` 必填；`messages` 非空数组；服务端按 `capture.maxMessageChars` 截断 + 脱敏，
+  补 `chars/truncated/sha256`，按 `occurredAt` 在服务端时区分日。
+- 新字段（`agent/client/model/turnMeta/occurredAt/…`）全部可选；缺 `agent` 时用
+  `id=sessionId`、`name=source`、`kind=primary`。未知顶层字段进 `record.metadata`。
+- 落盘：`user/<uid>/captures/<server>/<YYYY>/<MM>/<DD>/<agent>/<session>.jsonl` + 同名 `.meta.json`。
+- 返回 `{"ok":true,"stored":1,"recordId":"cap_…","path":"user/<uid>/captures/linux-dev/2026/12/15/lead/s-1.jsonl","metaPath":"…meta.json","redacted":[],"spaceId":"sp_..."}`；
+  `path/metaPath` 是相对空间根的路径（不泄漏本机 data_root）。
 - 开启了 `capture.autoDistill` 时多带 `distilled:[{uri,title,type}]`；失败只写 `note`。
 - 捕获关闭（`capture.enabled=false`）、缺 `sessionId` → `400` + `{ok:false,stored:0,note}`。
+- 完整结构、文件级 meta 与 CLI 接入见 [`capture.md`](capture.md)。
 
 ### 4.4 不开放给客户端的能力
 
@@ -565,6 +614,8 @@ POST /api/v1/memory/share
 | 403 | `forbidden` | 只读 key 写入、reader 写、改他人 self、删决策、共享 public/他人条目 |
 | 404 | `space_not_found` | 指定空间不存在、未授权、已进回收站 |
 | 404 | `entry_not_found` | edit/forget/share 目标不存在或不可见 |
+| 404 | `skill_not_found` | 技能不存在、未发布，或无权看该层（self 只给本人） |
+| 409 | `skill_corrupted` | 技能版本文件 hash 校验失败 |
 | 409 | `space_not_writable` | 空间归档/迁移中，write 权限 key 的任何请求 |
 | 409 | `quota_exceeded` | 空间记忆条数/容量超过配额（`memory/write`） |
 | 404 | `not_found` | 未知路由 |
@@ -590,7 +641,8 @@ POST /api/v1/memory/share
 - 记忆目录从 `users/<id>/` 变为 `spaces/<sid>/user/<id>/`，URI 带 `user/<uid>/` 或 `public/` 前缀。
 - 多空间 key 必须显式带空间；不再存在「平台默认空间」。
 - 所有记忆类响应带 `spaceId`。
-- 新增（非破坏性）：写操作 `layer`（self/space）、`wiki` 类型、`memory/share`、`memory/recall`、`memory/soul` 端点。
+- 新增（非破坏性）：写操作 `layer`（self/space）、`wiki` 类型、`memory/share`、`memory/recall`、`memory/soul` 端点；
+  技能 `skills/search|read|list` 与 `recall` 的 `includeSkills` 扩展。
 - 收紧（破坏性）：client 域撤下 `decisions`、`decision/answer`、`distill`，改由服务端决策/内部流程处理。
 
 ---

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   createKey: vi.fn(),
   renameKey: vi.fn(),
   rotateKey: vi.fn(),
+  revealKey: vi.fn(),
   updateKeyGrants: vi.fn(),
   fetchSpaces: vi.fn(),
   fetchSession: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock('@/api', () => ({
   createKey: mocks.createKey,
   renameKey: mocks.renameKey,
   rotateKey: mocks.rotateKey,
+  revealKey: mocks.revealKey,
   updateKeyGrants: mocks.updateKeyGrants,
   fetchSpaces: mocks.fetchSpaces,
   fetchSession: mocks.fetchSession,
@@ -46,6 +48,7 @@ const activeKey = {
   expiresAt: null,
   revokedAt: null,
   grants: [{ spaceId: 'sp_1', spaceName: 'demo 的空间', permission: 'write' }],
+  canReveal: true,
 }
 
 const revokedKey = { ...activeKey, status: 'revoked', revokedAt: '2026-12-12T20:00:00+08:00' }
@@ -77,6 +80,12 @@ describe('我的密钥：撤销', () => {
     await flushPromises()
     return el
   }
+
+  it('管理员也只加载自己的密钥，不展示「所属用户」列', async () => {
+    const root = await mountView()
+    expect(mocks.fetchKeys).toHaveBeenCalledWith()
+    expect(root.textContent).not.toContain('所属用户')
+  })
 
   it('编辑授权后调用服务端并提交新权限', async () => {
     const root = await mountView()
@@ -138,6 +147,22 @@ describe('我的密钥：撤销', () => {
     expect(root.textContent).toContain('生产 key')
     expect(root.textContent).toContain('已撤销')
     confirm.mockRestore()
+  })
+
+  it('查看密钥时从服务端取回明文并展示，可再次复制', async () => {
+    mocks.revealKey.mockResolvedValue({ ok: true, token: 'sgm_key_1_secret' })
+    const root = await mountView()
+    const view = Array.from(root.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === '查看密钥',
+    ) as HTMLButtonElement | undefined
+    expect(view).toBeTruthy()
+    view?.click()
+    await flushPromises()
+    await nextTick()
+
+    expect(mocks.revealKey).toHaveBeenCalledWith('key_1')
+    expect(document.body.textContent).toContain('sgm_key_1_secret')
+    expect(document.body.textContent).toContain('密钥：生产 key')
   })
 
   afterEach(() => {

@@ -49,7 +49,7 @@ server/
   memory_server.py       进程入口：uvicorn、SIGHUP 重启、PID、重置管理员密码
 
   api/                   HTTP 入口
-    client.py admin.py spaces.py keys.py me.py   路由（薄）
+    client.py admin.py spaces.py keys.py me.py skills.py   路由（薄）
     auth.py              session / API key 双域鉴权依赖
     http_utils.py        json_body / result_response
     ui.py                /admin 托管 SPA 产物
@@ -65,11 +65,13 @@ server/
     sdk.py               FastMCP 工具定义
 
   services/              用例层
-    memory.py capture.py agent.py spaces.py users.py keys.py admin_ops.py setup.py common.py
+    memory.py capture.py agent.py skills.py spaces.py users.py keys.py admin_ops.py setup.py common.py
 
   domain/                领域层
     access.py            角色、记忆层、条目授权（权限唯一入口）
     scope.py             召回作用域归一
+    skills.py            技能命名/正文/证据/质量门/权限
+    skill_agent.py       skill_crystallizer（公共/个人两通道工具循环）
     capture.py distill.py soul.py agent.py agent_loop.py  # agent_loop：工具循环（schema/执行/降级）
 
   repositories/          数据层
@@ -79,11 +81,12 @@ server/
     agent_sessions.py    Agent 会话与消息（runtime.db）
     observability.py     LLM/嵌入调用日志与统计
     memory_store/        Markdown 条目（types/templates/markdown/paths/files/read/overview/layout/repo）
+    skill_store/         技能文件（layout/meta/read/search/repo/usage；两层）
     registry/            用户/空间/成员/key/审计（types/common/audit/rows/users/spaces/members/keys）
 
   integrations/          providers.py llm.py embeddings.py local_embed.py
   core/                  config.py settings.py errors.py process.py cron.py redact.py paths.py
-  jobs/                  scheduler.py
+  jobs/                  scheduler.py（蒸馏 + 技能结晶 + usage 清理）
 ```
 
 ## 3. 加一个功能的固定路径

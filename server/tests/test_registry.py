@@ -38,6 +38,50 @@ class RegistryTests(unittest.TestCase):
             registry.create_user(self.dir, "dup")
         self.assertEqual(raised.exception.code, "conflict")
 
+    def test_user_id_equals_username_and_rejects_unsafe_names(self) -> None:
+        user = registry.create_user(self.dir, "safe-user", "user", "safe-pass-123")["user"]
+        self.assertEqual(user["id"], "safe-user")
+        for bad in ("bad name", "bad/name", "bad\\name", "..", "x" * 65):
+            with self.assertRaises(ApiError) as raised:
+                registry.create_user(self.dir, bad, "user", "bad-pass-123")
+            self.assertEqual(raised.exception.code, "invalid_argument")
+
+    def test_username_global_unique_and_nickname_editable(self) -> None:
+        created = registry.create_user(self.dir, "Alice", "user", "alice-pass-123",
+                                       nickname="小艾")
+        user = created["user"]
+        self.assertEqual(user["name"], "Alice")
+        self.assertEqual(user["nickname"], "小艾")
+        # 全局唯一：大小写不同也算重复。
+        with self.assertRaises(ApiError) as raised:
+            registry.create_user(self.dir, "alice")
+        self.assertEqual(raised.exception.code, "conflict")
+        # 昵称可改、用户名不变；清空昵称回退为用户名。
+        updated = registry.set_user_nickname(self.dir, user["id"], "艾丽丝")
+        self.assertEqual(updated["user"]["nickname"], "艾丽丝")
+        self.assertEqual(updated["user"]["name"], "Alice")
+        fallback = registry.set_user_nickname(self.dir, user["id"], "")
+        self.assertEqual(fallback["user"]["nickname"], "Alice")
+
+    def test_password_hash_is_pbkdf2_and_legacy_upgrades_on_login(self) -> None:
+        created = registry.create_user(self.dir, "hash-user", "user", "hash-pass-123")
+        user_id = created["user"]["id"]
+        with db.connection(self.dir) as conn:
+            stored = conn.execute("SELECT password_hash FROM users WHERE id = ?",
+                                  (user_id,)).fetchone()["password_hash"]
+        self.assertTrue(stored.startswith("pbkdf2_sha256$"))
+        self.assertNotEqual(stored, registry.hash_secret("hash-pass-123"))
+        # 旧版裸 SHA-256 仍能登录，并在成功后升级。
+        legacy = registry.hash_secret("hash-pass-123")
+        with db.write_tx(self.dir) as conn:
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (legacy, user_id))
+        self.assertIsNotNone(registry.verify_password(self.dir, "hash-user", "hash-pass-123"))
+        with db.connection(self.dir) as conn:
+            upgraded = conn.execute("SELECT password_hash FROM users WHERE id = ?",
+                                    (user_id,)).fetchone()["password_hash"]
+        self.assertTrue(upgraded.startswith("pbkdf2_sha256$"))
+        self.assertIsNotNone(registry.verify_password(self.dir, "hash-user", "hash-pass-123"))
+
     def test_password_login_any_role(self) -> None:
         registry.create_user(self.dir, "boss", "admin", "boss-pass-123")
         registry.create_user(self.dir, "worker", "user", "worker-pass-123")
@@ -119,16 +163,21 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(registry.member_of(self.dir, space["id"], other["id"])["role"], "owner")
         self.assertEqual(registry.member_of(self.dir, space["id"], owner["id"])["role"], "admin")
 
-    def test_no_plaintext_in_registry_rows(self) -> None:
+    def test_password_not_plaintext_and_key_secret_revealable(self) -> None:
         created = registry.create_user(self.dir, "secret", "user", "secret-pass-123")
         user = registry.get_user(self.dir, created["user"]["id"])
         self.assertNotIn("password", user)
         key = registry.create_key(self.dir, user["id"], "k",
                                   [{"spaceId": created["space"]["id"], "permission": "write"}])
-        with db.connection(self.dir) as conn:
-            row = conn.execute("SELECT * FROM api_keys WHERE id = ?",
-                               (key["key"]["id"],)).fetchone()
-        self.assertNotIn(key["token"], str(dict(row)))
+        self.assertTrue(key["key"]["canReveal"])
+        self.assertNotIn(key["token"], str(key["key"]))
+        revealed = registry.reveal_key(self.dir, key["key"]["id"])
+        self.assertEqual(revealed["token"], key["token"])
+        rotated = registry.rotate_key(self.dir, key["key"]["id"])
+        self.assertEqual(registry.reveal_key(self.dir, key["key"]["id"])["token"],
+                         rotated["token"])
+        self.assertIsNone(registry.verify_key(self.dir, revealed["token"]))
+        self.assertIsNotNone(registry.verify_key(self.dir, rotated["token"]))
 
 
 if __name__ == "__main__":

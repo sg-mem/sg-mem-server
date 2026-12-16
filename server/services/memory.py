@@ -8,6 +8,7 @@ from server.core.errors import ApiError, invalid_argument
 from server.domain import access
 from server.domain import quota as quota_rules
 from server.core import redact as redact_mod
+from server.core.settings import space_language
 from server.domain import agent
 from server.domain import scope
 from server.domain import soul
@@ -172,7 +173,8 @@ def reflect_memory(*, data_root: str, app_config: dict[str, Any], ctx: access.Sp
     libraries = access.libraries(ctx.space_dir, ctx)
     result = agent.memory_reflect(ctx.space_dir, body,
                                   effective_config(app_config, ctx.space), libraries,
-                                  vectors_path(data_root, ctx.space_id))
+                                  vectors_path(data_root, ctx.space_id),
+                                  language=space_language(ctx.space))
     result["spaceId"] = ctx.space_id
     return result
 
@@ -191,6 +193,13 @@ def recall_memory(*, data_root: str, app_config: dict[str, Any], ctx: access.Spa
                                  vectors_path=vectors_path(data_root, ctx.space_id))
     result["soul"] = (soul.read_soul(ctx.space_dir, soul_layer, ctx.user_id)
                       if body.get("includeSoul") is not False else None)
+    from server.services import skills as skill_service
+    extra = skill_service.recall_skills(data_root=data_root, ctx=ctx, body=body)
+    if extra:
+        result.update(extra)
+        if extra.get("skillsTruncated"):
+            result["note"] = "；".join(filter(None, [result.get("note"),
+                                                    "技能块超出预算，已截断"]))
     result["spaceId"] = ctx.space_id
     return result
 
@@ -208,7 +217,8 @@ def write_soul(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceI
     access.require_write(ctx)
     layer = access.write_layer(ctx, body.get("layer"))
     result = agent.merge_soul(ctx.space_dir, layer, ctx.user_id, body.get("content"),
-                              effective_config(app_config, ctx.space))
+                              effective_config(app_config, ctx.space),
+                              language=space_language(ctx.space))
     if result.get("ok"):
         result["spaceId"] = ctx.space_id
         registry.audit(data_root, actor_kind=actor_kind,

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 
 import { Loading } from '@element-plus/icons-vue'
 
@@ -13,8 +15,8 @@ defineProps<{
     <div v-if="visible" class="restart-mask">
       <div class="restart-card">
         <el-icon class="is-loading" :size="26"><Loading /></el-icon>
-        <b>服务正在重启…</b>
-        <p class="muted">{{ message || '配置变更需要重启进程，页面会在恢复后自动刷新。' }}</p>
+        <b>{{ t("m.de80f75b0f") }}</b>
+        <p class="muted">{{ message || t("m.c702aabae8") }}</p>
       </div>
     </div>
   </Teleport>

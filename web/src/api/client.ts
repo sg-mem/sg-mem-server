@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type AxiosResponse } from 'axios'
+import { locale, t } from '@/i18n'
 
 /** 统一错误：把后端 `{ok:false,message}` 信封与 HTTP 错误都收敛成一句人话。 */
 export class ApiError extends Error {
@@ -44,9 +45,10 @@ export const http = axios.create({
 http.interceptors.request.use((config) => {
   const url = config.url || ''
   const skip = url.startsWith('/auth') || url.startsWith('/bootstrap')
+  config.headers = config.headers ?? {}
+  config.headers['Accept-Language'] = locale.value
   const spaceId = currentSpaceId()
   if (!skip && spaceId) {
-    config.headers = config.headers ?? {}
     config.headers['X-SG-MEM-Space'] = spaceId
   }
   return config
@@ -56,7 +58,7 @@ http.interceptors.response.use(
   (response: AxiosResponse) => {
     const data = response.data as { ok?: boolean; message?: string; error?: string } | undefined
     if (data && typeof data === 'object' && data.ok === false) {
-      throw new ApiError(data.message || data.error || '请求失败', response.status)
+      throw new ApiError(data.message || data.error || t("m.f50bf41832"), response.status)
     }
     return response
   },
@@ -69,16 +71,16 @@ http.interceptors.response.use(
     const body = error.response?.data as { message?: string; error?: string } | undefined
     if (status === 401) {
       window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
-      throw new ApiError(body?.message || '登录已失效，请重新登录', status)
+      throw new ApiError(body?.message || t("m.db3375dc5a"), status)
     }
     if (status === 403) {
-      throw new ApiError(body?.message || '没有权限执行该操作', status)
+      throw new ApiError(body?.message || t("m.1c8125cf41"), status)
     }
     if (error.code === 'ECONNABORTED') {
-      throw new ApiError('请求超时：服务可能正在重启，请稍后重试', status)
+      throw new ApiError(t("m.a7d2aa2e27"), status)
     }
     if (!error.response) {
-      throw new ApiError('无法连接 sg-mem 服务，请确认服务正在运行', status)
+      throw new ApiError(t("m.92df1147af"), status)
     }
     throw new ApiError(body?.message || body?.error || `HTTP ${status}`, status)
   },

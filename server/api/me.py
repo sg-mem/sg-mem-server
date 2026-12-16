@@ -25,4 +25,8 @@ async def me(request: Request, session: SessionContext = Depends(require_session
 
 @router.post("/me/password")
 async def change_password(request: Request, session: SessionContext = Depends(require_session)) -> Any:
-    return users_service.change_my_password(data_root=_root(request), session=session, body=await json_body(request))
+    result = users_service.change_my_password(data_root=_root(request), session=session,
+                                              body=await json_body(request))
+    # 密码变更后让该用户的其他登录会话立即失效，只保留当前操作的这个会话。
+    request.app.state.sessions.revoke_user(session.user_id, keep_token=session.session_id)
+    return result

@@ -9,16 +9,23 @@ import copy
 from typing import Any
 
 from server.core import cron
+from server.core.i18n import normalize_locale
 from server.core.errors import invalid_argument
 
 
 SPACE_SETTINGS_DEFAULTS: dict[str, Any] = {
     "version": 1,
+    "language": "auto",
     "retrieval": {"mode": "hybrid", "topK": 8, "minScore": 0.15,
                   "keywordWeight": 0.6, "vectorWeight": 0.4, "rerank": False},
     "capture": {"enabled": True},
     "distill": {"enabled": True, "auto": False, "schedule": "", "autoPublishHours": 0,
                 "model": ""},
+    "skills": {"enabled": True, "auto": True, "schedule": "",
+               "minIntervalHours": 6, "selfEnabled": True,
+               "selfMinIntervalHours": 24, "selfMaxUsersPerRun": 5,
+               "minEvidence": 2, "minDistinctSessions": 2, "minConfidence": 0.6,
+               "maxDraftsPerRun": 10, "maxEvidencePerRun": 30, "model": ""},
     "memory": {"redactSecrets": True, "maxEntryBytes": 1048576},
     "quota": {"maxEntries": 0, "maxBytes": 0},
     "backup": {"enabled": True, "keep": 7},
@@ -30,8 +37,8 @@ FORBIDDEN_TOP = {"llm", "embedding", "apikey", "apikeyenv", "host", "port",
                  "datadir", "data_dir", "trash", "auth", "spaces", "limits",
                  "storage", "configpath", "config_path", "requestlog", "request_log"}
 
-ALLOWED_TOP = {"version", "retrieval", "capture", "distill", "memory", "quota", "backup",
-               "providers"}
+ALLOWED_TOP = {"version", "language", "retrieval", "capture", "distill", "skills", "memory",
+               "quota", "backup", "providers"}
 
 _NUMERIC_RANGES: dict[tuple[str, str], tuple[float, float]] = {
     ("retrieval", "topK"): (1, 50),
@@ -43,6 +50,14 @@ _NUMERIC_RANGES: dict[tuple[str, str], tuple[float, float]] = {
     ("quota", "maxBytes"): (0, 1_000_000_000_000),
     ("backup", "keep"): (0, 365),
     ("distill", "autoPublishHours"): (0, 720),
+    ("skills", "minIntervalHours"): (1, 720),
+    ("skills", "selfMinIntervalHours"): (1, 720),
+    ("skills", "selfMaxUsersPerRun"): (1, 50),
+    ("skills", "minEvidence"): (1, 20),
+    ("skills", "minDistinctSessions"): (1, 20),
+    ("skills", "minConfidence"): (0, 1),
+    ("skills", "maxDraftsPerRun"): (1, 50),
+    ("skills", "maxEvidencePerRun"): (1, 100),
 }
 
 
@@ -88,6 +103,11 @@ def validate_space_settings(raw: dict[str, Any]) -> dict[str, Any]:
                 raise invalid_argument("version 必须是正整数")
             result[group] = value
             continue
+        if group == "language":
+            if not isinstance(value, str) or (value.lower() != "auto" and normalize_locale(value) != value):
+                raise invalid_argument("language 只能是 auto 或受支持的语言代码")
+            result[group] = "auto" if value.lower() == "auto" else value
+            continue
         if not isinstance(value, dict):
             raise invalid_argument(f"{group} 必须是 JSON 对象")
         defaults = SPACE_SETTINGS_DEFAULTS[group]
@@ -100,19 +120,18 @@ def validate_space_settings(raw: dict[str, Any]) -> dict[str, Any]:
             if isinstance(default, bool):
                 if not isinstance(item, bool):
                     raise invalid_argument(f"{group}.{key} 必须是布尔值")
-            elif isinstance(default, int):
+            elif isinstance(default, (int, float)):
                 if isinstance(item, bool) or not isinstance(item, (int, float)):
                     raise invalid_argument(f"{group}.{key} 必须是数字")
-                number = int(item)
                 low, high = _NUMERIC_RANGES.get((group, key), (0, 10**9))
-                if number < low or number > high:
+                if float(item) < low or float(item) > high:
                     raise invalid_argument(f"{group}.{key} 必须在 {low}–{high} 之间")
-                clean[key] = number
+                clean[key] = float(item) if isinstance(default, float) else int(item)
                 continue
             elif isinstance(default, str):
                 if not isinstance(item, str):
                     raise invalid_argument(f"{group}.{key} 必须是字符串")
-                if group == "distill" and key == "schedule":
+                if group in {"distill", "skills"} and key == "schedule":
                     problem = cron.validate(item)
                     if problem:
                         raise invalid_argument(problem)
@@ -129,6 +148,7 @@ def resolve_space_settings(space: dict[str, Any], system_config: dict[str, Any] 
         "retrieval": defaults_cfg.get("retrieval") or {},
         "capture": defaults_cfg.get("capture") or {},
         "distill": defaults_cfg.get("distill") or {},
+        "skills": defaults_cfg.get("skills") or {},
     })
     stored = space.get("settings") if isinstance(space.get("settings"), dict) else {}
     merged = deep_merge(base, stored)
@@ -144,3 +164,12 @@ def merge_space_settings(current: dict[str, Any], patch: dict[str, Any]) -> dict
     merged = deep_merge(current or {}, patch)
     validate_space_settings(merged)
     return merged
+
+
+def space_language(space: dict[str, Any] | None) -> str:
+    """读取空间内容语言设置；未设置返回 auto。"""
+    if not isinstance(space, dict):
+        return "auto"
+    settings = space.get("settings") if isinstance(space.get("settings"), dict) else {}
+    value = str(settings.get("language") or "auto").strip()
+    return value or "auto"

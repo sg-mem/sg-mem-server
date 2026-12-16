@@ -1,13 +1,13 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { createKey, fetchKeys, renameKey, revokeKey, rotateKey, updateKeyGrants } from '@/api'
+import { createKey, fetchKeys, renameKey, revealKey, revokeKey, rotateKey, updateKeyGrants } from '@/api'
 import type { ApiKeyRecord } from '@/api/types'
-import { useSessionStore } from '@/stores/session'
 import { useSpaceStore } from '@/stores/space'
 
-const session = useSessionStore()
 const spaceStore = useSpaceStore()
 
 const keys = ref<ApiKeyRecord[]>([])
@@ -27,7 +27,6 @@ const tokenVisible = ref(false)
 const token = ref('')
 const tokenTitle = ref('')
 
-const isAdmin = computed(() => session.user?.role === 'admin')
 const visibleKeys = computed(() =>
   showRevoked.value ? keys.value : keys.value.filter((key) => key.status === 'active'),
 )
@@ -46,10 +45,10 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const result = await fetchKeys(isAdmin.value ? 'all' : 'mine')
+    const result = await fetchKeys()
     keys.value = result.keys
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -65,11 +64,11 @@ function openCreate(): void {
 
 async function submitCreate(): Promise<void> {
   if (!form.name.trim()) {
-    ElMessage.warning('请输入 key 名称')
+    ElMessage.warning(t("m.a6b0dcc4be"))
     return
   }
   if (grants.value.length === 0) {
-    ElMessage.warning('至少选择一个空间授权')
+    ElMessage.warning(t("m.00bb42098e"))
     return
   }
   creating.value = true
@@ -80,12 +79,12 @@ async function submitCreate(): Promise<void> {
       expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : undefined,
     })
     token.value = result.token
-    tokenTitle.value = `已创建 key：${result.key.name}`
+    tokenTitle.value = t("m.da69e81198", { p0: result.key.name })
     tokenVisible.value = true
     dialogVisible.value = false
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '创建失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.a889286a51"))
   } finally {
     creating.value = false
   }
@@ -93,12 +92,12 @@ async function submitCreate(): Promise<void> {
 
 async function doRename(key: ApiKeyRecord): Promise<void> {
   try {
-    const { value } = await ElMessageBox.prompt('新的 key 名称', '改名', {
+    const { value } = await ElMessageBox.prompt(t("m.f12ff04f4e"), t("m.d239370e6a"), {
       inputValue: key.name,
-      inputValidator: (value: string) => Boolean(value.trim()) || '名称不能为空',
+      inputValidator: (value: string) => Boolean(value.trim()) || t("m.df09fff77b"),
     })
     await renameKey(key.id, value.trim())
-    ElMessage.success('已改名')
+    ElMessage.success(t("m.389f4f99a6"))
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
@@ -120,17 +119,17 @@ function openEditGrants(key: ApiKeyRecord): void {
 async function submitEditGrants(): Promise<void> {
   if (!grantEditingKey.value) return
   if (editingGrants.value.length === 0) {
-    ElMessage.warning('至少选择一个空间授权')
+    ElMessage.warning(t("m.00bb42098e"))
     return
   }
   grantSaving.value = true
   try {
     await updateKeyGrants(grantEditingKey.value.id, editingGrants.value)
-    ElMessage.success('授权已更新')
+    ElMessage.success(t("m.74721f85f2"))
     grantDialogVisible.value = false
     await load()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '更新失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.930442e2f4"))
   } finally {
     grantSaving.value = false
   }
@@ -138,10 +137,10 @@ async function submitEditGrants(): Promise<void> {
 
 async function doRotate(key: ApiKeyRecord): Promise<void> {
   try {
-    await ElMessageBox.confirm('轮换后旧 secret 立即失效，空间授权与过期时间保持不变。', '轮换 key', { type: 'warning' })
+    await ElMessageBox.confirm(t("m.6c634b5456"), t("m.ca074ae1bc"), { type: 'warning' })
     const result = await rotateKey(key.id)
     token.value = result.token
-    tokenTitle.value = `已轮换 key：${result.key.name}`
+    tokenTitle.value = t("m.37bf8eac79", { p0: result.key.name })
     tokenVisible.value = true
     await load()
   } catch (err) {
@@ -149,11 +148,22 @@ async function doRotate(key: ApiKeyRecord): Promise<void> {
   }
 }
 
+async function doReveal(key: ApiKeyRecord): Promise<void> {
+  try {
+    const result = await revealKey(key.id)
+    token.value = result.token
+    tokenTitle.value = t("m.3d79a960eb", { p0: key.name })
+    tokenVisible.value = true
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : t("m.78f9dcfbae"))
+  }
+}
+
 async function doRevoke(key: ApiKeyRecord): Promise<void> {
   try {
-    await ElMessageBox.confirm(`撤销后「${key.name}」立即失效且不可恢复。`, '撤销 key', { type: 'warning' })
+    await ElMessageBox.confirm(t("m.e8a57ef665", { p0: key.name }), t("m.a903bad324"), { type: 'warning' })
     await revokeKey(key.id)
-    ElMessage.success('已撤销')
+    ElMessage.success(t("m.50239f4fee"))
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
@@ -163,14 +173,14 @@ async function doRevoke(key: ApiKeyRecord): Promise<void> {
 async function copy(value: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value)
-    ElMessage.success('已复制')
+    ElMessage.success(t("m.52e6abbe5c"))
   } catch {
-    ElMessage.warning('浏览器拒绝访问剪贴板，请手动复制')
+    ElMessage.warning(t("m.2426a011c0"))
   }
 }
 
 onMounted(async () => {
-  if (!spaceStore.loaded) await spaceStore.refresh(isAdmin.value ? 'all' : 'mine')
+  if (!spaceStore.loaded) await spaceStore.refresh('mine')
   await load()
 })
 </script>
@@ -179,24 +189,21 @@ onMounted(async () => {
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>我的密钥</h2>
-        <p class="muted">
-          key 是 client API / MCP 的唯一凭证；撤销后立即失效且不可恢复。默认只显示有效 key。
-        </p>
+        <h2>{{ t("m.cb680da898") }}</h2>
+        <p class="muted"> {{ t("m.320eba041f") }} </p>
       </div>
       <div class="toolbar">
-        <el-checkbox v-model="showRevoked">显示已撤销</el-checkbox>
-        <el-button type="primary" @click="openCreate">新建 key</el-button>
+        <el-checkbox v-model="showRevoked">{{ t("m.c167b72b94") }}</el-checkbox>
+        <el-button type="primary" @click="openCreate">{{ t("m.ae5dea416a") }}</el-button>
       </div>
     </div>
 
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
 
     <el-table v-loading="loading" :data="visibleKeys" class="table">
-      <el-table-column prop="name" label="名称" min-width="140" />
-      <el-table-column v-if="isAdmin" prop="ownerName" label="所属用户" width="120" />
-      <el-table-column prop="hint" label="前缀" min-width="200" />
-      <el-table-column label="空间授权" min-width="260">
+      <el-table-column prop="name" :label="t('m.d7ec2d3fea')" min-width="140" />
+      <el-table-column prop="hint" :label="t('m.4c9bb42608')" min-width="200" />
+      <el-table-column :label="t('m.500a6aa93b')" min-width="260">
         <template #default="{ row }">
           <el-tag
             v-for="grant in row.grants"
@@ -209,66 +216,75 @@ onMounted(async () => {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="100">
+      <el-table-column :label="t('m.3fea7ca76c')" width="100">
         <template #default="{ row }">
-          <el-tag v-if="row.status === 'active'" size="small" type="success">有效</el-tag>
-          <el-tag v-else-if="row.status === 'revoked'" size="small" type="danger">已撤销</el-tag>
+          <el-tag v-if="row.status === 'active'" size="small" type="success">{{ t("m.c6cc397661") }}</el-tag>
+          <el-tag v-else-if="row.status === 'revoked'" size="small" type="danger">{{ t("m.50239f4fee") }}</el-tag>
           <span v-else class="muted">{{ row.status }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="expiresAt" label="过期" min-width="160" />
-      <el-table-column prop="revokedAt" label="撤销时间" min-width="170" />
-      <el-table-column label="操作" width="280" fixed="right">
+      <el-table-column prop="expiresAt" :label="t('m.584cd19544')" min-width="160" />
+      <el-table-column prop="revokedAt" :label="t('m.ac132defeb')" min-width="170" />
+      <el-table-column :label="t('m.2b6bc0f293')" width="400" fixed="right">
         <template #default="{ row }">
-          <el-button text @click="doRename(row)">改名</el-button>
-          <el-button v-if="row.status === 'active'" text @click="openEditGrants(row)">授权</el-button>
-          <el-button v-if="row.status === 'active'" text type="primary" @click="doRotate(row)">轮换</el-button>
-          <el-button v-if="row.status === 'active'" text type="danger" @click="doRevoke(row)">撤销</el-button>
-          <span v-else class="muted">已撤销</span>
+          <el-button text @click="doRename(row)">{{ t("m.d239370e6a") }}</el-button>
+          <el-button v-if="row.status === 'active'" text @click="openEditGrants(row)">{{ t("m.98a315c0fc") }}</el-button>
+          <el-button
+            v-if="row.status === 'active'"
+            text
+            :disabled="!row.canReveal"
+            :title="row.canReveal ? '' : t('m.8e9d2c08d5')"
+            @click="doReveal(row)"
+          >
+            {{ t("m.c3369e9998") }}
+          </el-button>
+          <el-button v-if="row.status === 'active'" text type="primary" @click="doRotate(row)">{{ t("m.509e5ffb01") }}</el-button>
+          <el-button v-if="row.status === 'active'" text type="danger" @click="doRevoke(row)">{{ t("m.bd9fcf46b4") }}</el-button>
+          <span v-else class="muted">{{ t("m.50239f4fee") }}</span>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" title="新建 key" width="560px">
+    <el-dialog v-model="dialogVisible" :title="t('m.ae5dea416a')" width="560px">
       <el-form label-position="top">
-        <el-form-item label="名称">
-          <el-input v-model="form.name" placeholder="例如：DSH-Windows" />
+        <el-form-item :label="t('m.d7ec2d3fea')">
+          <el-input v-model="form.name" :placeholder="t('m.bf42d1c4b2')" />
         </el-form-item>
-        <el-form-item label="空间授权（至少一个）">
+        <el-form-item :label="t('m.6063fc67f5')">
           <el-table :data="spaceStore.spaces" size="small">
-            <el-table-column prop="name" label="空间" />
-            <el-table-column label="权限" width="180">
+            <el-table-column prop="name" :label="t('m.1a1d03f3dc')" />
+            <el-table-column :label="t('m.ba6e91fa9e')" width="180">
               <template #default="{ row }">
-                <el-select v-model="form.permissions[row.id]" size="small" placeholder="不授权">
-                  <el-option label="不授权" value="" />
-                  <el-option label="只读 read" value="read" />
-                  <el-option label="读写 write" value="write" />
+                <el-select v-model="form.permissions[row.id]" size="small" :placeholder="t('m.1e4d291537')">
+                  <el-option :label="t('m.1e4d291537')" value="" />
+                  <el-option :label="t('m.2b6dd202a4')" value="read" />
+                  <el-option :label="t('m.fd267196ea')" value="write" />
                 </el-select>
               </template>
             </el-table-column>
           </el-table>
         </el-form-item>
-        <el-form-item label="过期时间（可选）">
-          <el-date-picker v-model="form.expiresAt" type="datetime" placeholder="留空=不过期" />
+        <el-form-item :label="t('m.2116a1b53c')">
+          <el-date-picker v-model="form.expiresAt" type="datetime" :placeholder="t('m.661c72629e')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="submitCreate">创建</el-button>
+        <el-button @click="dialogVisible = false">{{ t("m.625fb26b4b") }}</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">{{ t("m.d9ac9228e8") }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="grantDialogVisible" :title="`修改授权：${grantEditingKey?.name || ''}`" width="560px">
+    <el-dialog v-model="grantDialogVisible" :title="t('m.4e5b6b0741', { p0: grantEditingKey?.name || '' })" width="560px">
       <el-form label-position="top">
-        <el-form-item label="空间授权（至少一个）">
+        <el-form-item :label="t('m.6063fc67f5')">
           <el-table :data="spaceStore.spaces" size="small">
-            <el-table-column prop="name" label="空间" />
-            <el-table-column label="权限" width="180">
+            <el-table-column prop="name" :label="t('m.1a1d03f3dc')" />
+            <el-table-column :label="t('m.ba6e91fa9e')" width="180">
               <template #default="{ row }">
-                <el-select v-model="grantForm.permissions[row.id]" size="small" placeholder="不授权">
-                  <el-option label="不授权" value="" />
-                  <el-option label="只读 read" value="read" />
-                  <el-option label="读写 write" value="write" />
+                <el-select v-model="grantForm.permissions[row.id]" size="small" :placeholder="t('m.1e4d291537')">
+                  <el-option :label="t('m.1e4d291537')" value="" />
+                  <el-option :label="t('m.2b6dd202a4')" value="read" />
+                  <el-option :label="t('m.fd267196ea')" value="write" />
                 </el-select>
               </template>
             </el-table-column>
@@ -276,19 +292,19 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="grantDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="grantSaving" @click="submitEditGrants">保存</el-button>
+        <el-button @click="grantDialogVisible = false">{{ t("m.625fb26b4b") }}</el-button>
+        <el-button type="primary" :loading="grantSaving" @click="submitEditGrants">{{ t("m.be5fbbe34c") }}</el-button>
       </template>
     </el-dialog>
 
     <el-dialog v-model="tokenVisible" :title="tokenTitle" width="560px">
-      <el-alert type="warning" :closable="false" title="secret 只显示这一次，请立即复制保存。" />
+      <el-alert type="warning" :closable="false" :title="t('m.f7e4fa157f')" />
       <div class="token-box">
         <code>{{ token }}</code>
       </div>
       <template #footer>
-        <el-button type="primary" @click="copy(token)">复制</el-button>
-        <el-button @click="tokenVisible = false">关闭</el-button>
+        <el-button type="primary" @click="copy(token)">{{ t("m.79d3abe929") }}</el-button>
+        <el-button @click="tokenVisible = false">{{ t("m.b15d91274e") }}</el-button>
       </template>
     </el-dialog>
   </div>

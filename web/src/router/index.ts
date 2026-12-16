@@ -1,11 +1,14 @@
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { useSessionStore } from '@/stores/session'
 import { useSpaceStore } from '@/stores/space'
+import { locale, t } from '@/i18n'
 
 declare module 'vue-router' {
   interface RouteMeta {
     title?: string
+    titleKey?: string
     requiresAdmin?: boolean
     shell?: 'space' | 'platform'
   }
@@ -24,13 +27,25 @@ const router = createRouter({
           path: '',
           name: 'space-overview',
           component: () => import('@/views/OverviewView.vue'),
-          meta: { title: '概览', shell: 'space' },
+          meta: { titleKey: "m.86385379cf", shell: 'space' },
+        },
+        {
+          path: 'contents',
+          name: 'space-contents',
+          component: () => import('@/views/SpaceContentsView.vue'),
+          meta: { titleKey: "m.7e997eab2f", shell: 'space' },
+        },
+        {
+          path: 'soul',
+          name: 'space-soul',
+          component: () => import('@/views/SpaceSoulView.vue'),
+          meta: { titleKey: "m.d341ee8e02", shell: 'space' },
         },
         {
           path: 'search',
           name: 'search',
           component: () => import('@/views/SearchView.vue'),
-          meta: { title: '记忆检索', shell: 'space' },
+          meta: { titleKey: "m.d5b35e0235", shell: 'space' },
         },
         {
           path: 'bot',
@@ -42,31 +57,31 @@ const router = createRouter({
           path: 'decision',
           name: 'decision',
           component: () => import('@/views/DecisionView.vue'),
-          meta: { title: '决策', shell: 'space' },
+          meta: { titleKey: "m.5fd3a15c36", shell: 'space' },
         },
         {
           path: 'spaces',
           name: 'spaces',
           component: () => import('@/views/SpacesView.vue'),
-          meta: { title: '我的空间', shell: 'space' },
+          meta: { titleKey: "m.0c62bc2620", shell: 'space' },
         },
         {
           path: 'spaces/:id',
           name: 'space-detail',
           component: () => import('@/views/SpaceDetailView.vue'),
-          meta: { title: '空间管理', shell: 'space' },
+          meta: { titleKey: "m.e876b943e0", shell: 'space' },
         },
         {
           path: 'keys',
           name: 'keys',
           component: () => import('@/views/KeysView.vue'),
-          meta: { title: '我的密钥', shell: 'space' },
+          meta: { titleKey: "m.cb680da898", shell: 'space' },
         },
         {
           path: 'account',
           name: 'account',
           component: () => import('@/views/AccountView.vue'),
-          meta: { title: '账号', shell: 'space' },
+          meta: { titleKey: "m.7035c62fb0", shell: 'space' },
         },
       ],
     },
@@ -79,44 +94,44 @@ const router = createRouter({
           path: '',
           name: 'platform-overview',
           component: () => import('@/views/PlatformOverviewView.vue'),
-          meta: { title: '平台概览', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.36b8f9e771", requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'spaces',
           name: 'platform-spaces',
           component: () => import('@/views/SpacesView.vue'),
           props: { platform: true },
-          meta: { title: '空间管理', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.e876b943e0", requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'users',
           name: 'platform-users',
           component: () => import('@/views/UsersView.vue'),
-          meta: { title: '用户管理', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.7d94de1cdb", requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'trash',
           name: 'platform-trash',
           component: () => import('@/views/TrashView.vue'),
-          meta: { title: '回收站', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.2896bd79f2", requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'audit',
           name: 'platform-audit',
           component: () => import('@/views/AuditView.vue'),
-          meta: { title: '审计日志', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.a722bf4356", requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'observability',
           name: 'platform-observability',
           component: () => import('@/views/ObservabilityView.vue'),
-          meta: { title: '运行观测', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.2fa3f46e6f", requiresAdmin: true, shell: 'platform' },
         },
         {
           path: 'settings',
           name: 'platform-settings',
           component: () => import('@/views/SettingsView.vue'),
-          meta: { title: '系统设置', requiresAdmin: true, shell: 'platform' },
+          meta: { titleKey: "m.1409769510", requiresAdmin: true, shell: 'platform' },
         },
       ],
     },
@@ -162,9 +177,17 @@ router.beforeEach(async (to) => {
   return true
 })
 
+function applyDocumentTitle(to: { meta: { titleKey?: string; title?: string } }): void {
+  const title = to.meta.titleKey ? t(to.meta.titleKey) : (to.meta.title ?? '')
+  document.title = title ? t("m.e481266453", { p0: title }) : t("m.2ab931a6e2")
+}
+
 router.afterEach((to) => {
-  const title = to.meta.title
-  document.title = title ? `${title} · sg-mem 管理台` : 'sg-mem 管理台'
+  applyDocumentTitle(to)
+})
+
+watch(locale, () => {
+  applyDocumentTitle(router.currentRoute.value)
 })
 
 export default router

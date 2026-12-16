@@ -34,6 +34,52 @@ class SessionContext:
     user: dict[str, Any]
 
 
+class LoginGuard:
+    """登录失败限流：同一 (客户端地址, 用户名) 在窗口内失败过多时暂时拒绝。
+
+    只做内存计数；重启服务或成功登录后清零。按 IP+用户名分桶，避免攻击者
+    用别的地址把某个账号全局锁死。
+    """
+
+    def __init__(self, *, max_failures: int = 5, window_seconds: float = 300.0) -> None:
+        self.max_failures = max(1, int(max_failures))
+        self.window_seconds = max(1.0, float(window_seconds))
+        self._lock = threading.RLock()
+        self._fails: dict[tuple[str, str], list[float]] = {}
+
+    def _prune(self, key: tuple[str, str], now: float) -> list[float]:
+        stamps = [stamp for stamp in self._fails.get(key, [])
+                  if now - stamp < self.window_seconds]
+        if stamps:
+            self._fails[key] = stamps
+        else:
+            self._fails.pop(key, None)
+        return stamps
+
+    def retry_after(self, key: tuple[str, str]) -> int:
+        """锁定中返回需要等待的秒数；否则返回 0。"""
+        now = time.time()
+        with self._lock:
+            stamps = self._prune(key, now)
+            if len(stamps) < self.max_failures:
+                return 0
+            return max(1, int(self.window_seconds - (now - stamps[0])))
+
+    def fail(self, key: tuple[str, str]) -> None:
+        now = time.time()
+        with self._lock:
+            if len(self._fails) > 10_000:
+                for stale_key in list(self._fails):
+                    self._prune(stale_key, now)
+            stamps = self._prune(key, now)
+            stamps.append(now)
+            self._fails[key] = stamps
+
+    def success(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            self._fails.pop(key, None)
+
+
 class Sessions:
     """内存 session；重启即失效，不落盘。"""
 
@@ -65,10 +111,10 @@ class Sessions:
         with self._lock:
             self._sessions.pop(token, None)
 
-    def revoke_user(self, user_id: str) -> int:
+    def revoke_user(self, user_id: str, *, keep_token: str | None = None) -> int:
         with self._lock:
             doomed = [token for token, record in self._sessions.items()
-                      if record.get("user_id") == user_id]
+                      if record.get("user_id") == user_id and token != keep_token]
             for token in doomed:
                 del self._sessions[token]
             return len(doomed)
@@ -92,14 +138,22 @@ def extract_space_id(request: Request) -> str:
 
 
 def is_loopback(request: Request) -> bool:
+    """严格回环地址校验。
+
+    不能用 ``ipaddress.ip_address(...).is_private``：那会把 10/8、172.16/12、
+    192.168/16 等局域网地址也判为可初始化管理员。
+    """
     import ipaddress
+
     address = request.client.host if request.client else ""
-    if address in ("127.0.0.1", "::1", "::ffff:127.0.0.1") or address.startswith("127."):
-        return True
     try:
-        return ipaddress.ip_address(address).is_private
+        ip = ipaddress.ip_address(address)
     except ValueError:
         return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return bool(ip.is_loopback)
 
 
 def session_ttl(config: dict[str, Any]) -> float:
@@ -114,7 +168,7 @@ def session_ttl(config: dict[str, Any]) -> float:
 def login(data_root: str, name: str, password: str) -> dict[str, Any]:
     user = registry.verify_password(data_root, name, password)
     if user is None:
-        raise unauthorized("账号或密码错误，或账号已禁用")
+        raise ApiError("invalid_credentials", "账号或密码错误，或账号已禁用")
     registry.touch_login(data_root, user["id"])
     registry.audit(data_root, actor_kind="admin_session", actor_user_id=user["id"],
                    action="auth.login", target=user["id"])

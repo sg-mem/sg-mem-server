@@ -30,6 +30,7 @@ import re
 from typing import Any
 
 from server.domain import soul
+from server.core.i18n import answer_language_rule, content_language_rule
 from server.integrations import llm
 from server.repositories import memory_store
 from server.repositories import observability
@@ -59,7 +60,7 @@ DEFAULTS = {
 
 SYSTEM_PROMPT = (
     "你是 sg-mem 记忆库的检索代理。只依据下面给出的【记忆证据】回答，"
-    "不要编造；证据不足就直说缺什么。回答用中文，先给结论，再给依据（引用 uri）。"
+    "不要编造；证据不足就直说缺什么。"
 )
 
 DECISION_SYSTEM_PROMPT = (
@@ -158,10 +159,12 @@ def _history(payload: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _prompt(question: str, evidence: list[dict[str, Any]],
-            history: list[dict[str, str]] | None = None) -> list[dict[str, str]]:
+            history: list[dict[str, str]] | None = None,
+            language: str = "auto") -> list[dict[str, str]]:
     evidence_text = json.dumps(evidence, ensure_ascii=False, indent=2) if evidence else "（无匹配记忆）"
+    system_text = SYSTEM_PROMPT + answer_language_rule(language)
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_text},
         *(history or []),
         {"role": "user", "content": f"问题：{question}\n\n【记忆证据】\n{evidence_text}"},
     ]
@@ -169,7 +172,7 @@ def _prompt(question: str, evidence: list[dict[str, Any]],
 
 def memory_reflect(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
                  libraries: list[dict[str, Any]] | None = None,
-                 vectors_path: str | None = None) -> dict[str, Any]:
+                 vectors_path: str | None = None, language: str = "auto") -> dict[str, Any]:
     """服务器端记忆召回：检索 +（可用时）LLM 综合回答。"""
     question = str(payload.get("question") or payload.get("query") or "").strip()
     if question == "":
@@ -182,7 +185,7 @@ def memory_reflect(space_dir: str, payload: dict[str, Any], config: dict[str, An
     agent = resolve_agent_config(config)
     try:
         with observability.calling("agent", space_dir=space_dir):
-            text = llm.chat(agent, _prompt(question, evidence, _history(payload)),
+            text = llm.chat(agent, _prompt(question, evidence, _history(payload), language),
                             timeout=float(agent.get("timeout") or 60))
     except Exception as exc:  # noqa: BLE001 - 降级为检索结果
         return {**base, "mode": "retrieval", "answer": None,
@@ -258,7 +261,7 @@ def _strip_code_fence(text: str) -> str:
 
 
 def merge_soul(space_dir: str, layer: str, user_id: str, content: Any,
-               config: dict[str, Any]) -> dict[str, Any]:
+               config: dict[str, Any], language: str = "auto") -> dict[str, Any]:
     """把一条新提交合并进 SOUL.md：服务器 agent 负责改写，客户端只提交一次。"""
     text, error = soul.normalize(content)
     if error:
@@ -271,7 +274,7 @@ def merge_soul(space_dir: str, layer: str, user_id: str, content: Any,
     with soul.locked(space_dir, layer, user_id):
         current = soul.read_soul(space_dir, layer, user_id)["content"]
         prompt = [
-            {"role": "system", "content": SOUL_MERGE_SYSTEM_PROMPT},
+            {"role": "system", "content": SOUL_MERGE_SYSTEM_PROMPT + content_language_rule(language)},
             {"role": "user", "content": json.dumps({"current": current, "submission": text},
                                                    ensure_ascii=False, indent=2)},
         ]
@@ -306,7 +309,7 @@ def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
            libraries: list[dict[str, Any]] | None = None,
            vectors_path: str | None = None, *, layer: str = "self",
            author: str, author_name: str | None = None,
-           record: bool = True) -> dict[str, Any]:
+           record: bool = True, language: str = "auto") -> dict[str, Any]:
     """服务器端决策：LLM 从选项里选一个。
 
     ``record=False`` 只返回结论，不写 ``decisions/``；默认写决策记录（后台审计用）。
@@ -321,7 +324,7 @@ def decide(space_dir: str, payload: dict[str, Any], config: dict[str, Any],
     evidence, searched = retrieval_evidence(space_dir, question, payload, config, libraries, vectors_path)
     agent = resolve_agent_config(config)
     prompt = [
-        {"role": "system", "content": DECISION_SYSTEM_PROMPT},
+        {"role": "system", "content": DECISION_SYSTEM_PROMPT + content_language_rule(language)},
         {"role": "user", "content": json.dumps({
             "question": question,
             "options": labels,

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 
 import unittest
 from unittest import mock
 
-from server.repositories import registry
+from server.repositories import registry, storage
 from server.tests.support import (bootstrap_client, create_user_with_member, login,
 
 
@@ -70,6 +71,41 @@ class SpacesApiTests(unittest.TestCase):
         self.assertTrue(removed.json()["ok"], removed.text)
         self.assertEqual(len(registry.list_members(self.config["data_dir"], self.space_id)), 1)
 
+    def test_username_immutable_and_nickname_editable(self) -> None:
+        created = self.client.post("/admin/api/users",
+                                   json={"name": "rule-user", "nickname": "旧昵称",
+                                         "role": "user"})
+        self.assertEqual(created.status_code, 200, created.text)
+        created_body = created.json()
+        user = created_body["user"]
+        self.assertEqual(user["nickname"], "旧昵称")
+        patched = self.client.patch(f"/admin/api/users/{user['id']}",
+                                    json={"nickname": "新昵称"})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(patched.json()["user"]["nickname"], "新昵称")
+        rejected = self.client.patch(f"/admin/api/users/{user['id']}",
+                                     json={"name": "renamed"})
+        self.assertEqual(rejected.status_code, 400, rejected.text)
+        self.assertEqual(registry.get_user(self.config["data_dir"], user["id"])["name"],
+                         "rule-user")
+        # 本人也能改昵称，用户名保持不变。
+        self.client.post("/admin/api/auth/logout")
+        login(self.client, "rule-user", created_body["password"])
+        mine = self.client.patch("/admin/api/me/nickname", json={"nickname": "本人昵称"})
+        self.assertEqual(mine.status_code, 200, mine.text)
+        self.assertEqual(mine.json()["nickname"], "本人昵称")
+        session = self.client.get("/admin/api/auth/session").json()
+        self.assertEqual(session["user"]["nickname"], "本人昵称")
+        self.assertEqual(session["user"]["name"], "rule-user")
+
+    def test_member_list_includes_nickname(self) -> None:
+        member = create_user_with_member(self.config, "nick-member", self.space_id)
+        registry.set_user_nickname(self.config["data_dir"], member["user"]["id"], "昵称成员")
+        listed = self.client.get(f"/admin/api/spaces/{self.space_id}/members").json()["members"]
+        by_id = {item["userId"]: item for item in listed}
+        self.assertEqual(by_id[member["user"]["id"]]["nickname"], "昵称成员")
+        self.assertEqual(by_id[member["user"]["id"]]["name"], "nick-member")
+
     def test_soul_admin_replace_and_conflict(self) -> None:
         empty = self.client.get(f"/admin/api/spaces/{self.space_id}/soul").json()
         self.assertTrue(empty["ok"], empty)
@@ -92,6 +128,31 @@ class SpacesApiTests(unittest.TestCase):
                                   json={"content": "", "expectedUpdated": updated})
         self.assertEqual(cleared.status_code, 200, cleared.text)
         self.assertFalse(cleared.json()["soul"]["exists"])
+
+    def test_soul_written_to_real_files(self) -> None:
+        space = registry.get_space(self.config["data_dir"], self.space_id)
+        space_dir = storage.resolve_space_dir(
+            space, self.config["data_dir"], registry.all_spaces(self.config["data_dir"]))
+        team = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                               json={"content": "# 空间画像\n\n团队语气直接", "layer": "space"})
+        self.assertEqual(team.status_code, 200, team.text)
+        public_file = os.path.join(space_dir, "public", "SOUL.md")
+        self.assertTrue(os.path.isfile(public_file))
+        with open(public_file, "r", encoding="utf-8") as handle:
+            self.assertIn("团队语气直接", handle.read())
+
+        personal = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
+                                   json={"content": "# 个人画像\n\n先给结论", "layer": "self"})
+        self.assertEqual(personal.status_code, 200, personal.text)
+        personal_file = os.path.join(space_dir, "user", self.admin["id"], "SOUL.md")
+        self.assertTrue(os.path.isfile(personal_file))
+        with open(personal_file, "r", encoding="utf-8") as handle:
+            self.assertIn("先给结论", handle.read())
+
+        listed = self.client.get(f"/admin/api/spaces/{self.space_id}/contents/real/files").json()
+        paths = {item["path"] for item in listed["files"]}
+        self.assertIn("public/SOUL.md", paths)
+        self.assertIn(f"user/{self.admin['id']}/SOUL.md", paths)
 
     def test_soul_history_and_rollback(self) -> None:
         first = self.client.put(f"/admin/api/spaces/{self.space_id}/soul",
@@ -230,9 +291,16 @@ class KeysApiTests(unittest.TestCase):
         listed = self.client.get("/admin/api/keys").json()["keys"]
         self.assertEqual(len(listed), 1)
         self.assertNotIn(token, str(listed))
+        self.assertTrue(listed[0]["canReveal"])
+        revealed = self.client.post(f"/admin/api/keys/{created['key']['id']}/reveal")
+        self.assertEqual(revealed.status_code, 200, revealed.text)
+        self.assertEqual(revealed.json()["token"], token)
         rotated = self.client.post(f"/admin/api/keys/{created['key']['id']}/rotate").json()
         self.assertNotEqual(rotated["token"], token)
         self.assertEqual(rotated["key"]["grants"], created["key"]["grants"])
+        self.assertEqual(
+            self.client.post(f"/admin/api/keys/{created['key']['id']}/reveal").json()["token"],
+            rotated["token"])
         renamed = self.client.patch(f"/admin/api/keys/{created['key']['id']}",
                                     json={"name": "改名"}).json()
         self.assertEqual(renamed["key"]["name"], "改名")
@@ -247,8 +315,67 @@ class KeysApiTests(unittest.TestCase):
         self.assertEqual(locked.json()["error"], "key_expires_locked")
         revoked = self.client.post(f"/admin/api/keys/{created['key']['id']}/revoke").json()
         self.assertEqual(revoked["status"], "revoked")
+        self.assertEqual(
+            self.client.post(f"/admin/api/keys/{created['key']['id']}/reveal").status_code, 409)
         # 撤销后旧 secret 必须立即失效
         self.assertIsNone(registry.verify_key(self.config["data_dir"], rotated["token"]))
+
+    def test_user_cannot_reveal_others_key(self) -> None:
+        member = create_user_with_member(self.config, "viewer", self.space_id,
+                                         role="writer", memory_access="self")
+        owned = self.client.post("/admin/api/keys", json={
+            "name": "admin-key", "grants": [{"spaceId": self.space_id, "permission": "read"}]},
+        ).json()
+        self.client.post("/admin/api/auth/logout")
+        login(self.client, "viewer", "user-pass-123")
+        response = self.client.post(f"/admin/api/keys/{owned['key']['id']}/reveal")
+        self.assertEqual(response.status_code, 404)
+        mine = self.client.post("/admin/api/keys", json={
+            "name": "viewer-key", "grants": [{"spaceId": self.space_id, "permission": "read"}]},
+        ).json()
+        self.assertEqual(
+            self.client.post(f"/admin/api/keys/{mine['key']['id']}/reveal").json()["token"],
+            mine["token"])
+
+    def test_admin_cannot_list_or_manage_other_users_keys(self) -> None:
+        other = create_user_with_member(self.config, "other-key-owner", self.space_id,
+                                        role="writer", memory_access="self")
+        other_key = make_key(self.config, self.space_id, other["user"]["id"], "read",
+                             "other-key")
+        own = self.client.post("/admin/api/keys", json={
+            "name": "root-key", "grants": [{"spaceId": self.space_id, "permission": "write"}]},
+        ).json()
+        self.assertTrue(own["ok"], own)
+        listed = self.client.get("/admin/api/keys?view=all").json()
+        self.assertEqual({item["id"] for item in listed["keys"]}, {own["key"]["id"]})
+        self.assertEqual(listed["view"], "mine")
+
+        attempts = [
+            self.client.post(f"/admin/api/keys/{other_key['key']['id']}/reveal"),
+            self.client.post(f"/admin/api/keys/{other_key['key']['id']}/rotate"),
+            self.client.post(f"/admin/api/keys/{other_key['key']['id']}/revoke"),
+            self.client.patch(f"/admin/api/keys/{other_key['key']['id']}",
+                              json={"name": "hacked"}),
+            self.client.patch(f"/admin/api/keys/{other_key['key']['id']}",
+                              json={"grants": [{"spaceId": self.space_id,
+                                               "permission": "read"}]}),
+        ]
+        for response in attempts:
+            self.assertEqual(response.status_code, 404, response.text)
+        unchanged = registry.list_keys(self.config["data_dir"],
+                                       owner_id=other["user"]["id"])[0]
+        self.assertEqual(unchanged["name"], "other-key")
+        self.assertEqual(unchanged["status"], "active")
+        self.assertTrue(unchanged["canReveal"])
+        forbidden = self.client.post("/admin/api/keys", json={
+            "name": "for-other", "ownerUserId": other["user"]["id"],
+            "grants": [{"spaceId": self.space_id, "permission": "read"}]})
+        self.assertEqual(forbidden.status_code, 403, forbidden.text)
+        self.assertEqual(len(registry.list_keys(self.config["data_dir"],
+                                                owner_id=other["user"]["id"])), 1)
+        # 自己的 key 仍可正常查看。
+        self.assertEqual(
+            self.client.post(f"/admin/api/keys/{own['key']['id']}/reveal").status_code, 200)
 
     def test_delete_user_removes_agent_sessions(self) -> None:
         from server.repositories import agent_sessions

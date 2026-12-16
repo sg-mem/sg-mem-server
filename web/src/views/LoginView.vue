@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
+
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -15,7 +18,7 @@ const error = ref('')
 
 async function submit(): Promise<void> {
   if (!name.value.trim() || !password.value) {
-    error.value = '请输入管理员账号和密码'
+    error.value = t("m.221ebccf8d")
     return
   }
   submitting.value = true
@@ -25,7 +28,7 @@ async function submit(): Promise<void> {
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
     await router.replace(redirect)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '登录失败'
+    error.value = err instanceof Error ? err.message : t("m.b6076a055f")
   } finally {
     submitting.value = false
   }
@@ -34,14 +37,15 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="auth-wrap">
+    <div class="auth-locale"><LocaleSwitcher /></div>
     <div class="auth-card">
-      <h1>sg-mem 管理台</h1>
-      <p class="sub">使用管理员账号登录。会话保存在 HttpOnly Cookie，8 小时后或服务重启后需重新登录。</p>
+      <h1>{{ t("m.2ab931a6e2") }}</h1>
+      <p class="sub">{{ t("m.d4f3fc55f0") }}</p>
       <el-form label-position="top" @submit.prevent="submit">
-        <el-form-item label="管理员账号">
+        <el-form-item :label="t('m.dcd916442d')">
           <el-input v-model="name" autocomplete="username" @keyup.enter="submit" />
         </el-form-item>
-        <el-form-item label="密码">
+        <el-form-item :label="t('m.a810520460')">
           <el-input
             v-model="password"
             type="password"
@@ -50,13 +54,11 @@ async function submit(): Promise<void> {
             @keyup.enter="submit"
           />
         </el-form-item>
-        <el-button type="primary" native-type="submit" :loading="submitting" style="width: 100%">
-          登录
-        </el-button>
+        <el-button type="primary" native-type="submit" :loading="submitting" style="width: 100%"> {{ t("m.402d19e50f") }} </el-button>
         <p v-if="error" class="error-text">{{ error }}</p>
       </el-form>
       <div class="auth-foot">
-        还没初始化管理员？<router-link :to="{ name: 'setup' }">打开初始化</router-link>
+        {{ t("m.fbc190de96") }}<router-link :to="{ name: 'setup' }">{{ t("m.ddad258329") }}</router-link>
       </div>
     </div>
   </div>

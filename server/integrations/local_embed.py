@@ -150,6 +150,54 @@ CATALOG: list[dict[str, Any]] = [
              "sha256": "49277b15e898b5cd50f87f13f677609a9cdde71d24fa8817477ca50076bf13ef"},
         ],
     },
+    {
+        "id": "harrier-oss-v1-270m",
+        "name": "Harrier OSS 270M",
+        "repo": "onnx-community/harrier-oss-v1-270m-ONNX",
+        "revision": "d59c919d0159aea2c19ed7d04288fcdd048d0f9c",
+        "dims": 640,
+        "contextTokens": 32768,
+        "pooling": "mean",
+        "queryPrefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: ",
+        "tags": ["多语言", "均衡"],
+        "description": "微软 2026 多语言嵌入：640 维、32K 上下文，MTEB v2 多语言 66.5，约 344MB；"
+                       "ONNX 已内置池化，查询侧自动加检索指令。",
+        "files": [
+            {"path": "config.json", "size": 1608,
+             "sha256": "5366f9919a82aaeceb6707bf218c5769f414d60f5dbaf781fa07e5465487fd7c"},
+            {"path": "tokenizer_config.json", "size": 702,
+             "sha256": "135405f3479eaebc473e2e78593f2195c7598948a215ee748758def426b30f59"},
+            {"path": "tokenizer.json", "size": 20323311,
+             "sha256": "ec95be298bea26f90370854faa650744c9fb0a04ca5e5ff95dd3913393ac5e45"},
+            {"path": "onnx/model_quantized.onnx", "size": 243493,
+             "sha256": "44fe93efec64ac3446703403634fd8410c7dabf3814bf00dc0825f1e2dde75c0"},
+            {"path": "onnx/model_quantized.onnx_data", "size": 343702016,
+             "sha256": "a81e3db98eaedd77deafe07d7c3c03b254b7e012790a7a1774295aff03d4fbdf"},
+        ],
+    },
+    {
+        "id": "granite-embedding-97m-multilingual-r2",
+        "name": "Granite 97M 多语言",
+        "repo": "onnx-community/granite-embedding-97m-multilingual-r2-ONNX",
+        "revision": "536a9f241cb3f02a9c5995a1e708c784bd274859",
+        "dims": 384,
+        "contextTokens": 32768,
+        "pooling": "cls",
+        "tags": ["多语言", "轻量"],
+        "description": "IBM 2026 极轻量多语言：384 维、32K 上下文，约 98MB，CPU 嵌入最快。",
+        "files": [
+            {"path": "config.json", "size": 1215,
+             "sha256": "ae74d55a56f779774cb9a8e63d3c2da9ae1af83c00229ffdff43d0b38407a0ee"},
+            {"path": "special_tokens_map.json", "size": 871,
+             "sha256": "013787ee251ff611722479197c00853b62113ad303cb0a36524231783c676c69"},
+            {"path": "tokenizer_config.json", "size": 12860,
+             "sha256": "6ed69389e30a8ecabfce2f9ebcdf0c908b34056f24d994340f2f216521c057d5"},
+            {"path": "tokenizer.json", "size": 25301671,
+             "sha256": "51947676cae1f991fa51c6b9a24e14ee5460e5f0b9f692f13bb3159829d1592a"},
+            {"path": "onnx/model_quantized.onnx", "size": 97858099,
+             "sha256": "704c1ebca5fbb7cd83ced41827658ac4c9990c64f7f2874d22b78044e5022e22"},
+        ],
+    },
 ]
 
 _BY_ID = {entry["id"]: entry for entry in CATALOG}
@@ -353,8 +401,12 @@ def _session(entry: dict[str, Any], root: str) -> tuple[Any, Any, Any]:
         return cached
 
 
-def embed_texts(embedding_cfg: dict[str, Any], texts: list[str], data_dir: str | None = None) -> list[list[float]]:
-    """用已安装的本地模型算向量；模型未就绪或推理失败都抛 RuntimeError。"""
+def embed_texts(embedding_cfg: dict[str, Any], texts: list[str], data_dir: str | None = None,
+                *, as_query: bool = False) -> list[list[float]]:
+    """用已安装的本地模型算向量；模型未就绪或推理失败都抛 RuntimeError。
+
+    ``as_query`` 为真时套用模型目录里的 ``queryPrefix``（部分模型要求查询侧加检索指令）。
+    """
     if not texts:
         return []
     model = get_model(str(embedding_cfg.get("model") or ""))
@@ -365,10 +417,11 @@ def embed_texts(embedding_cfg: dict[str, Any], texts: list[str], data_dir: str |
     if missing:
         raise RuntimeError(f"本地模型未下载完整（缺 {', '.join(missing[:2])}）")
     np, tokenizer, session, pooling = _session(model, root)
+    prefix = str(model.get("queryPrefix") or "") if as_query else ""
     names = {item.name for item in session.get_inputs()}
     vectors: list[list[float]] = []
     for text in texts:
-        encoding = tokenizer.encode(str(text))
+        encoding = tokenizer.encode(prefix + str(text))
         ids = np.array([encoding.ids], dtype=np.int64)
         mask = np.array([encoding.attention_mask], dtype=np.int64)
         feeds: dict[str, Any] = {}
@@ -380,12 +433,17 @@ def embed_texts(embedding_cfg: dict[str, Any], texts: list[str], data_dir: str |
             feeds["token_type_ids"] = np.zeros_like(ids)
         if not feeds:
             raise RuntimeError("ONNX 模型没有可识别的输入")
-        hidden = session.run(None, feeds)[0][0]
-        if pooling == "mean":
-            weights = mask[0].astype("float32")[:, None]
-            vector = (hidden * weights).sum(axis=0) / max(float(weights.sum()), 1e-6)
+        output = session.run(None, feeds)[0]
+        if output.ndim == 2:
+            # 模型已内置池化（如 sentence_embedding），直接取整句向量。
+            vector = output[0]
         else:
-            vector = hidden[0]
+            hidden = output[0]
+            if pooling == "mean":
+                weights = mask[0].astype("float32")[:, None]
+                vector = (hidden * weights).sum(axis=0) / max(float(weights.sum()), 1e-6)
+            else:
+                vector = hidden[0]
         norm = float(np.linalg.norm(vector)) or 1.0
         vectors.append([float(value) for value in (vector / norm)])
     return vectors

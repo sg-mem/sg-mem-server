@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { fetchSession, loginRequest, logoutRequest } from '@/api'
+import { normalizeLocale, setLocale } from '@/i18n'
 import { useSpaceStore } from '@/stores/space'
 import type { AdminUser } from '@/api/types'
 
@@ -17,6 +18,10 @@ export const useSessionStore = defineStore('session', () => {
   async function refresh(): Promise<void> {
     const info = await fetchSession()
     user.value = info.user
+    if (info.user?.locale) {
+      const accountLocale = normalizeLocale(info.user.locale)
+      if (accountLocale) setLocale(accountLocale)
+    }
     hasAdmin.value = info.hasAdmin
     setupCompleted.value = info.setupCompleted
     expiresAt.value = info.expiresAt

@@ -8,6 +8,7 @@ from typing import Any
 
 from server.core import providers
 from server.core import settings as space_settings
+from server.core.settings import space_language
 from server.core.errors import ApiError, forbidden, invalid_argument, not_found
 from server.domain import access
 from server.domain import agent as agent_mod
@@ -279,7 +280,9 @@ def run_distill(*, data_root: str, config: dict[str, Any], session, identity: ac
                                or (effective.get("llm") or {}).get("model") or "")}
     result = distill.distill_space(identity.space_dir, llm_config,
                                    actor=session.user_id, actor_name=session.user["name"],
-                                   max_entries=int(body.get("max") or 6))
+                                   max_entries=int(body.get("max") or 6),
+                                   language=str(resolved.get("language") or "auto"),
+                                   user_ids=access.visible_user_ids(identity.space_dir, identity))
     registry.audit(data_root, actor_kind="admin_session", actor_user_id=session.user_id,
                    space_id=identity.space_id, action="space.distill", target=None,
                    detail={"drafts": len(result.get("drafts") or []), "dropped": len(result.get("dropped") or [])})
@@ -391,7 +394,8 @@ def put_soul(*, data_root: str, config: dict[str, Any], session, identity: acces
             action = "space.soul.replace"
         elif mode == "merge":
             effective = effective_config(config, identity.space)
-            result = agent_mod.merge_soul(identity.space_dir, layer, target, body.get("content"), effective)
+            result = agent_mod.merge_soul(identity.space_dir, layer, target, body.get("content"), effective,
+                                          language=space_language(identity.space))
             action = "space.soul.merge"
         else:
             raise invalid_argument("mode 只能是 replace 或 merge")
@@ -549,8 +553,12 @@ def list_captures(*, data_root: str, identity: Any, body: dict[str, Any]) -> dic
             raise ApiError("not_found", "看不到这个用户的捕获记录")
         user_ids = [requested]
     day = str(body.get("day") or "").strip() or None
+    server = str(body.get("server") or body.get("serverId") or "").strip() or None
+    agent = str(body.get("agent") or "").strip() or None
+    session_id = str(body.get("sessionId") or body.get("session") or "").strip() or None
     limit = body.get("limit") if isinstance(body.get("limit"), (int, float)) else 50
     entries = capture_mod.list_captures(identity.space_dir, user_ids, day=day,
+                                        server=server, agent=agent, session_id=session_id,
                                         limit=int(limit))
     return {"ok": True, "entries": entries, "users": user_ids, "spaceId": identity.space_id}
 

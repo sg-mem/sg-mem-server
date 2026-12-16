@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from server.core.errors import ApiError
+from server.core.settings import space_language
 from server.domain import access
 from server.domain import agent as agent_mod
 from server.domain import agent_loop
@@ -18,7 +19,8 @@ def decide(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdent
     libraries = access.libraries(ctx.space_dir, ctx)
     result = agent_mod.decide(ctx.space_dir, body, effective_config(app_config, ctx.space), libraries,
                               vectors_path(data_root, ctx.space_id), record=record,
-                              author=ctx.user_id, author_name=ctx.user_name)
+                              author=ctx.user_id, author_name=ctx.user_name,
+                              language=space_language(ctx.space))
     result["spaceId"] = ctx.space_id
     return result
 
@@ -29,7 +31,8 @@ def decide_for_admin(*, data_root: str, app_config: dict[str, Any], ctx: access.
     layer = access.write_layer(ctx, body.get("layer"))
     result = agent_mod.decide(ctx.space_dir, body, effective_config(app_config, ctx.space), libraries,
                               vectors_path(data_root, ctx.space_id), layer=layer,
-                              author=ctx.user_id, author_name=ctx.user_name)
+                              author=ctx.user_id, author_name=ctx.user_name,
+                              language=space_language(ctx.space))
     result["spaceId"] = ctx.space_id
     return result
 
@@ -47,7 +50,8 @@ def chat(*, data_root: str, app_config: dict[str, Any], ctx: access.SpaceIdentit
             raise ApiError("conflict", "这个会话正在生成回答，请等上一轮结束或开新对话")
     try:
         result = agent_loop.chat(ctx.space_dir, body, config, libraries,
-                                 vectors_path(data_root, ctx.space_id), identity=ctx)
+                                 vectors_path(data_root, ctx.space_id), identity=ctx,
+                                 language=space_language(ctx.space))
         result["spaceId"] = ctx.space_id
         if session_id:
             agent_sessions.append_message(data_root, session_id, ctx.space_id, ctx.user_id,
@@ -78,7 +82,8 @@ def stream_chat(*, data_root: str, app_config: dict[str, Any], ctx: access.Space
     config = effective_config(app_config, ctx.space)
     libraries = access.libraries(ctx.space_dir, ctx)
     events = agent_loop.stream_chat(ctx.space_dir, body, config, libraries,
-                                    vectors_path(data_root, ctx.space_id), identity=ctx)
+                                    vectors_path(data_root, ctx.space_id), identity=ctx,
+                                    language=space_language(ctx.space))
     if not session_id:
         return events
     return _guarded_stream(

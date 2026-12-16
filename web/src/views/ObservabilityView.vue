@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
@@ -53,7 +55,7 @@ async function openDetail(row: LlmCallRow): Promise<void> {
   try {
     detail.value = await fetchLlmCall(row.id)
   } catch (err) {
-    detailError.value = err instanceof Error ? err.message : '加载失败'
+    detailError.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     detailLoading.value = false
   }
@@ -67,7 +69,7 @@ async function openEmbedDetail(row: EmbedCallRow): Promise<void> {
   try {
     embedDetail.value = await fetchEmbedCall(row.id)
   } catch (err) {
-    embedDetailError.value = err instanceof Error ? err.message : '加载失败'
+    embedDetailError.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     embedDetailLoading.value = false
   }
@@ -103,7 +105,7 @@ async function load(): Promise<void> {
     embedCalls.value = embed
     queues.value = queueData
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载失败'
+    error.value = err instanceof Error ? err.message : t("m.866b795eae")
   } finally {
     loading.value = false
   }
@@ -160,7 +162,7 @@ function scopeLabel(value?: string | null): string {
 
 function queueScope(queuesValue: ObservabilityQueues | null): string {
   const inflightValue = queuesValue?.inflight ?? {}
-  return `LLM ${inflightValue.llm ?? 0} · 嵌入 ${inflightValue.embed ?? 0}`
+  return t("m.f9dca2e8ac", { p0: inflightValue.llm ?? 0, p1: inflightValue.embed ?? 0 })
 }
 </script>
 
@@ -168,29 +170,26 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
   <div class="page">
     <div class="page-head">
       <div>
-        <h2>运行观测</h2>
-        <p class="muted">
-          LLM 与嵌入处理都会保留本次请求/返回内容（超长截断，不含密钥），可点行或「查看」展开；
-          另有调度、草稿审批队列与在途调用。
-        </p>
+        <h2>{{ t("m.2fa3f46e6f") }}</h2>
+        <p class="muted"> {{ t("m.7eeea3f4d1") }} </p>
       </div>
       <div class="toolbar">
-        <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 120px" @change="load">
-          <el-option label="成功" value="ok" />
-          <el-option label="失败" value="error" />
+        <el-select v-model="statusFilter" :placeholder="t('m.443483c912')" clearable style="width: 120px" @change="load">
+          <el-option :label="t('m.330363dfc5')" value="ok" />
+          <el-option :label="t('m.acd5cb847a')" value="error" />
         </el-select>
         <el-input
-          v-model="scopeFilter" placeholder="按作用域过滤（distill/agent/…）" clearable
+          v-model="scopeFilter" :placeholder="t('m.15001ecbc5')" clearable
           style="width: 220px" @keyup.enter="load"
         />
         <el-select v-model="limit" style="width: 110px" @change="load">
-          <el-option label="最近 50" :value="50" />
-          <el-option label="最近 100" :value="100" />
-          <el-option label="最近 200" :value="200" />
-          <el-option label="最近 500" :value="500" />
+          <el-option :label="t('m.3962459b6e')" :value="50" />
+          <el-option :label="t('m.67e6b7e4c1')" :value="100" />
+          <el-option :label="t('m.084afcf2a9')" :value="200" />
+          <el-option :label="t('m.2b0e1217b7')" :value="500" />
         </el-select>
-        <el-switch v-model="autoRefresh" active-text="自动刷新" />
-        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-switch v-model="autoRefresh" :active-text="t('m.891db2373b')" />
+        <el-button :loading="loading" @click="load">{{ t("m.694fc5efa9") }}</el-button>
       </div>
     </div>
 
@@ -198,78 +197,76 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
 
     <div class="cards">
       <el-card shadow="never">
-        <div class="card-label">24h LLM 调用</div>
+        <div class="card-label">{{ t("m.44041ba1a1") }}</div>
         <div class="card-value">{{ summary?.llm.total ?? 0 }}</div>
-        <div class="muted">失败 {{ summary?.llm.errors ?? 0 }} · 平均 {{ summary?.llm.avgMs ?? 0 }} ms</div>
+        <div class="muted">{{ t("m.a8d3ef8d0f", { p0: summary?.llm.errors ?? 0, p1: summary?.llm.avgMs ?? 0 }) }}</div>
       </el-card>
       <el-card shadow="never">
-        <div class="card-label">24h 嵌入处理</div>
+        <div class="card-label">{{ t("m.dd7a625c03") }}</div>
         <div class="card-value">{{ summary?.embed.total ?? 0 }}</div>
-        <div class="muted">失败 {{ summary?.embed.errors ?? 0 }} · 平均 {{ summary?.embed.avgMs ?? 0 }} ms</div>
+        <div class="muted">{{ t("m.a8d3ef8d0f", { p0: summary?.embed.errors ?? 0, p1: summary?.embed.avgMs ?? 0 }) }}</div>
       </el-card>
       <el-card shadow="never">
-        <div class="card-label">在途调用</div>
+        <div class="card-label">{{ t("m.38aba8d450") }}</div>
         <div class="card-value">{{ (inflight.llm ?? 0) + (inflight.embed ?? 0) }}</div>
-        <div class="muted">LLM {{ inflight.llm ?? 0 }} · 嵌入 {{ inflight.embed ?? 0 }}</div>
+        <div class="muted">{{ t("m.f9dca2e8ac", { p0: inflight.llm ?? 0, p1: inflight.embed ?? 0 }) }}</div>
       </el-card>
       <el-card shadow="never">
-        <div class="card-label">待审批草稿</div>
+        <div class="card-label">{{ t("m.48d92f9bd9") }}</div>
         <div class="card-value">
           {{ (queues?.spaces ?? []).reduce((sum, item) => sum + item.pendingDrafts, 0) }}
         </div>
-        <div class="muted">跨 {{ queues?.spaces.length ?? 0 }} 个空间</div>
+        <div class="muted">{{ t("m.6a5be6cd30", { p0: queues?.spaces.length ?? 0 }) }}</div>
       </el-card>
     </div>
 
     <el-tabs v-model="activeTab">
-      <el-tab-pane label="LLM 请求" name="llm">
+      <el-tab-pane :label="t('m.204b3c4cc2')" name="llm">
         <el-table
           v-loading="loading"
           :data="llmCalls"
           class="table"
-          empty-text="还没有 LLM 调用记录"
+          :empty-text="t('m.684d589e74')"
           row-class-name="clickable-row"
           @row-click="openDetail"
         >
-          <el-table-column label="时间" width="170">
+          <el-table-column :label="t('m.19fcb9eb25')" width="170">
             <template #default="{ row }">{{ timeLabel(row.ts) }}</template>
           </el-table-column>
-          <el-table-column label="作用域" width="100">
+          <el-table-column :label="t('m.4705b88497')" width="100">
             <template #default="{ row }">{{ scopeLabel(row.scope) }}</template>
           </el-table-column>
-          <el-table-column prop="spaceId" label="空间" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="model" label="模型" min-width="150" show-overflow-tooltip />
-          <el-table-column label="状态" width="90">
+          <el-table-column prop="spaceId" :label="t('m.1a1d03f3dc')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="model" :label="t('m.8000f187a5')" min-width="150" show-overflow-tooltip />
+          <el-table-column :label="t('m.3fea7ca76c')" width="90">
             <template #default="{ row }">
               <el-tag :type="row.status === 'ok' ? 'success' : 'danger'" size="small">
-                {{ row.status === 'ok' ? '成功' : '失败' }}
+                {{ row.status === 'ok' ? t("m.330363dfc5") : t("m.acd5cb847a") }}
               </el-tag>
               <span v-if="row.httpStatus" class="muted"> {{ row.httpStatus }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="耗时" width="100">
+          <el-table-column :label="t('m.39f1374d36')" width="100">
             <template #default="{ row }">{{ msLabel(row.durationMs) }}</template>
           </el-table-column>
-          <el-table-column label="字符 入→出" width="120">
+          <el-table-column :label="t('m.4b4b26eba3')" width="120">
             <template #default="{ row }">{{ charsLabel(row.promptChars, row.outputChars) }}</template>
           </el-table-column>
-          <el-table-column label="tokens 入→出" width="120">
+          <el-table-column :label="t('m.8084dd4b14')" width="120">
             <template #default="{ row }">{{ tokensLabel(row.promptTokens, row.completionTokens) }}</template>
           </el-table-column>
-          <el-table-column label="请求参数" min-width="160">
+          <el-table-column :label="t('m.527466ff94')" min-width="160">
             <template #default="{ row }">
               <code v-if="row.params" class="detail">{{ paramsLabel(row.params) }}</code>
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="内容" width="90" fixed="right">
+          <el-table-column :label="t('m.2d711b09bd')" width="90" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click.stop="openDetail(row)">
-                查看
-              </el-button>
+              <el-button link type="primary" size="small" @click.stop="openDetail(row)"> {{ t("m.607e7a4f37") }} </el-button>
             </template>
           </el-table-column>
-          <el-table-column label="错误" min-width="220" show-overflow-tooltip>
+          <el-table-column :label="t('m.7030ff6470')" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.error" class="error-text">{{ row.error }}</span>
               <span v-else class="muted">-</span>
@@ -278,80 +275,73 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="嵌入处理" name="embed">
+      <el-tab-pane :label="t('m.9986ea73d1')" name="embed">
         <el-alert
           type="info"
           :closable="false"
-          title="嵌入处理记录本次输入文本与维度（超长会截断），可点「查看」展开；不会记录密钥。"
+          :title="t('m.34fdfcd510')"
           style="margin-bottom: 10px"
         />
         <el-table
           v-loading="loading"
           :data="embedCalls"
           class="table"
-          empty-text="还没有嵌入处理记录"
+          :empty-text="t('m.b7e14c8fec')"
           row-class-name="clickable-row"
           @row-click="openEmbedDetail"
         >
-          <el-table-column label="时间" width="170">
+          <el-table-column :label="t('m.19fcb9eb25')" width="170">
             <template #default="{ row }">{{ timeLabel(row.ts) }}</template>
           </el-table-column>
-          <el-table-column label="来源" width="90">
+          <el-table-column :label="t('m.26ca20b161')" width="90">
             <template #default="{ row }">
-              <el-tag size="small" effect="plain">{{ row.kind === 'remote' ? '远程' : '本地' }}</el-tag>
+              <el-tag size="small" effect="plain">{{ row.kind === 'remote' ? t("m.a7d3091f92") : t("m.8e7eca1f70") }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="作用域" width="100">
+          <el-table-column :label="t('m.4705b88497')" width="100">
             <template #default="{ row }">{{ scopeLabel(row.scope) }}</template>
           </el-table-column>
-          <el-table-column prop="spaceId" label="空间" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
-          <el-table-column label="状态" width="90">
+          <el-table-column prop="spaceId" :label="t('m.1a1d03f3dc')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="model" :label="t('m.8000f187a5')" min-width="170" show-overflow-tooltip />
+          <el-table-column :label="t('m.3fea7ca76c')" width="90">
             <template #default="{ row }">
               <el-tag :type="row.status === 'ok' ? 'success' : 'danger'" size="small">
-                {{ row.status === 'ok' ? '成功' : '失败' }}
+                {{ row.status === 'ok' ? t("m.330363dfc5") : t("m.acd5cb847a") }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="耗时" width="100">
+          <el-table-column :label="t('m.39f1374d36')" width="100">
             <template #default="{ row }">{{ msLabel(row.durationMs) }}</template>
           </el-table-column>
-          <el-table-column prop="inputs" label="条数" width="80" />
-          <el-table-column prop="chars" label="字符" width="90" />
-          <el-table-column prop="dims" label="维度" width="80" />
-          <el-table-column label="错误" min-width="240" show-overflow-tooltip>
+          <el-table-column prop="inputs" :label="t('m.a6f7f1353e')" width="80" />
+          <el-table-column prop="chars" :label="t('m.9c07532d0c')" width="90" />
+          <el-table-column prop="dims" :label="t('m.f29c543fff')" width="80" />
+          <el-table-column :label="t('m.7030ff6470')" min-width="240" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.error" class="error-text">{{ row.error }}</span>
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="内容" width="90" fixed="right">
+          <el-table-column :label="t('m.2d711b09bd')" width="90" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click.stop="openEmbedDetail(row)">
-                查看
-              </el-button>
+              <el-button link type="primary" size="small" @click.stop="openEmbedDetail(row)"> {{ t("m.607e7a4f37") }} </el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="队列与任务" name="queues">
+      <el-tab-pane :label="t('m.ec3832e9af')" name="queues">
         <div class="queue-cards">
           <el-card shadow="never">
-            <template #header><b>后台调度器</b></template>
-            <p class="muted" style="margin: 0 0 8px">
-              {{ queues?.scheduler.enabled ? '运行中' : '未启用（SG_MEM_SCHEDULER 关闭或无任务）' }}
-              · 间隔 {{ queues?.scheduler.intervalSeconds ?? 0 }} 秒
-            </p>
-            <p class="muted" style="margin: 0">上次 tick：{{ timeLabel(queues?.scheduler.lastTick) }}</p>
-            <p v-if="queues?.scheduler.lastError" class="error-text" style="margin: 6px 0 0">
-              上次错误：{{ queues.scheduler.lastError }}
-            </p>
+            <template #header><b>{{ t("m.8901809fb4") }}</b></template>
+            <p class="muted" style="margin: 0 0 8px"> {{ t("m.3dcc33a82b", { p0: queues?.scheduler.enabled ? t("m.d679aea3aa") : t("m.92d58a724c"), p1: queues?.scheduler.intervalSeconds ?? 0 }) }} </p>
+            <p class="muted" style="margin: 0">{{ t("m.a8ec744ed1", { p0: timeLabel(queues?.scheduler.lastTick) }) }}</p>
+            <p v-if="queues?.scheduler.lastError" class="error-text" style="margin: 6px 0 0"> {{ t("m.15633fe85b", { p0: queues.scheduler.lastError }) }} </p>
           </el-card>
           <el-card shadow="never">
-            <template #header><b>在途与下载</b></template>
-            <p class="muted" style="margin: 0 0 8px">在途：{{ queueScope(queues) }}</p>
-            <div v-if="!queues?.downloads.length" class="muted">没有进行中的模型下载</div>
+            <template #header><b>{{ t("m.032c369aa4") }}</b></template>
+            <p class="muted" style="margin: 0 0 8px">{{ t("m.9215e5aa58", { p0: queueScope(queues) }) }}</p>
+            <div v-if="!queues?.downloads.length" class="muted">{{ t("m.e0177f660a") }}</div>
             <div v-for="item in queues?.downloads ?? []" :key="item.modelId" class="download-row">
               <span>{{ item.modelId }}</span>
               <el-tag size="small" :type="item.state === 'error' ? 'danger' : 'warning'" effect="plain">
@@ -363,33 +353,33 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
           </el-card>
         </div>
 
-        <el-table v-loading="loading" :data="queues?.spaces ?? []" class="table" empty-text="还没有空间">
-          <el-table-column prop="name" label="空间" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="spaceId" label="空间 ID" min-width="150" show-overflow-tooltip />
-          <el-table-column label="定时蒸馏" width="130">
+        <el-table v-loading="loading" :data="queues?.spaces ?? []" class="table" :empty-text="t('m.b1df3ced6a')">
+          <el-table-column prop="name" :label="t('m.1a1d03f3dc')" min-width="160" show-overflow-tooltip />
+          <el-table-column prop="spaceId" :label="t('m.027d5268e6')" min-width="150" show-overflow-tooltip />
+          <el-table-column :label="t('m.60920de92d')" width="130">
             <template #default="{ row }">
               <el-tag v-if="row.distillEnabled" size="small" type="success">{{ row.schedule }}</el-tag>
-              <span v-else class="muted">未开启</span>
+              <span v-else class="muted">{{ t("m.ea4a363d8f") }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="上次运行" width="170">
+          <el-table-column :label="t('m.7787a7f9d6')" width="170">
             <template #default="{ row }">{{ row.lastRun || '—' }}</template>
           </el-table-column>
-          <el-table-column label="下次运行" width="170">
+          <el-table-column :label="t('m.40bd429d5d')" width="170">
             <template #default="{ row }">{{ timeLabel(row.nextRun) }}</template>
           </el-table-column>
-          <el-table-column label="待审批" width="100">
+          <el-table-column :label="t('m.b0bf01a4a8')" width="100">
             <template #default="{ row }">
               <el-tag v-if="row.pendingDrafts" size="small" type="warning">{{ row.pendingDrafts }}</el-tag>
               <span v-else class="muted">0</span>
             </template>
           </el-table-column>
-          <el-table-column label="最早草稿" width="170">
+          <el-table-column :label="t('m.661b03a977')" width="170">
             <template #default="{ row }">{{ timeLabel(row.oldestDraftAt) }}</template>
           </el-table-column>
-          <el-table-column label="自动发布" width="110">
+          <el-table-column :label="t('m.62c472e75f')" width="110">
             <template #default="{ row }">
-              {{ row.autoPublishHours ? `${row.autoPublishHours} 小时` : '关闭' }}
+              {{ row.autoPublishHours ? t("m.6990e08083", { p0: row.autoPublishHours }) : t("m.b15d91274e") }}
             </template>
           </el-table-column>
         </el-table>
@@ -398,39 +388,34 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
 
     <el-drawer
       v-model="embedDetailVisible"
-      title="嵌入处理详情"
+      :title="t('m.b006944f61')"
       size="min(760px, 94vw)"
       append-to-body
     >
-      <div v-if="embedDetailLoading" class="muted">加载中…</div>
+      <div v-if="embedDetailLoading" class="muted">{{ t("m.fb4ca1cf1b") }}</div>
       <el-alert v-else-if="embedDetailError" type="error" :closable="false" :title="embedDetailError" />
       <template v-else-if="embedDetail">
-        <div class="detail-meta muted">
-          {{ timeLabel(embedDetail.call.ts) }} · {{ embedDetail.call.kind }} ·
-          {{ embedDetail.call.model }} · {{ embedDetail.call.spaceId || '—' }} ·
-          {{ embedDetail.call.inputs ?? 0 }} 条 / {{ embedDetail.call.chars ?? 0 }} 字符 ·
-          维度 {{ embedDetail.call.dims ?? '—' }} · {{ msLabel(embedDetail.call.durationMs) }}
-        </div>
+        <div class="detail-meta muted"> {{ t("m.348185488f", { p0: timeLabel(embedDetail.call.ts), p1: embedDetail.call.kind, p2: embedDetail.call.model, p3: embedDetail.call.spaceId || '—', p4: embedDetail.call.inputs ?? 0, p5: embedDetail.call.chars ?? 0, p6: embedDetail.call.dims ?? '—', p7: msLabel(embedDetail.call.durationMs) }) }} </div>
         <el-alert
           v-if="embedDetail.call.request == null && embedDetail.call.response == null"
           type="info"
           :closable="false"
-          title="这条记录产生于嵌入内容记录上线之前，没有保存输入文本。"
+          :title="t('m.043af9ceef')"
         />
-        <h3 class="payload-title">请求</h3>
+        <h3 class="payload-title">{{ t("m.75b160818f") }}</h3>
         <pre class="block payload">{{ pretty(embedDetail.call.request) }}</pre>
-        <h3 class="payload-title">返回</h3>
+        <h3 class="payload-title">{{ t("m.5f411223ca") }}</h3>
         <pre class="block payload">{{ pretty(embedDetail.call.response) }}</pre>
       </template>
     </el-drawer>
 
     <el-drawer
       v-model="detailVisible"
-      title="LLM 请求详情"
+      :title="t('m.a78055b12e')"
       size="min(760px, 94vw)"
       append-to-body
     >
-      <div v-if="detailLoading" class="muted">加载中…</div>
+      <div v-if="detailLoading" class="muted">{{ t("m.fb4ca1cf1b") }}</div>
       <el-alert v-else-if="detailError" type="error" :closable="false" :title="detailError" />
       <template v-else-if="detail">
         <div class="detail-meta muted">
@@ -442,14 +427,14 @@ function queueScope(queuesValue: ObservabilityQueues | null): string {
           v-if="detail.call.request == null && detail.call.response == null"
           type="info"
           :closable="false"
-          title="这条记录没有保存请求/返回内容：产生于请求内容记录上线之前，或写入日志失败。"
+          :title="t('m.d31f7285f4')"
         />
-        <h3 class="payload-title">请求</h3>
+        <h3 class="payload-title">{{ t("m.75b160818f") }}</h3>
         <pre class="block payload">{{ pretty(detail.call.request) }}</pre>
-        <h3 class="payload-title">返回</h3>
+        <h3 class="payload-title">{{ t("m.5f411223ca") }}</h3>
         <pre class="block payload">{{ pretty(detail.call.response) }}</pre>
       </template>
-      <div v-else class="muted">这条记录没有保存请求/返回内容（旧记录或写入失败）。</div>
+      <div v-else class="muted">{{ t("m.946f659538") }}</div>
     </el-drawer>
   </div>
 </template>

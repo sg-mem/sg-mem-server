@@ -32,10 +32,11 @@ def user_list(ctx: typer.Context) -> None:
     db.init_db(data_root)
     users = registry.list_users(data_root)
     payload = users
-    rows = [[user["id"], user["name"], user["role"], user["status"],
+    rows = [[user["id"], user["name"], user.get("nickname"), user["role"], user["status"],
              user.get("spaceCount"), user.get("keyCount"), user.get("lastLoginAt")]
             for user in users]
-    emit(state, payload, headers=["id", "名称", "角色", "状态", "空间数", "key 数", "最近登录"],
+    emit(state, payload,
+          headers=["id", "用户名", "昵称", "角色", "状态", "空间数", "key 数", "最近登录"],
           rows=rows)
 
 
@@ -48,8 +49,8 @@ def user_get(ctx: typer.Context, ref: str = typer.Argument(..., help="用户名�
     spaces = registry.list_spaces(data_root, view="mine", user_id=user["id"])
     payload = {"user": user, "spaces": spaces}
     rows = [[space["id"], space["name"], space["status"]] for space in spaces]
-    text = table(["id", "名称", "角色", "状态"],
-                  [[user["id"], user["name"], user["role"], user["status"]]])
+    text = table(["id", "用户名", "昵称", "角色", "状态"],
+                  [[user["id"], user["name"], user.get("nickname"), user["role"], user["status"]]])
     text += "\n\n所属空间：\n" + table(["空间 id", "名称", "状态"], rows)
     emit(state, payload, text=text)
 

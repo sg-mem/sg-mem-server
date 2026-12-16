@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -28,14 +30,14 @@ import RestartOverlay from '@/components/RestartOverlay.vue'
 type TabName = 'storage' | 'retrieval' | 'llm' | 'capture' | 'admin' | 'service'
 type ProviderKind = 'embedding' | 'llm'
 
-const TABS: Array<{ name: TabName; label: string }> = [
-  { name: 'storage', label: '存储' },
-  { name: 'retrieval', label: '语义检索' },
-  { name: 'llm', label: 'LLM 与 Agent' },
-  { name: 'capture', label: '采集' },
-  { name: 'admin', label: '管理员' },
-  { name: 'service', label: '服务' },
-]
+const TABS = computed<Array<{ name: TabName; label: string }>>(() => [
+  { name: 'storage', label: t("m.a39cf1ca12") },
+  { name: 'retrieval', label: t("m.ef5aae49b2") },
+  { name: 'llm', label: t("m.6737638850") },
+  { name: 'capture', label: t("m.e8bc2616b4") },
+  { name: 'admin', label: t("m.b1dae9bc5c") },
+  { name: 'service', label: t("m.47d68cd0f4") },
+])
 
 const route = useRoute()
 const router = useRouter()
@@ -90,7 +92,7 @@ const form = reactive({
   adminPassword: '',
 })
 
-const tabNames = TABS.map((tab) => tab.name)
+const tabNames = TABS.value.map((tab) => tab.name)
 
 function resolveTab(value: unknown): TabName {
   const name = typeof value === 'string' ? value : ''
@@ -142,7 +144,7 @@ function isDefault(kind: ProviderKind, provider: ModelProvider): boolean {
 }
 
 function providerLabel(kind: ProviderKind, id: string): string {
-  return providerById(kind, id)?.name || id || '未选择'
+  return providerById(kind, id)?.name || id || t("m.f0409ecf2c")
 }
 
 async function load(): Promise<void> {
@@ -176,7 +178,7 @@ async function load(): Promise<void> {
     form.autoDistill = Boolean(data.capture?.autoDistill)
     if (downloading.value) startPolling()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '加载配置失败'
+    error.value = err instanceof Error ? err.message : t("m.49fd59e344")
   } finally {
     loading.value = false
   }
@@ -208,21 +210,21 @@ function stopPolling(): void {
 async function startDownload(modelId: string): Promise<void> {
   try {
     await downloadEmbeddingModel(modelId)
-    ElMessage.success('已开始下载')
+    ElMessage.success(t("m.11afbef1f7"))
     await refreshEmbedding()
     startPolling()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '下载失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.65e200d30c"))
   }
 }
 
 async function deleteModel(modelId: string): Promise<void> {
   try {
     await removeEmbeddingModel(modelId)
-    ElMessage.success('已删除本地模型')
+    ElMessage.success(t("m.024f4ac9d0"))
     await refreshEmbedding()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '删除失败')
+    ElMessage.error(err instanceof Error ? err.message : t("m.acf0664a54"))
   }
 }
 
@@ -230,7 +232,7 @@ function openEmbCreate(): void {
   embEditingIndex.value = -1
   Object.assign(embDraft, {
     id: '',
-    name: `向量服务 ${form.providers.embedding.length + 1}`,
+    name: t("m.1307480bd6", { p0: form.providers.embedding.length + 1 }),
     enabled: false,
     type: 'local',
     model: installedModels.value[0]?.id || '',
@@ -263,11 +265,11 @@ function openEmbEdit(index: number): void {
 
 function saveEmbDraft(): void {
   if (!embDraft.name.trim() || !embDraft.model.trim()) {
-    ElMessage.warning('向量服务商需要名称与模型')
+    ElMessage.warning(t("m.bb7e9a4a88"))
     return
   }
   if (embDraft.type === 'remote' && !String(embDraft.baseURL || '').trim()) {
-    ElMessage.warning('远程向量服务必须填写端点 URL')
+    ElMessage.warning(t("m.ea0eb32b92"))
     return
   }
   const payload = clone(embDraft)
@@ -277,14 +279,14 @@ function saveEmbDraft(): void {
     form.providers.embedding.push(payload)
   }
   embDialog.value = false
-  ElMessage.success('已加入列表，点「保存配置」后生效')
+  ElMessage.success(t("m.1b068ac6b3"))
 }
 
 function openLlmCreate(): void {
   llmEditingIndex.value = -1
   Object.assign(llmDraft, {
     id: '',
-    name: `LLM 服务 ${form.providers.llm.length + 1}`,
+    name: t("m.845fa6fa3e", { p0: form.providers.llm.length + 1 }),
     enabled: false,
     baseURL: '',
     model: '',
@@ -318,11 +320,11 @@ function openLlmEdit(index: number): void {
 
 function saveLlmDraft(): void {
   if (!llmDraft.name.trim() || !llmDraft.model.trim()) {
-    ElMessage.warning('请填写服务商名称与模型')
+    ElMessage.warning(t("m.4538e4e930"))
     return
   }
   if (llmDraft.enabled && !String(llmDraft.baseURL || '').trim()) {
-    ElMessage.warning('启用服务商必须填写端点 URL')
+    ElMessage.warning(t("m.98562d29f6"))
     return
   }
   const rawParams = llmParamsText.value.trim()
@@ -332,16 +334,16 @@ function saveLlmDraft(): void {
     try {
       parsed = JSON.parse(rawParams)
     } catch {
-      ElMessage.warning('请求参数不是合法 JSON，例如 {"temperature": 0.7, "top_p": 0.9}')
+      ElMessage.warning(t("m.380a7a9e98"))
       return
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      ElMessage.warning('请求参数必须是 JSON 对象')
+      ElMessage.warning(t("m.b6f86ebc6e"))
       return
     }
     const blocked = ['messages', 'stream'].filter((key) => key in (parsed as Record<string, unknown>))
     if (blocked.length) {
-      ElMessage.warning(`请求参数不能覆盖 ${blocked.join(' / ')}`)
+      ElMessage.warning(t("m.86e4908dc2", { p0: blocked.join(' / ') }))
       return
     }
     params = parsed as Record<string, unknown>
@@ -354,7 +356,7 @@ function saveLlmDraft(): void {
     form.providers.llm.push(payload)
   }
   llmDialog.value = false
-  ElMessage.success('已加入列表，点「保存配置」后生效')
+  ElMessage.success(t("m.1b068ac6b3"))
 }
 
 function removeProvider(kind: ProviderKind, index: number): void {
@@ -373,12 +375,12 @@ function setDefault(kind: ProviderKind, provider: ModelProvider): void {
 async function probeProvider(kind: ProviderKind, provider: ModelProvider): Promise<void> {
   probing.value = true
   probeResult.value = null
-  probeTarget.value = `${provider.name}（${provider.id || '未保存'}）`
+  probeTarget.value = `${provider.name}（${provider.id || t("m.50b1419905")}）`
   try {
     const payload = { provider: clone(provider) }
     probeResult.value = await probeConfig(kind, payload)
   } catch (err) {
-    probeResult.value = { ok: false, message: err instanceof Error ? err.message : '检测失败' }
+    probeResult.value = { ok: false, message: err instanceof Error ? err.message : t("m.6bc0fbb8e4") }
   } finally {
     probing.value = false
   }
@@ -395,24 +397,24 @@ async function waitForRestart(timeoutMs = 30_000): Promise<boolean> {
 
 function validateProviders(): string {
   for (const provider of form.providers.embedding) {
-    if (!provider.name.trim() || !provider.model.trim()) return '向量服务商需要名称与模型'
+    if (!provider.name.trim() || !provider.model.trim()) return t("m.bb7e9a4a88")
     if (provider.type === 'remote' && !String(provider.baseURL || '').trim()) {
-      return `向量服务商「${provider.name}」缺少端点 URL`
+      return t("m.d493a1b0d6", { p0: provider.name })
     }
   }
   for (const provider of form.providers.llm) {
-    if (!provider.name.trim() || !provider.model.trim()) return 'LLM 服务商需要名称与模型'
+    if (!provider.name.trim() || !provider.model.trim()) return t("m.ff69555b2b")
     if (provider.enabled && !String(provider.baseURL || '').trim()) {
-      return `LLM 服务商「${provider.name}」缺少端点 URL`
+      return t("m.8a05eb2c16", { p0: provider.name })
     }
   }
   if (form.providerDefaults.embedding &&
       !form.providers.embedding.some((item) => item.id === form.providerDefaults.embedding)) {
-    return '默认向量服务商不存在'
+    return t("m.d4645f77f5")
   }
   if (form.providerDefaults.llm &&
       !form.providers.llm.some((item) => item.id === form.providerDefaults.llm)) {
-    return '默认 LLM 服务商不存在'
+    return t("m.d94b6e4aa6")
   }
   return ''
 }
@@ -420,7 +422,7 @@ function validateProviders(): string {
 async function save(): Promise<void> {
   if (!form.dataDir.trim()) {
     activeTab.value = 'storage'
-    ElMessage.warning('请填写记忆库目录')
+    ElMessage.warning(t("m.7919cac76c"))
     return
   }
   const invalid = validateProviders()
@@ -431,7 +433,7 @@ async function save(): Promise<void> {
   }
   if (form.adminPassword && form.adminPassword.length < 6) {
     activeTab.value = 'admin'
-    ElMessage.warning('管理员新密码至少 6 位')
+    ElMessage.warning(t("m.0d4c2ea44b"))
     return
   }
   saving.value = true
@@ -449,11 +451,11 @@ async function save(): Promise<void> {
 
     const result = await saveConfig(body)
     if (!result.ok) {
-      error.value = result.message || '保存失败'
+      error.value = result.message || t("m.6de920b4e4")
       return
     }
     if (result.restartRequired) {
-      ElMessage.success('配置已保存，正在重启服务')
+      ElMessage.success(t("m.fbfd3396e0"))
       restarting.value = true
       try {
         await requestRestart()
@@ -465,14 +467,14 @@ async function save(): Promise<void> {
         window.setTimeout(() => window.location.reload(), 600)
       } else {
         restarting.value = false
-        error.value = '等待服务恢复超时：请检查服务日志后手动刷新页面。'
+        error.value = t("m.5d95207f82")
       }
       return
     }
-    ElMessage.success('配置已保存并生效')
+    ElMessage.success(t("m.320283c5af"))
     await load()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '保存失败'
+    error.value = err instanceof Error ? err.message : t("m.6de920b4e4")
   } finally {
     saving.value = false
   }
@@ -491,7 +493,7 @@ async function restartService(): Promise<void> {
     window.setTimeout(() => window.location.reload(), 600)
   } else {
     restarting.value = false
-    error.value = '等待服务恢复超时：请检查服务日志后手动刷新页面。'
+    error.value = t("m.5d95207f82")
   }
 }
 
@@ -506,12 +508,12 @@ onUnmounted(() => {
   <div class="page">
     <div class="page-header">
       <div>
-        <h1>系统设置</h1>
-        <p class="sub">按分类分页维护；保存即写入服务配置文件；服务商/检索/采集配置热生效，监听地址或数据目录变化才需要重启。</p>
+        <h1>{{ t("m.1409769510") }}</h1>
+        <p class="sub">{{ t("m.e56b62f3c3") }}</p>
       </div>
       <div class="toolbar">
-        <el-button :loading="loading" @click="load">重新加载</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
+        <el-button :loading="loading" @click="load">{{ t("m.64ca9bab92") }}</el-button>
+        <el-button type="primary" :loading="saving" @click="save">{{ t("m.ed752639f1") }}</el-button>
       </div>
     </div>
 
@@ -521,122 +523,115 @@ onUnmounted(() => {
 
     <el-card v-if="status" shadow="never">
       <el-tabs v-model="activeTab" class="settings-tabs">
-        <el-tab-pane label="存储" name="storage">
+        <el-tab-pane :label="t('m.a39cf1ca12')" name="storage">
           <el-form label-position="top">
-            <el-form-item label="记忆库目录">
+            <el-form-item :label="t('m.f105c3d82a')">
               <el-input v-model="form.dataDir" placeholder="/home/dongasai/sg-mem" />
             </el-form-item>
             <p class="muted" style="margin: 0">
-              当前配置：{{ status.dataDir }}<template v-if="status.usersExist">
-                · 已注册 {{ status.usersExist }} 个用户
-              </template>
+              {{ t("m.358662f2d8", { p0: status.dataDir }) }}<template v-if="status.usersExist"> {{ t("m.1952f9f6c8", { p0: status.usersExist }) }} </template>
             </p>
           </el-form>
         </el-tab-pane>
 
-        <el-tab-pane label="语义检索" name="retrieval">
+        <el-tab-pane :label="t('m.ef5aae49b2')" name="retrieval">
           <div class="retrieval-head">
             <div>
-              <b>向量服务商（可多个，可设默认）</b>
-              <p class="muted" style="margin: 2px 0 0">
-                默认：{{ providerLabel('embedding', form.providerDefaults.embedding) }} ·
-                状态：{{ embedding?.ready ? `生效 · ${embedding.model}` : embedding?.reason || '未就绪' }}
-              </p>
+              <b>{{ t("m.d93e993cba") }}</b>
+              <p class="muted" style="margin: 2px 0 0"> {{ t("m.26ada89ff5", { p0: providerLabel('embedding', form.providerDefaults.embedding), p1: embedding?.ready ? t("m.a14f6f9541", { p0: embedding.model }) : embedding?.reason || t("m.0a4782f3c0") }) }} </p>
             </div>
-            <el-button type="primary" plain @click="openEmbCreate">添加向量服务商</el-button>
+            <el-button type="primary" plain @click="openEmbCreate">{{ t("m.776aca86f9") }}</el-button>
           </div>
 
-          <p class="muted" style="margin: 0 0 8px">
-            本地模型统一存放：<code>{{ embedding?.modelDir || '数据目录/.models' }}</code>（下载后离线可用）
-          </p>
+          <p class="muted" style="margin: 0 0 8px"> {{ t("m.951c457688") }}<code>{{ embedding?.modelDir || t("m.b82abe66bb") }}</code>{{ t("m.73555ee397") }} </p>
           <el-table :data="form.providers.embedding" class="provider-table">
-            <el-table-column label="默认" width="80">
+            <el-table-column :label="t('m.18c63459a2')" width="80">
               <template #default="{ row }">
-                <el-tag v-if="isDefault('embedding', row)" type="warning" size="small">默认</el-tag>
-                <el-button v-else text size="small" @click="setDefault('embedding', row)">设为默认</el-button>
+                <el-tag v-if="isDefault('embedding', row)" type="warning" size="small">{{ t("m.18c63459a2") }}</el-tag>
+                <el-button v-else text size="small" @click="setDefault('embedding', row)">{{ t("m.1af3ec21f4") }}</el-button>
               </template>
             </el-table-column>
-            <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
-            <el-table-column label="类型" width="90">
+            <el-table-column prop="name" :label="t('m.d7ec2d3fea')" min-width="140" show-overflow-tooltip />
+            <el-table-column :label="t('m.226b091218')" width="90">
               <template #default="{ row }">
-                <el-tag size="small" effect="plain">{{ row.type === 'remote' ? '远程' : '本地' }}</el-tag>
+                <el-tag size="small" effect="plain">{{ row.type === 'remote' ? t("m.a7d3091f92") : t("m.8e7eca1f70") }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
-            <el-table-column label="端点（远程）" min-width="210" show-overflow-tooltip>
+            <el-table-column prop="model" :label="t('m.8000f187a5')" min-width="170" show-overflow-tooltip />
+            <el-table-column :label="t('m.b9014fdaf0')" min-width="210" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="row.type === 'remote'">{{ row.baseURL || '—' }}</span>
-                <span v-else class="muted">本地模型统一目录</span>
+                <span v-else class="muted">{{ t("m.4c84a69628") }}</span>
               </template>
             </el-table-column>
             <el-table-column label="API Key" width="110">
               <template #default="{ row }">
-                <el-tag v-if="row.hasApiKey" size="small" type="success" effect="plain">已配置</el-tag>
-                <span v-else class="muted">未配置</span>
+                <el-tag v-if="row.hasApiKey" size="small" type="success" effect="plain">{{ t("m.da208e9c74") }}</el-tag>
+                <span v-else class="muted">{{ t("m.71dc8feb59") }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="启用" width="80">
+            <el-table-column :label="t('m.7854b52a88')" width="80">
               <template #default="{ row }">
-                <el-tag v-if="row.enabled" size="small" type="success">启用</el-tag>
-                <span v-else class="muted">停用</span>
+                <el-tag v-if="row.enabled" size="small" type="success">{{ t("m.7854b52a88") }}</el-tag>
+                <span v-else class="muted">{{ t("m.5c56a88945") }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="200" fixed="right">
+            <el-table-column :label="t('m.2b6bc0f293')" width="200" fixed="right">
               <template #default="{ row, $index }">
-                <el-button text type="primary" @click="openEmbEdit($index)">编辑</el-button>
-                <el-button text :loading="probing" @click="probeProvider('embedding', row)">检测</el-button>
-                <el-button text type="danger" @click="removeProvider('embedding', $index)">删除</el-button>
+                <el-button text type="primary" @click="openEmbEdit($index)">{{ t("m.95b351c862") }}</el-button>
+                <el-button text :loading="probing" @click="probeProvider('embedding', row)">{{ t("m.69d6005038") }}</el-button>
+                <el-button text type="danger" @click="removeProvider('embedding', $index)">{{ t("m.2f4aaddde3") }}</el-button>
               </template>
             </el-table-column>
           </el-table>
 
-          <el-dialog v-model="embDialog" :title="embEditingIndex >= 0 ? '编辑向量服务商' : '添加向量服务商'" width="560px">
+          <el-dialog v-model="embDialog" :title="embEditingIndex >= 0 ? t('m.a058a4121d') : t('m.776aca86f9')" width="560px">
             <el-form label-position="top">
-              <el-form-item label="名称">
-                <el-input v-model="embDraft.name" placeholder="例如 BGE-M3" />
+              <el-form-item :label="t('m.d7ec2d3fea')">
+                <el-input v-model="embDraft.name" :placeholder="t('m.fd47b166f6')" />
               </el-form-item>
-              <el-form-item label="类型">
+              <el-form-item :label="t('m.226b091218')">
                 <el-select v-model="embDraft.type" style="width: 100%">
-                  <el-option label="本地" value="local" />
-                  <el-option label="远程" value="remote" />
+                  <el-option :label="t('m.8e7eca1f70')" value="local" />
+                  <el-option :label="t('m.a7d3091f92')" value="remote" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="模型">
+              <el-form-item :label="t('m.8000f187a5')">
                 <el-select
                   v-if="embDraft.type === 'local'" v-model="embDraft.model"
-                  placeholder="选择已下载的本地模型" style="width: 100%"
+                  :placeholder="t('m.0365dcd28b')" style="width: 100%"
                 >
                   <el-option v-for="model in installedModels" :key="model.id" :label="model.name" :value="model.id" />
                 </el-select>
-                <el-input v-else v-model="embDraft.model" placeholder="如 bge-m3" />
+                <el-input v-else v-model="embDraft.model" :placeholder="t('m.8e8b79b622')" />
               </el-form-item>
-              <el-form-item v-if="embDraft.type === 'remote'" label="端点 URL">
+              <el-form-item v-if="embDraft.type === 'remote'" :label="t('m.bcfbd51b5d')">
                 <el-input v-model="embDraft.baseURL" placeholder="https://api.example.com/v1" />
               </el-form-item>
-              <el-form-item label="API Key（留空表示保留原 Key）">
+              <el-form-item :label="t('m.7c7402707f')">
                 <el-input
                   v-model="embDraft.apiKey" type="password" show-password
-                  :placeholder="embDraft.hasApiKey ? '已保存，留空不修改' : '可选'"
+                  :placeholder="embDraft.hasApiKey ? t('m.b51d02dba2') : t('m.c20cba8992')"
                 />
               </el-form-item>
-              <el-form-item label="或使用环境变量名">
-                <el-input v-model="embDraft.apiKeyEnv" placeholder="例如 OPENAI_API_KEY" />
+              <el-form-item :label="t('m.74337d254a')">
+                <el-input v-model="embDraft.apiKeyEnv" :placeholder="t('m.9f28c11096')" />
               </el-form-item>
-              <el-checkbox v-model="embDraft.enabled">启用该服务商</el-checkbox>
+              <el-checkbox v-model="embDraft.enabled">{{ t("m.dc98050a3c") }}</el-checkbox>
             </el-form>
             <template #footer>
-              <el-button @click="embDialog = false">取消</el-button>
-              <el-button type="primary" @click="saveEmbDraft">确定</el-button>
+              <el-button @click="embDialog = false">{{ t("m.625fb26b4b") }}</el-button>
+              <el-button type="primary" @click="saveEmbDraft">{{ t("m.38cf16f220") }}</el-button>
             </template>
           </el-dialog>
 
           <p v-if="probeResult" class="muted" style="margin: 10px 0 0">
-            {{ probeTarget }}：{{ probeResult.ok ? `可用 ${probeResult.dimensions ?? ''} 维 ${probeResult.ms ?? ''}ms` : probeResult.message }}
+            {{ probeTarget }}：{{ probeResult.ok ? t("m.f318737bd5", { p0: probeResult.dimensions ?? '', p1: probeResult.ms ?? '' }) : probeResult.message }}
           </p>
 
-          <el-divider>本地模型（下载后离线可用）</el-divider>
+          <el-divider>{{ t("m.216411ee76") }}</el-divider>
           <p class="muted" style="margin: 0 0 10px">
-            模型目录：<code>{{ embedding?.modelDir }}</code>
+            {{ t("m.2b5f2fa49d") }}<code>{{ embedding?.modelDir }}</code>
           </p>
           <div class="model-list">
             <div v-for="model in models" :key="model.id" class="model-row">
@@ -644,11 +639,9 @@ onUnmounted(() => {
                 <div class="model-title">
                   <b>{{ model.name }}</b>
                   <el-tag v-for="tag in model.tags" :key="tag" size="small" effect="plain">{{ tag }}</el-tag>
-                  <el-tag v-if="model.installed" size="small" type="success" effect="plain">已下载</el-tag>
+                  <el-tag v-if="model.installed" size="small" type="success" effect="plain">{{ t("m.9719fec8fe") }}</el-tag>
                 </div>
-                <p class="muted model-meta">
-                  {{ model.dims }} 维 · 上下文 {{ model.contextTokens }} · {{ bytesLabel(model.bytes) }}
-                </p>
+                <p class="muted model-meta"> {{ t("m.d5e72f518e", { p0: model.dims, p1: model.contextTokens, p2: bytesLabel(model.bytes) }) }} </p>
                 <el-progress
                   v-if="model.download?.state === 'downloading'"
                   :percentage="progressOf(model.id, model.download.done, model.download.total)"
@@ -663,148 +656,141 @@ onUnmounted(() => {
                   :disabled="model.download?.state === 'downloading'"
                   @click="startDownload(model.id)"
                 >
-                  {{ model.download?.state === 'downloading' ? '下载中…' : '下载' }}
+                  {{ model.download?.state === 'downloading' ? t("m.0164eeb469") : t("m.f26ef91424") }}
                 </el-button>
-                <el-button v-else size="small" text @click="deleteModel(model.id)">删除</el-button>
+                <el-button v-else size="small" text @click="deleteModel(model.id)">{{ t("m.2f4aaddde3") }}</el-button>
               </div>
             </div>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="LLM 与 Agent" name="llm">
+        <el-tab-pane :label="t('m.6737638850')" name="llm">
           <div class="retrieval-head">
             <div>
-              <b>LLM 服务商（可多个，可设默认）</b>
-              <p class="muted" style="margin: 2px 0 0">
-                默认：{{ providerLabel('llm', form.providerDefaults.llm) }}；蒸馏与 Agent 使用空间生效的服务商。
-              </p>
+              <b>{{ t("m.5b4e8f59cf") }}</b>
+              <p class="muted" style="margin: 2px 0 0"> {{ t("m.cccf7dc2db", { p0: providerLabel('llm', form.providerDefaults.llm) }) }} </p>
             </div>
-            <el-button type="primary" plain @click="openLlmCreate">添加 LLM 服务商</el-button>
+            <el-button type="primary" plain @click="openLlmCreate">{{ t("m.bdeac64cd8") }}</el-button>
           </div>
 
           <el-table :data="form.providers.llm" class="provider-table">
-            <el-table-column label="默认" width="80">
+            <el-table-column :label="t('m.18c63459a2')" width="80">
               <template #default="{ row }">
-                <el-tag v-if="isDefault('llm', row)" type="warning" size="small">默认</el-tag>
-                <el-button v-else text size="small" @click="setDefault('llm', row)">设为默认</el-button>
+                <el-tag v-if="isDefault('llm', row)" type="warning" size="small">{{ t("m.18c63459a2") }}</el-tag>
+                <el-button v-else text size="small" @click="setDefault('llm', row)">{{ t("m.1af3ec21f4") }}</el-button>
               </template>
             </el-table-column>
-            <el-table-column prop="name" label="名称" min-width="150" />
-            <el-table-column prop="baseURL" label="端点 URL" min-width="230" show-overflow-tooltip />
-            <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
+            <el-table-column prop="name" :label="t('m.d7ec2d3fea')" min-width="150" />
+            <el-table-column prop="baseURL" :label="t('m.bcfbd51b5d')" min-width="230" show-overflow-tooltip />
+            <el-table-column prop="model" :label="t('m.8000f187a5')" min-width="170" show-overflow-tooltip />
             <el-table-column label="API Key" width="110">
               <template #default="{ row }">
-                <el-tag v-if="row.hasApiKey" size="small" type="success" effect="plain">已配置</el-tag>
-                <span v-else class="muted">未配置</span>
+                <el-tag v-if="row.hasApiKey" size="small" type="success" effect="plain">{{ t("m.da208e9c74") }}</el-tag>
+                <span v-else class="muted">{{ t("m.71dc8feb59") }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="启用" width="80">
+            <el-table-column :label="t('m.7854b52a88')" width="80">
               <template #default="{ row }">
-                <el-tag v-if="row.enabled" size="small" type="success">启用</el-tag>
-                <span v-else class="muted">停用</span>
+                <el-tag v-if="row.enabled" size="small" type="success">{{ t("m.7854b52a88") }}</el-tag>
+                <span v-else class="muted">{{ t("m.5c56a88945") }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="200" fixed="right">
+            <el-table-column :label="t('m.2b6bc0f293')" width="200" fixed="right">
               <template #default="{ row, $index }">
-                <el-button text type="primary" @click="openLlmEdit($index)">编辑</el-button>
-                <el-button text :loading="probing" @click="probeProvider('llm', row)">检测</el-button>
-                <el-button text type="danger" @click="removeProvider('llm', $index)">删除</el-button>
+                <el-button text type="primary" @click="openLlmEdit($index)">{{ t("m.95b351c862") }}</el-button>
+                <el-button text :loading="probing" @click="probeProvider('llm', row)">{{ t("m.69d6005038") }}</el-button>
+                <el-button text type="danger" @click="removeProvider('llm', $index)">{{ t("m.2f4aaddde3") }}</el-button>
               </template>
             </el-table-column>
           </el-table>
 
           <p v-if="probeResult" class="muted" style="margin: 10px 0 0">
-            {{ probeTarget }}：{{ probeResult.ok ? '可用' : probeResult.message }}
+            {{ probeTarget }}：{{ probeResult.ok ? t("m.ad6b70383f") : probeResult.message }}
           </p>
 
           <el-divider />
-          <el-checkbox v-model="form.agentEnabled">启用服务器 agent（蒸馏/召回/决策）</el-checkbox>
+          <el-checkbox v-model="form.agentEnabled">{{ t("m.64d1e96051") }}</el-checkbox>
           <p class="muted" style="margin: 10px 0 0">{{ status.agent?.reason }}</p>
 
-          <el-dialog v-model="llmDialog" :title="llmEditingIndex >= 0 ? '编辑 LLM 服务商' : '添加 LLM 服务商'" width="560px">
+          <el-dialog v-model="llmDialog" :title="llmEditingIndex >= 0 ? t('m.270e6b994b') : t('m.bdeac64cd8')" width="560px">
             <el-form label-position="top">
-              <el-form-item label="名称">
-                <el-input v-model="llmDraft.name" placeholder="例如 DeepSeek" />
+              <el-form-item :label="t('m.d7ec2d3fea')">
+                <el-input v-model="llmDraft.name" :placeholder="t('m.4a9addb1ab')" />
               </el-form-item>
-              <el-form-item label="端点 URL">
+              <el-form-item :label="t('m.bcfbd51b5d')">
                 <el-input v-model="llmDraft.baseURL" placeholder="https://api.example.com/v1" />
               </el-form-item>
-              <el-form-item label="模型名">
+              <el-form-item :label="t('m.0e0f4df36c')">
                 <el-input v-model="llmDraft.model" placeholder="deepseek-chat" />
               </el-form-item>
-              <el-form-item label="API Key（留空表示保留原 Key）">
+              <el-form-item :label="t('m.7c7402707f')">
                 <el-input
                   v-model="llmDraft.apiKey" type="password" show-password
-                  :placeholder="llmDraft.hasApiKey ? '已保存，留空不修改' : '可选'"
+                  :placeholder="llmDraft.hasApiKey ? t('m.b51d02dba2') : t('m.c20cba8992')"
                 />
               </el-form-item>
-              <el-form-item label="或使用环境变量名">
-                <el-input v-model="llmDraft.apiKeyEnv" placeholder="例如 DEEPSEEK_API_KEY" />
+              <el-form-item :label="t('m.74337d254a')">
+                <el-input v-model="llmDraft.apiKeyEnv" :placeholder="t('m.fe91b2c131')" />
               </el-form-item>
-              <el-form-item label="最大输出 token">
+              <el-form-item :label="t('m.e0cf2ff9e4')">
                 <el-input-number v-model="llmDraft.maxTokens" :min="1" :max="65536" />
               </el-form-item>
-              <el-form-item label="请求参数（JSON，可选）">
+              <el-form-item :label="t('m.0cece5ffe4')">
                 <el-input
                   v-model="llmParamsText" type="textarea" :rows="6" class="params-input"
                   placeholder="{&#10;  &quot;temperature&quot;: 0.7,&#10;  &quot;top_p&quot;: 0.9&#10;}"
                 />
-                <p class="muted" style="margin: 6px 0 0">
-                  与默认请求体（model / messages / max_tokens / temperature=0.2）合并，同名键覆盖；不能写 messages、stream。
-                </p>
+                <p class="muted" style="margin: 6px 0 0"> {{ t("m.b213bf39ea") }} </p>
               </el-form-item>
-              <el-checkbox v-model="llmDraft.enabled">启用该服务商</el-checkbox>
+              <el-checkbox v-model="llmDraft.enabled">{{ t("m.dc98050a3c") }}</el-checkbox>
             </el-form>
             <template #footer>
-              <el-button @click="llmDialog = false">取消</el-button>
-              <el-button type="primary" @click="saveLlmDraft">确定</el-button>
+              <el-button @click="llmDialog = false">{{ t("m.625fb26b4b") }}</el-button>
+              <el-button type="primary" @click="saveLlmDraft">{{ t("m.38cf16f220") }}</el-button>
             </template>
           </el-dialog>
         </el-tab-pane>
 
-        <el-tab-pane label="采集" name="capture">
-          <el-checkbox v-model="form.captureEnabled">对话自动捕获</el-checkbox>
-          <el-checkbox v-model="form.autoDistill">自动蒸馏</el-checkbox>
-          <p class="muted" style="margin: 10px 0 0">
-            关闭捕获后客户端不再写入原始对话；自动蒸馏依赖 LLM，未配置时自动跳过。
-          </p>
+        <el-tab-pane :label="t('m.e8bc2616b4')" name="capture">
+          <el-checkbox v-model="form.captureEnabled">{{ t("m.a78c2f6b40") }}</el-checkbox>
+          <el-checkbox v-model="form.autoDistill">{{ t("m.074a8ee2ad") }}</el-checkbox>
+          <p class="muted" style="margin: 10px 0 0"> {{ t("m.7e61aaf145") }} </p>
         </el-tab-pane>
 
-        <el-tab-pane label="管理员" name="admin">
+        <el-tab-pane :label="t('m.b1dae9bc5c')" name="admin">
           <el-alert
             type="info"
             :closable="false"
-            title="只改后台登录密码，不影响用户 API token。"
+            :title="t('m.0a1657de7c')"
             style="margin-bottom: 12px"
           />
           <div class="form-grid">
-            <el-form-item label="管理员账号名（可选）">
-              <el-input v-model="form.adminName" placeholder="不修改请留空" />
+            <el-form-item :label="t('m.568df23c4e')">
+              <el-input v-model="form.adminName" :placeholder="t('m.67e9f7c772')" />
             </el-form-item>
-            <el-form-item label="管理员新密码（可选，至少 6 位）">
+            <el-form-item :label="t('m.1c26b990ed')">
               <el-input v-model="form.adminPassword" type="password" show-password />
             </el-form-item>
           </div>
           <p class="muted" style="margin: 0">
-            忘记密码时在服务器上执行
-            <code>python3 server/memory_server.py --data-dir ~/sg-mem --reset-admin-password admin</code>。
+            {{ t("m.4496b3a057") }} <code>python3 server/memory_server.py --data-dir ~/sg-mem --reset-admin-password admin</code>。
           </p>
         </el-tab-pane>
 
-        <el-tab-pane label="服务" name="service">
+        <el-tab-pane :label="t('m.47d68cd0f4')" name="service">
           <el-descriptions :column="1" border>
-            <el-descriptions-item label="服务版本">v{{ health?.version ?? '—' }}</el-descriptions-item>
-            <el-descriptions-item label="记忆库目录">{{ status.dataDir }}</el-descriptions-item>
-            <el-descriptions-item label="配置文件">{{ health?.configPath || '默认路径' }}</el-descriptions-item>
-            <el-descriptions-item label="注册用户">{{ status.usersExist ?? 0 }}</el-descriptions-item>
-            <el-descriptions-item label="记忆条目">
+            <el-descriptions-item :label="t('m.e0f801c9d5')">v{{ health?.version ?? '—' }}</el-descriptions-item>
+            <el-descriptions-item :label="t('m.f105c3d82a')">{{ status.dataDir }}</el-descriptions-item>
+            <el-descriptions-item :label="t('m.15c64aa0b4')">{{ health?.configPath || t("m.736c8dea7b") }}</el-descriptions-item>
+            <el-descriptions-item :label="t('m.e85c4d54c6')">{{ status.usersExist ?? 0 }}</el-descriptions-item>
+            <el-descriptions-item :label="t('m.cf9398a1ae')">
               {{ Object.values(health?.counts ?? {}).reduce((sum, n) => sum + Number(n || 0), 0) }}
             </el-descriptions-item>
           </el-descriptions>
           <el-divider />
           <div class="toolbar">
-            <el-button type="warning" :loading="restarting" @click="restartService">仅重启服务</el-button>
-            <span class="muted">不写配置，只重启进程；重启期间页面会自动等待恢复。</span>
+            <el-button type="warning" :loading="restarting" @click="restartService">{{ t("m.b4fef633f0") }}</el-button>
+            <span class="muted">{{ t("m.2de6973277") }}</span>
           </div>
         </el-tab-pane>
       </el-tabs>

@@ -13,14 +13,14 @@ from .markdown import iso_time
 from .overview import _render_library_overview
 from .paths import member_dir, public_dir
 from .repo import _LOCK
-from .templates import RESOURCE_POLICY_MD, RULES_DISTILL_MD, RULES_EXPERIENCE_MD, RULES_README_MD, RULES_WIKI_MD, SPACE_AGENTS_MD, SPACE_README_MD
+from .templates import RESOURCE_POLICY_MD, RULES_DISTILL_MD, RULES_EXPERIENCE_MD, RULES_README_MD, RULES_SKILLS_MD, RULES_WIKI_MD, SPACE_AGENTS_MD, SPACE_README_MD
 
 
 def _ensure_library(base: str) -> list[str]:
     created: list[str] = []
     for sub in ["memories/preferences", "memories/entities", "memories/events",
                 "memories/experiences", "resources/notes", "resources/inbox",
-                "decisions"]:
+                "decisions", "skills"]:
         path = os.path.join(base, *sub.split("/"))
         if not os.path.isdir(path):
             os.makedirs(path, exist_ok=True)
@@ -49,6 +49,7 @@ def ensure_space_layout(space_root: str) -> dict[str, Any]:
         "rules/experience.md": RULES_EXPERIENCE_MD,
         "rules/wiki.md": RULES_WIKI_MD,
         "rules/distill.md": RULES_DISTILL_MD,
+        "rules/skills.md": RULES_SKILLS_MD,
     }
     for name, content in files.items():
         path = os.path.join(space_root, *name.split("/"))

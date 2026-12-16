@@ -45,13 +45,13 @@ HTTP / CLI / MCP
 | `__main__.py` / `cli/` | 包入口与运维 CLI（`serve` / `memory` / `space` / `user` / `key` / `stats` / `audit` …） |
 | `app.py` / `memory_server.py` | FastAPI 工厂、中间件、错误信封、路由注册；进程启动与自动重启 |
 | `api/` | HTTP 入口：`client` / `admin` / `spaces` / `keys` / `me` 路由，`auth`（双域鉴权）、`ui`（`/admin` SPA 托管）、`http_utils` |
-| `mcp/` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP，8 个 client 工具） |
-| `services/` | 用例层：memory / capture / agent / spaces / users / keys / admin_ops / setup，HTTP/CLI/MCP 共用 |
-| `domain/` | 领域层：`access`（角色与记忆层授权）、`scope`（召回作用域）、`capture`、`distill`、`soul`、`agent`（单轮召回/决策）、`agent_loop`（工具循环） |
-| `repositories/` | 数据层：`db`（schema 与事务）、`storage`（空间路径与回收站）、`search_store`（关键词 + 向量）、`observability`、`memory_store/`（Markdown 条目与 `MEMORY.md`）、`registry/`（用户/空间/成员/key/审计） |
+| `mcp/` | MCP-HTTP（官方 SDK FastMCP，Streamable HTTP，11 个 client 工具：8 记忆 + 3 技能） |
+| `services/` | 用例层：memory / capture / agent / skills / spaces / users / keys / admin_ops / setup，HTTP/CLI/MCP 共用 |
+| `domain/` | 领域层：`access`（角色与记忆层授权）、`scope`（召回作用域）、`capture`、`distill`、`soul`、`agent`（单轮召回/决策）、`agent_loop`（工具循环）、`skills`（技能规则）、`skill_agent`（结晶 agent） |
+| `repositories/` | 数据层：`db`（schema 与事务）、`storage`（空间路径与回收站）、`search_store`（关键词 + 向量）、`observability`、`memory_store/`（Markdown 条目与 `MEMORY.md`）、`skill_store/`（技能文件/版本/检索/使用）、`registry/`（用户/空间/成员/key/审计） |
 | `integrations/` | 外部适配：`providers`（服务商配置）、`llm`、`embeddings`、`local_embed`（本地 ONNX） |
 | `core/` | 基础设施：`config`、`settings`、`errors`、`process`、`cron`、`redact`、`paths` |
-| `jobs/` | 后台任务：蒸馏定时调度 |
+| `jobs/` | 后台任务：蒸馏 + 技能结晶（公共/个人两通道）定时调度 |
 | `tests/` | `python3 -m unittest discover -s server/tests -t .` |
 
 管理台前端在仓库根 `web/`（Vue 3 + Vite + Element Plus）：
@@ -61,7 +61,7 @@ HTTP / CLI / MCP
 | `web/src/api/` | 唯一的 HTTP 层：axios 实例、401 拦截、接口函数与类型 |
 | `web/src/stores/session.ts` | 登录态（Cookie 会话探测） |
 | `web/src/router/` | Vue Router（base `/admin`）+ 登录/初始化守卫 |
-| `web/src/views/` | 概览 / 检索 / Agent Bot / 决策 / 用户 / 设置 / 登录 / 初始化 |
+| `web/src/views/` | 概览 / 检索 / Agent Bot / 决策 / 用户 / 设置 / 登录 / 初始化；空间详情含「技能」页签 |
 | `web/src/layouts/AdminLayout.vue` | 侧栏 + 顶栏 + 子路由出口 |
 | `web/` 构建产物 | 直接输出到 `server/static/admin/`（不入库，镜像/CI 构建） |
 
@@ -167,7 +167,8 @@ journalctl --user -u sg-mem -f
 - 空间可用服务商：系统管理员在空间「模型服务」里配置允许范围；空间 owner/admin 只能在该范围内选当前服务商。
 - 记忆两层：`self`（`user/<uid>/`）与 `space`（`public/`）。`self` 读自己 + public；
   `all` 额外读他人 self（只读）；写只写自己的 self + public；owner/admin 可代删他人 self（写审计）。
-- 登录密码存 `password_hash`；key 只存 SHA-256；任何接口都不返回明文/hash。
+- 登录密码存 `password_hash`；key 存 `key_hash`（校验）与 `key_secret`（后台 reveal 查看/复制）；
+  列表不返回明文/hash，reveal 接口按权限返回明文并记审计。
 
 ```bash
 curl -H "Authorization: Bearer sgm_xxx" \
@@ -195,7 +196,10 @@ curl -H "Authorization: Bearer sgm_xxx" \
 | POST | `/api/v1/memory/reflect` | `question,limit?,type?,history?` | `{ok,mode,answer,evidence[],note?,model?,searchMode,spaceId}` |
 | POST | `/api/v1/agent/chat` | `message,history?,maxSteps?` | `{ok,mode,answer,citations[],steps[],usage,note?,model?,searchMode,spaceId}`（工具循环） |
 | POST | `/api/v1/agent/chat/stream` | 同上 | `text/event-stream`：`meta/reasoning/content/step_start/step/done` |
-| POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,limit?,maxChars?,type?,layer?` | `{ok,mode,total,count,entries[],text,truncated,fallback,scope,soul,note?,spaceId}` |
+| POST | `/api/v1/memory/recall` | `query?,context?,server?,pwd?,project_id?,strict?,soulLayer?,includeSoul?,includeSkills?,skillsLimit?,skillsBudgetChars?,limit?,maxChars?,type?,layer?` | `{ok,mode,total,count,entries[],text,truncated,fallback,scope,soul,skills[],skillText,skillsTruncated,note?,spaceId}` |
+| POST | `/api/v1/skills/search` | `query,layer?,limit?,tags?` | `{ok,spaceId,mode,total,results[]}` |
+| POST | `/api/v1/skills/read` | `name,layer?` | `{ok,spaceId,skill:{...,content,evidence}}` |
+| POST | `/api/v1/skills/list` | `layer?,limit?,offset?,tag?` | `{ok,spaceId,skills[],total}` |
 | POST | `/api/v1/memory/soul` | `layer?` | `{ok,soul:{...},spaceId}` |
 | POST | `/api/v1/memory/soul/write` | `content,layer?` | `{ok,merged,exists,charCount,updated,model,spaceId}`（服务器 agent 合并） |
 | POST | `/api/v1/decision/solve` | `question,options,context?,limit?,timeout?` | `{ok,selected,answer,rationale,confidence,evidence[],model,searchMode,spaceId}`（不落库） |
@@ -217,7 +221,8 @@ client 域**不再开放** `decisions`、`decision/answer`、`distill`：决策�
 `call_tool` 实现），client 域、Bearer API key 鉴权、空间由 URL/请求头选择。
 
 - 端点：`POST /mcp`；无状态（不返回 `Mcp-Session-Id`），JSON 响应，通知返回 202。
-- 工具（7 个）：`memory_search / read / list / write / edit / forget / reflect`；
+- 工具（11 个）：记忆 8 个（`memory_search/read/list/write/edit/forget/agent/reflect`）
+  + 技能 3 个（`skill_search / skill_read / skill_list`，只读已发布）；
   写工具没有 `layer` 参数，只能落 `self` 层；决策/蒸馏不开放给 MCP。
 - 业务失败也置 `isError:true`；凭证/空间错误在 middleware 阶段返回 `{ok:false,error}`。
 
@@ -261,15 +266,16 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
 
 ```
 <data_root>/
-  runtime.db                 用户/空间/成员/key/审计（sqlite，WAL）
+  runtime.db                 用户/空间/成员/key/审计/LLM 日志/技能使用（sqlite，WAL）
   spaces/<space_id>/         托管空间内容根
     README.md  AGENTS.md  RESOURCE_POLICY.md
-    rules/{README,experience,wiki,distill}.md
-    user/<user_id>/          self 层
+    rules/{README,experience,wiki,distill,skills}.md
+    user/<username>/          self 层
       MEMORY.md  SOUL.md
       memories/{preferences,entities,events,experiences}/
       resources/{notes,inbox,...}/
-      decisions/  captures/YYYY-MM-DD.jsonl  skills/
+      decisions/  skills/
+      captures/<server>/<YYYY>/<MM>/<DD>/<agent>/<session>.jsonl + .meta.json
     public/                  space 层
       MEMORY.md  SOUL.md
       memories/  resources/{notes,inbox,wiki,...}/
@@ -314,6 +320,8 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
 | `bge-m3` | 1024 | 8192 | 560 MB | 中文长文质量最强，CPU 慢 |
 | `jina-embeddings-v2-base-zh` | 768 | 8192 | 156 MB | 中文 8K 里最省，BGE-M3 的轻量替代 |
 | `bge-large-zh-v1.5` | 1024 | 512 | 312 MB | 中文短文本质量优先 |
+| `harrier-oss-v1-270m` | 640 | 32768 | 344 MB | 微软 2026 多语言均衡档，MTEB v2 多语言 66.5；ONNX 已内置池化，查询侧自动加检索指令 |
+| `granite-embedding-97m-multilingual-r2` | 384 | 32768 | 98 MB | IBM 2026 极轻量多语言，CPU 嵌入最快 |
 
 - 下载源默认 `https://hf-mirror.com`（`SG_MEM_MODEL_MIRROR` 或请求里 `mirror` 可改）；
 - 管理台「系统设置 → 语义检索」里下载/删除/选用，命令行无需干预；
@@ -322,13 +330,15 @@ cd web && npm ci && npm run dev     # http://127.0.0.1:5173/admin/
 | 对话自动捕获 | `capture.enabled: true`（默认） |
 | 捕获自动蒸馏成记忆 | `capture.autoDistill: true` + `llm` |
 | 服务器 agent（admin 决策 / `memory_reflect` / `agent/chat`） | `agent.enabled: true` + `baseURL`/`model` |
+| 技能自动结晶 | `agent.enabled: true` + 空间设置 `skills.enabled/auto`（个人通道再加 `selfEnabled`） |
+| 技能只读 API/MCP | 无需额外开关；已发布技能随时可读 |
 
 所有 client 请求必须带 API key，并按 §1.2 选择空间。
 
 ## 10. 测试与排障
 
 ```bash
-python3 -m unittest discover -s server/tests -t . -v    # 128 项
+python3 -m unittest discover -s server/tests -t . -v    # 后端全量
 cd web && npm run lint && npm run test && npm run build  # 前端：lint + 23 项单测 + 构建
 ```
 

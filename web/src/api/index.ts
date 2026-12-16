@@ -1,5 +1,6 @@
 /** 管理台 API：只做 HTTP 与类型，不做业务判断（错误由 client.ts 统一收敛）。 */
 
+import { t } from '@/i18n'
 import { ApiError, UNAUTHORIZED_EVENT, currentSpaceId, http } from './client'
 import type {
   AdminUser,
@@ -51,6 +52,10 @@ import type {
   LlmCallRow,
   ObservabilityQueues,
   ObservabilitySummary,
+  SpaceDatabaseResult,
+  SpaceFileContent,
+  SpaceRealFilesResult,
+  SpaceVirtualTreeResult,
 } from './types'
 
 // ---- 会话 ----
@@ -183,7 +188,7 @@ export async function agentChatStream(
   })
   if (response.status === 401) {
     window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
-    throw new ApiError('登录已失效，请重新登录', 401)
+    throw new ApiError(t("m.db3375dc5a"), 401)
   }
   if (!response.ok) {
     let text = `HTTP ${response.status}`
@@ -196,7 +201,7 @@ export async function agentChatStream(
     throw new ApiError(text, response.status)
   }
   if (!response.body) {
-    throw new ApiError('当前浏览器不支持流式响应')
+    throw new ApiError(t("m.68bfe1dbfa"))
   }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -257,7 +262,14 @@ export async function restoreSpaceBackup(
 
 export async function listCaptures(
   spaceId: string,
-  payload: { user?: string; day?: string; limit?: number } = {},
+  payload: {
+    user?: string
+    day?: string
+    server?: string
+    agent?: string
+    sessionId?: string
+    limit?: number
+  } = {},
 ): Promise<{ ok: boolean; entries: CaptureEntry[]; users: string[] }> {
   const { data } = await http.post<{ ok: boolean; entries: CaptureEntry[]; users: string[] }>(
     `/spaces/${spaceId}/captures`,
@@ -327,7 +339,7 @@ export async function listAgentSessions(params: {
   return data
 }
 
-export async function createAgentSession(title = '新对话'): Promise<{ ok: boolean; session: AgentSessionSummary }> {
+export async function createAgentSession(title = t("m.1ac07a4bb2")): Promise<{ ok: boolean; session: AgentSessionSummary }> {
   const { data } = await http.post<{ ok: boolean; session: AgentSessionSummary }>('/agent/sessions', { title })
   return data
 }
@@ -393,6 +405,7 @@ export async function listUsers(): Promise<UserList> {
 
 export async function createUser(payload: {
   name: string
+  nickname?: string
   role: string
   password?: string
 }): Promise<CreatedUser> {
@@ -402,7 +415,7 @@ export async function createUser(payload: {
 
 export async function patchUser(
   id: string,
-  payload: { status?: string; role?: string },
+  payload: { nickname?: string; status?: string; role?: string },
 ): Promise<{ ok: boolean; user: AdminUser }> {
   const { data } = await http.patch(`/users/${id}`, payload)
   return data
@@ -472,6 +485,54 @@ export async function patchMember(
 
 export async function removeMember(spaceId: string, userId: string): Promise<BasicResult> {
   const { data } = await http.delete(`/spaces/${spaceId}/members/${userId}`)
+  return data
+}
+
+export async function fetchSpaceRealFiles(
+  spaceId: string,
+  path = '',
+  limit = 5000,
+): Promise<SpaceRealFilesResult> {
+  const { data } = await http.get<SpaceRealFilesResult>(`/spaces/${spaceId}/contents/real/files`, {
+    params: { path, limit },
+  })
+  return data
+}
+
+export async function fetchSpaceRealFile(spaceId: string, path: string): Promise<SpaceFileContent> {
+  const { data } = await http.get<SpaceFileContent>(`/spaces/${spaceId}/contents/real/file`, {
+    params: { path },
+  })
+  return data
+}
+
+export async function fetchSpaceVirtualTree(
+  spaceId: string,
+  userId = '',
+): Promise<SpaceVirtualTreeResult> {
+  const { data } = await http.post<SpaceVirtualTreeResult>(
+    `/spaces/${spaceId}/contents/virtual/tree`,
+    { userId },
+  )
+  return data
+}
+
+export async function fetchSpaceVirtualFile(
+  spaceId: string,
+  path: string,
+  userId = '',
+): Promise<SpaceFileContent> {
+  const { data } = await http.post<SpaceFileContent>(`/spaces/${spaceId}/contents/virtual/file`, {
+    path,
+    userId,
+  })
+  return data
+}
+
+export async function fetchSpaceDatabase(spaceId: string, limit = 100): Promise<SpaceDatabaseResult> {
+  const { data } = await http.get<SpaceDatabaseResult>(`/spaces/${spaceId}/contents/database`, {
+    params: { limit },
+  })
   return data
 }
 
@@ -564,8 +625,8 @@ export async function rollbackSoul(
 
 // ---- 密钥 ----
 
-export async function fetchKeys(view: 'mine' | 'all' = 'mine'): Promise<KeyList> {
-  const { data } = await http.get<KeyList>('/keys', { params: { view } })
+export async function fetchKeys(): Promise<KeyList> {
+  const { data } = await http.get<KeyList>('/keys')
   return data
 }
 
@@ -596,6 +657,11 @@ export async function rotateKey(id: string): Promise<{ ok: boolean; token: strin
   return data
 }
 
+export async function revealKey(id: string): Promise<{ ok: boolean; token: string }> {
+  const { data } = await http.post(`/keys/${id}/reveal`)
+  return data
+}
+
 export async function revokeKey(id: string): Promise<BasicResult> {
   const { data } = await http.post(`/keys/${id}/revoke`)
   return data
@@ -613,6 +679,13 @@ export async function changeMyPassword(
   password: string,
 ): Promise<BasicResult> {
   const { data } = await http.post('/me/password', { oldPassword, password })
+  return data
+}
+
+export async function updateMyNickname(
+  nickname: string,
+): Promise<{ ok: boolean; nickname: string; user: AdminUser }> {
+  const { data } = await http.patch('/me/nickname', { nickname })
   return data
 }
 
@@ -745,5 +818,137 @@ export async function fetchEmbedCalls(query: CallQuery = {}): Promise<EmbedCallR
 
 export async function fetchQueues(): Promise<ObservabilityQueues> {
   const { data } = await http.get<ObservabilityQueues>('/observability/queues')
+  return data
+}
+
+// ---- 技能 ----
+
+export async function fetchSkills(
+  spaceId: string,
+  params: { layer?: string; userId?: string; status?: string; q?: string; limit?: number; offset?: number } = {},
+): Promise<import('./types').SkillListResult> {
+  const { data } = await http.get(`/spaces/${spaceId}/skills`, { params })
+  return data
+}
+
+export async function fetchSkillDetail(
+  spaceId: string, layer: string, name: string, userId?: string,
+): Promise<import('./types').SkillDetailResult> {
+  const { data } = await http.get(`/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}`,
+    { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function fetchSkillVersion(
+  spaceId: string, layer: string, name: string, version: number, userId?: string,
+): Promise<{ ok: boolean; version: Record<string, unknown> }> {
+  const { data } = await http.get(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/versions/${version}`,
+    { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function editSkillVersion(
+  spaceId: string, layer: string, name: string, version: number,
+  body: Record<string, unknown>, userId?: string,
+): Promise<{ ok: boolean }> {
+  const { data } = await http.put(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/versions/${version}`,
+    body, { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function submitSkillVersion(
+  spaceId: string, layer: string, name: string, version: number,
+  body: Record<string, unknown> = {}, userId?: string,
+): Promise<{ ok: boolean; blocked?: string[]; message?: string }> {
+  const { data } = await http.post(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/versions/${version}/submit`,
+    body, { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function publishSkillVersion(
+  spaceId: string, layer: string, name: string, version: number,
+  body: Record<string, unknown> = {}, userId?: string,
+): Promise<{ ok: boolean }> {
+  const { data } = await http.post(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/versions/${version}/publish`,
+    body, { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function rejectSkillVersion(
+  spaceId: string, layer: string, name: string, version: number,
+  reason: string, userId?: string,
+): Promise<{ ok: boolean }> {
+  const { data } = await http.post(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/versions/${version}/reject`,
+    { reason }, { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function rollbackSkill(
+  spaceId: string, layer: string, name: string, body: Record<string, unknown>, userId?: string,
+): Promise<{ ok: boolean }> {
+  const { data } = await http.post(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/rollback`,
+    body, { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function archiveSkill(
+  spaceId: string, layer: string, name: string, reason: string, userId?: string,
+): Promise<{ ok: boolean }> {
+  const { data } = await http.post(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/archive`,
+    { reason }, { params: userId ? { userId } : {} })
+  return data
+}
+
+export async function crystallizeSkills(
+  spaceId: string, body: { layer: string; userId?: string; dryRun?: boolean },
+): Promise<import('./types').SkillCrystallizeResult> {
+  const { data } = await http.post(`/spaces/${spaceId}/skills/crystallize`, body)
+  return data
+}
+
+export async function mergeSkills(
+  spaceId: string, body: Record<string, unknown>,
+): Promise<{ ok: boolean; name?: string; version?: number }> {
+  const { data } = await http.post(`/spaces/${spaceId}/skills/merge`, body)
+  return data
+}
+
+export async function splitSkill(
+  spaceId: string, body: Record<string, unknown>,
+): Promise<{ ok: boolean; created?: Array<{ name: string; version: number }> }> {
+  const { data } = await http.post(`/spaces/${spaceId}/skills/split`, body)
+  return data
+}
+
+export async function fetchSkillSettings(spaceId: string): Promise<import('./types').SkillSettingsResult> {
+  const { data } = await http.get(`/spaces/${spaceId}/skills/settings`)
+  return data
+}
+
+export async function saveSkillSettings(
+  spaceId: string, settings: Record<string, unknown>,
+): Promise<{ ok: boolean; settings: Record<string, unknown> }> {
+  const { data } = await http.patch(`/spaces/${spaceId}/skills/settings`, { settings })
+  return data
+}
+
+export async function exportSkill(
+  spaceId: string, layer: string, name: string, version?: number,
+): Promise<{ ok: boolean; filename: string; content: string }> {
+  const { data } = await http.get(
+    `/spaces/${spaceId}/skills/${layer}/${encodeURIComponent(name)}/export`,
+    { params: version ? { version } : {} })
+  return data
+}
+
+export async function updateMyLocale(locale: string): Promise<{ ok: boolean; locale: string }> {
+  const { data } = await http.patch<{ ok: boolean; locale: string }>('/me/locale', { locale })
   return data
 }

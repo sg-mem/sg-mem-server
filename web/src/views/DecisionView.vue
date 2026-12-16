@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -26,7 +28,7 @@ async function loadHistory(): Promise<void> {
     const data = await listMemory({ type: 'decision', limit: 20 })
     history.value = data.entries
   } catch (err) {
-    historyError.value = err instanceof Error ? err.message : '加载历史决策失败'
+    historyError.value = err instanceof Error ? err.message : t("m.5f02deb0fa")
   } finally {
     historyLoading.value = false
   }
@@ -40,7 +42,7 @@ async function openEntry(item: MemoryListItem): Promise<void> {
   try {
     entry.value = await readMemory(item.uri)
   } catch (err) {
-    entryError.value = err instanceof Error ? err.message : '读取失败'
+    entryError.value = err instanceof Error ? err.message : t("m.de62343bbc")
   } finally {
     entryLoading.value = false
   }
@@ -57,7 +59,7 @@ const options = computed(() =>
 
 async function solve(): Promise<void> {
   if (!question.value.trim() || options.value.length === 0) {
-    ElMessage.warning('需要问题 + 至少一个选项')
+    ElMessage.warning(t("m.9aedc60cf8"))
     return
   }
   loading.value = true
@@ -69,7 +71,7 @@ async function solve(): Promise<void> {
       options: options.value,
     })
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '决策失败'
+    error.value = err instanceof Error ? err.message : t("m.f14ab92f27")
   } finally {
     loading.value = false
   }
@@ -81,53 +83,51 @@ async function solve(): Promise<void> {
   <div class="page">
     <div class="page-header">
       <div>
-        <h1>决策</h1>
-        <p class="sub">
-          服务端 agent 检索记忆后选择结论并落盘（需要配置 LLM 与启用服务器 agent）。
-        </p>
+        <h1>{{ t("m.5fd3a15c36") }}</h1>
+        <p class="sub"> {{ t("m.a6c02a711d") }} </p>
       </div>
     </div>
 
     <el-form label-position="top">
-      <el-form-item label="问题">
-        <el-input v-model="question" type="textarea" :rows="3" placeholder="要决策的问题" />
+      <el-form-item :label="t('m.5dc99f6efe')">
+        <el-input v-model="question" type="textarea" :rows="3" :placeholder="t('m.caacd72874')" />
       </el-form-item>
-      <el-form-item label="选项（每行一个）">
+      <el-form-item :label="t('m.d69907870c')">
         <el-input
           v-model="optionsText"
           type="textarea"
           :rows="4"
-          placeholder="方案 A：…&#10;方案 B：…"
+          :placeholder="t('m.363eed355b')"
         />
       </el-form-item>
       <div class="toolbar">
-        <el-button type="primary" :loading="loading" @click="solve">开始决策</el-button>
-        <span class="muted">已识别 {{ options.length }} 个选项</span>
+        <el-button type="primary" :loading="loading" @click="solve">{{ t("m.bbf4665503") }}</el-button>
+        <span class="muted">{{ t("m.2711015bc0", { p0: options.length }) }}</span>
       </div>
     </el-form>
 
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
-    <div v-if="loading" class="muted">决策中…</div>
+    <div v-if="loading" class="muted">{{ t("m.dacb521aa0") }}</div>
 
     <el-card v-if="result" shadow="never">
       <template #header>
         <div class="toolbar" style="justify-content: space-between">
-          <b>决策结果</b>
+          <b>{{ t("m.5e6a9f86b6") }}</b>
           <span class="muted mono">
             <template v-if="result.model">{{ result.model }}</template>
-            <template v-if="result.confidence != null"> · 置信度 {{ result.confidence }}</template>
+            <template v-if="result.confidence != null"> {{ t("m.b8d9a8d8f6", { p0: result.confidence }) }}</template>
           </span>
         </div>
       </template>
       <div v-if="result.selected" style="margin-bottom: 8px">
-        选择：<el-tag type="success">{{ result.selected }}</el-tag>
+        {{ t("m.3bb78c6ab9") }}<el-tag type="success">{{ result.selected }}</el-tag>
       </div>
-      <pre class="block">{{ result.answer || '（无回答）' }}</pre>
-      <p v-if="result.rationale" style="margin: 12px 0 0"><b>理由：</b>{{ result.rationale }}</p>
-      <p v-if="result.uri" class="muted mono" style="margin: 8px 0 0">记录：{{ result.uri }}</p>
+      <pre class="block">{{ result.answer || t("m.51e77df1a7") }}</pre>
+      <p v-if="result.rationale" style="margin: 12px 0 0"><b>{{ t("m.88e1c926b7") }}</b>{{ result.rationale }}</p>
+      <p v-if="result.uri" class="muted mono" style="margin: 8px 0 0">{{ t("m.43fe3d0d0e", { p0: result.uri }) }}</p>
 
       <template v-if="result.evidence?.length">
-        <el-divider content-position="left">证据</el-divider>
+        <el-divider content-position="left">{{ t("m.a1619f59fe") }}</el-divider>
         <div class="list">
           <div v-for="item in result.evidence" :key="item.uri" class="item-card">
             <h3>{{ item.title }}</h3>
@@ -141,28 +141,26 @@ async function solve(): Promise<void> {
     <el-card shadow="never">
       <template #header>
         <div class="toolbar" style="justify-content: space-between">
-          <b>历史决策</b>
-          <el-button link :loading="historyLoading" @click="loadHistory">刷新</el-button>
+          <b>{{ t("m.2f2caabbca") }}</b>
+          <el-button link :loading="historyLoading" @click="loadHistory">{{ t("m.694fc5efa9") }}</el-button>
         </div>
       </template>
-      <div v-if="historyLoading" class="muted">加载中…</div>
+      <div v-if="historyLoading" class="muted">{{ t("m.fb4ca1cf1b") }}</div>
       <el-alert v-else-if="historyError" type="error" :closable="false" :title="historyError" />
-      <div v-else-if="history.length === 0" class="muted">
-        还没有决策记录。每次「开始决策」都会在当前空间落一条。
-      </div>
+      <div v-else-if="history.length === 0" class="muted"> {{ t("m.75cb5088c9") }} </div>
       <div v-else class="list">
         <div v-for="item in history" :key="item.uri" class="item-card">
           <h3>{{ item.title }}</h3>
           <div class="meta">{{ item.updated }} · {{ item.uri }}</div>
           <div>
-            <el-button link type="primary" @click="openEntry(item)">查看全文</el-button>
+            <el-button link type="primary" @click="openEntry(item)">{{ t("m.a6eebb9012") }}</el-button>
           </div>
         </div>
       </div>
     </el-card>
 
-    <el-drawer v-model="entryVisible" title="决策全文" size="min(560px, 94vw)">
-      <div v-if="entryLoading" class="muted">加载中…</div>
+    <el-drawer v-model="entryVisible" :title="t('m.e2d3011f87')" size="min(560px, 94vw)">
+      <div v-if="entryLoading" class="muted">{{ t("m.fb4ca1cf1b") }}</div>
       <el-alert v-else-if="entryError" type="error" :closable="false" :title="entryError" />
       <template v-else-if="entry">
         <h3>{{ entry.title }}</h3>

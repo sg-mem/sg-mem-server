@@ -261,3 +261,10 @@ pre {
     padding: 0 4px;
   }
 }
+
+.auth-locale {
+  position: fixed;
+  top: 16px;
+  right: 20px;
+  z-index: 10;
+}
